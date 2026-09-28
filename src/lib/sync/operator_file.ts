@@ -242,6 +242,51 @@ export let isPluginUnloading = false;
 
 // 会话 ID 到文件路径的映射，用于处理 463 会话不存在错误
 const sessionIdToPathMap = new Map<string, string>()
+const pathToSessionIdMap = new Map<string, string>()
+const uploadAckTimers = new Map<string, number>()
+const uploadRetries = new Map<string, number>()
+const uploadContexts = new Map<string, string | null>()
+
+function clearUploadTracking(path: string): void {
+  const timer = uploadAckTimers.get(path)
+  if (timer !== undefined) window.clearTimeout(timer)
+  uploadAckTimers.delete(path)
+  const active = activeUploadsMap.get(path)
+  if (active) active.cancelled = true
+  activeUploadsMap.delete(path)
+  const id = pathToSessionIdMap.get(path)
+  if (id) sessionIdToPathMap.delete(id)
+  pathToSessionIdMap.delete(path)
+}
+
+function armUploadAckTimeout(path: string, plugin: FastSync): void {
+  const previous = uploadAckTimers.get(path)
+  if (previous !== undefined) window.clearTimeout(previous)
+  uploadAckTimers.set(path, window.setTimeout(() => recoverUpload(path, plugin), 60000))
+}
+
+function recoverUpload(path: string, plugin: FastSync): void {
+  const context = uploadContexts.get(path)
+  clearUploadTracking(path)
+  plugin.concurrencyLimiter.releaseSlot(path)
+  if (isPluginUnloading || !plugin.websocket.isOpen || context !== plugin.syncState.activeSyncContext) return
+  const attempts = (uploadRetries.get(path) || 0) + 1
+  uploadRetries.set(path, attempts)
+  const file = plugin.app.vault.getFileByPath(path)
+  if (attempts > 2 || !file) {
+    plugin.fileSyncTasks.failed++
+    const page = plugin.syncState.pendingFilePushPageIndex.get(path)
+    plugin.syncState.pendingFilePushPageIndex.delete(path)
+    plugin.recordSyncCompleted('file', page)
+    SyncLogManager.getInstance().addLog('receive', 'FileUpload', 'Upload acknowledgement unavailable after bounded retries', 'error', path)
+    return
+  }
+  // Recheck current local content; never reuse an expired session or stale bytes.
+  void fileModify(file, plugin, false, true).catch(error => {
+    dumpError('Upload recovery failed', error)
+    recoverUpload(path, plugin)
+  })
+}
 
 // 大文件跳过同步通知去重：本会话内已提示过的 "path|size"，避免同一文件每轮同步重复弹 toast
 const sessionLargeFileNotified = new Set<string>()
@@ -433,6 +478,14 @@ export const clearAllTempChunks = async (plugin: FastSync) => {
 }
 
 export const clearUploadQueue = () => {
+  for (const timer of uploadAckTimers.values()) window.clearTimeout(timer)
+  for (const state of activeUploadsMap.values()) state.cancelled = true
+  uploadAckTimers.clear()
+  uploadContexts.clear()
+  uploadRetries.clear()
+  activeUploadsMap.clear()
+  sessionIdToPathMap.clear()
+  pathToSessionIdMap.clear()
 }
 
 /**
@@ -440,6 +493,7 @@ export const clearUploadQueue = () => {
  */
 export const abortAllFileOperations = () => {
   isPluginUnloading = true;
+  clearUploadQueue();
   for (const upload of activeUploadsMap.values()) {
     upload.cancelled = true;
   }
@@ -458,7 +512,7 @@ export const BINARY_PREFIX_FILE_SYNC = "00"
 /**
  * 文件（非笔记）修改事件处理
  */
-export const fileModify = async function (file: TAbstractFile, plugin: FastSync, eventEnter: boolean = false) {
+export const fileModify = async function (file: TAbstractFile, plugin: FastSync, eventEnter: boolean = false, forceCheck = false) {
   if (plugin.settings.syncEnabled == false || plugin.settings.readonlySyncEnabled) return
   if (!(file instanceof TFile)) return
   if (file.path.endsWith(".md")) return
@@ -487,7 +541,7 @@ export const fileModify = async function (file: TAbstractFile, plugin: FastSync,
       let contentHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
 
       if (contentHash !== null) {
-        if (contentHash === baseHash && (lastSyncMtime !== undefined && lastSyncMtime === file.stat.mtime)) {
+        if (!forceCheck && contentHash === baseHash && (lastSyncMtime !== undefined && lastSyncMtime === file.stat.mtime)) {
           dump(`File modify intercepted (cache match): ${file.path}`)
           return
         }
@@ -515,6 +569,8 @@ export const fileModify = async function (file: TAbstractFile, plugin: FastSync,
       plugin.pendingUploadHashes.set(file.path, contentHash)
       plugin.localStorageManager.savePending('pendingUploadHashes', plugin.pendingUploadHashes)
       if (!await plugin.concurrencyLimiter.waitForSlot(file.path)) return
+      uploadContexts.set(file.path, plugin.syncState.activeSyncContext)
+      armUploadAckTimeout(file.path, plugin)
       void plugin.websocket.SendMessage("FileUploadCheck", data)
       dump(`File modify check sent`, data.path, data.contentHash)
     } finally {
@@ -734,7 +790,10 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
     return
   }
   dump(`Receive file need upload (queued): `, data.path, data.sessionId)
+  const previousSession = pathToSessionIdMap.get(data.path)
+  if (previousSession) sessionIdToPathMap.delete(previousSession)
   sessionIdToPathMap.set(data.sessionId, data.path)
+  pathToSessionIdMap.set(data.path, data.sessionId)
 
   const file = plugin.app.vault.getFileByPath(normalizePath(data.path))
   if (!file) {
@@ -767,7 +826,12 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
   const runUpload = async () => {
     // 标记该路径进入活跃上传状态
     if (!await plugin.concurrencyLimiter.waitForSlot(data.path, false, 10)) return;
-    activeUploadsMap.set(data.path, { cancelled: false });
+    const previousTimer = uploadAckTimers.get(data.path)
+    if (previousTimer !== undefined) window.clearTimeout(previousTimer)
+    uploadAckTimers.delete(data.path)
+    const uploadState = { cancelled: false };
+    activeUploadsMap.set(data.path, uploadState);
+    uploadContexts.set(data.path, plugin.syncState.activeSyncContext);
 
     // 断点续传 checkpoint key，提升到 try 外以便 catch 块中也能清除
     // Resume checkpoint key hoisted outside try so the catch block can also remove it
@@ -784,6 +848,8 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
         dump(`Failed to read file for upload: ${data.path}`, e)
       }
       if (!content) {
+        clearUploadTracking(data.path)
+        plugin.fileSyncTasks.failed++
         plugin.totalChunksToUpload -= actualTotalChunks
         plugin.concurrencyLimiter.releaseSlot(data.path)
         plugin.recordSyncCompleted('file', data.pageIndex)
@@ -864,7 +930,7 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
           BINARY_PREFIX_FILE_SYNC,
           () => {
             // before: 检查是否已被取消(例如由于文件在上传过程中被删除)
-            if (isPluginUnloading || activeUploadsMap.get(data.path)?.cancelled) {
+            if (isPluginUnloading || uploadState.cancelled) {
               dump(`Upload aborted for ${data.path} (cancelled before send)`);
               return true; // 返回 true 表示应该取消发送
             }
@@ -923,6 +989,7 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
         }
 
         // 如果被取消,立即退出循环并释放槽位
+        if (uploadState.cancelled) return; // Recovery/ACK already owns cleanup; do not release its replacement slot.
         if (sendResult === 'cancelled' || isPluginUnloading) {
           // 取消时清除 checkpoint，避免使用已失效的会话
           // Clear checkpoint on cancel to avoid stale session reuse
@@ -938,6 +1005,7 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
 
       // 手动置空辅助 GC
       content = null;
+      if (!uploadState.cancelled && sessionIdToPathMap.has(data.sessionId)) armUploadAckTimeout(data.path, plugin);
 
       // 上传完成后，如果开启了附件云预览 - 上传后删除，则删除本地附件
       if (plugin.settings.cloudPreviewEnabled && plugin.settings.cloudPreviewAutoDeleteLocal) {
@@ -983,13 +1051,15 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
       dump(`Upload process error for ${data.path}`, e);
       // 异常退出时清除 checkpoint，避免下次用无效的 sessionId 继续
       try { plugin.app.saveLocalStorage(checkpointKey, null) } catch { /* ignore */ }
+      clearUploadTracking(data.path)
+      plugin.fileSyncTasks.failed++
       plugin.totalChunksToUpload -= actualTotalChunks
       plugin.concurrencyLimiter.releaseSlot(data.path);
       plugin.recordSyncCompleted('file', data.pageIndex)
     } finally {
       // 任务结束（完成或取消/失败），移除活跃标记
-      activeUploadsMap.delete(data.path);
-      sessionIdToPathMap.delete(data.sessionId);
+      // Keep the session mapping until ACK/error, which arrives after the send loop.
+      if (activeUploadsMap.get(data.path) === uploadState) activeUploadsMap.delete(data.path);
     }
   }
 
@@ -1225,13 +1295,20 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
  */
 export const receiveFileSyncMtime = async function (data: ReceiveMtimeMessage, plugin: FastSync) {
   if (plugin.settings.syncEnabled == false) return
+  const pendingPage = plugin.syncState.pendingFilePushPageIndex.get(data.path)
+  const completionPage = pendingPage ?? data.pageIndex
+  clearUploadTracking(data.path)
+  uploadContexts.delete(data.path)
+  uploadRetries.delete(data.path)
+  plugin.syncState.pendingFilePushPageIndex.delete(data.path)
+  plugin.concurrencyLimiter.releaseSlot(data.path)
 
   if (isPathExcluded(data.path, plugin)) {
-    plugin.recordSyncCompleted('file', data.pageIndex);
+    plugin.recordSyncCompleted('file', completionPage);
     return
   }
 
-  if (skipNotePathAttachmentMessage(plugin, "FileMtime", [data.path], data.pageIndex)) return
+  if (skipNotePathAttachmentMessage(plugin, "FileMtime", [data.path], completionPage)) return
 
   // 云预览不跳过 mtime 更新：该处理器仅操作本地已存在的文件，跳过会导致本地时间戳陈旧并在每轮同步中被反复校验。
   // Cloud preview does not skip mtime updates: the handler only touches files that already
@@ -1283,7 +1360,7 @@ export const receiveFileSyncMtime = async function (data: ReceiveMtimeMessage, p
   // FileSyncMtime 表示文件已在服务端存在（无需上传），释放 fileModify 中获取的并发槽位
   // FileSyncMtime indicates file already exists on server (no upload needed), release slot acquired by fileModify
   if (data.path) plugin.concurrencyLimiter.releaseSlot(data.path)
-  plugin.recordSyncCompleted('file', data.pageIndex)
+  plugin.recordSyncCompleted('file', completionPage)
 }
 
 /**
@@ -1995,6 +2072,9 @@ export const receiveFileUploadAck = function (data: { lastTime?: number; path?: 
   // 服务端确认上传成功，将 pending hash 转移到正式 hashManager
   // Server confirmed upload success, move pending hash to formal hashManager
   if (data.path) {
+    clearUploadTracking(data.path)
+    uploadRetries.delete(data.path)
+    uploadContexts.delete(data.path)
     const contentHash = plugin.pendingUploadHashes.get(data.path)
     if (contentHash !== undefined) {
       const file = plugin.app.vault.getFileByPath(normalizePath(data.path))
@@ -2044,18 +2124,5 @@ export const receiveFileDeleteAck = function (data: { lastTime?: number; path?: 
  */
 export const receiveFileUploadSessionNotFound = function (sessionId: string, plugin: FastSync) {
   const path = sessionIdToPathMap.get(sessionId)
-  if (path) {
-    const active = activeUploadsMap.get(path)
-    if (active) {
-      active.cancelled = true
-    }
-    plugin.concurrencyLimiter.releaseSlot(path)
-    plugin.fileSyncTasks.failed++
-    // 消费所属下载页索引并按页归账，避免协商分页模式下 463 错误导致页桶永久未完成
-    // Consume owning download page index and attribute completion to that page to avoid stalling negotiated paged syncs on 463 errors
-    const pushPageIndex = plugin.syncState.pendingFilePushPageIndex.get(path)
-    plugin.syncState.pendingFilePushPageIndex.delete(path)
-    plugin.recordSyncCompleted('file', pushPageIndex)
-    dump(`FileUploadSessionNotFound: Cleaned active state and completed task for path: ${path} (${sessionId})`)
-  }
+  if (path) recoverUpload(path, plugin)
 }
