@@ -270,6 +270,7 @@ export default {
   "ui.status.completed": "同步完成",
   "ui.status.completed_with_failures": "同步完成，其中 ${count} 項失敗",
   "ui.status.timeout_partial": "同步逾時，部分檔案未完成，將在下一輪同步繼續",
+  "ui.status.stalled_restarting": "同步等待伺服器分頁時停滯，正在重新開始新一輪同步",
   "ui.status.failed": "同步失敗",
   "ui.status.cancelled": "同步已取消",
   "ui.status.conflict": "檢測到同步衝突，已強制合併，需要手動處理 ${path}。",
@@ -330,6 +331,8 @@ export default {
   "ui.log.summary.title_inc": "同步完成（增量）",
   "ui.log.summary.title_cancelled_full": "同步已取消 (全量)",
   "ui.log.summary.title_cancelled_inc": "同步已取消 (增量)",
+  "ui.log.summary.title_stalled_full": "同步停滯，已重新開始 (全量)",
+  "ui.log.summary.title_stalled_inc": "同步停滯，已重新開始 (增量)",
   "ui.log.summary.no_changes": "無變更",
 
   // --- ui.log.action ---

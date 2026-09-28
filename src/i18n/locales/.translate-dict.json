@@ -580,5 +580,8 @@
   "setting.remote.option_cnb": "1d9de0a665320edc6f2322879fa3369d",
   "setting.remote.allowed_redirect_domains_placeholder": "43566f3691e3b1b2c4eda19324289e8a",
   "setting.remote.client_name_privacy_note": "522dc6cf7a4dbcaf4f51537e61beccab",
-  "setting.debug.version_install_example": "e4b2055e6e1ad1277eaa3f4d15d7541e"
+  "setting.debug.version_install_example": "e4b2055e6e1ad1277eaa3f4d15d7541e",
+  "ui.status.stalled_restarting": "2950b4cc22374a753cf45897d2fc0a46",
+  "ui.log.summary.title_stalled_full": "12542668e8ee9c1b4c961ee3d0f9cce2",
+  "ui.log.summary.title_stalled_inc": "d398e60cb6a09b4ee65aebe3ffe52047"
 }

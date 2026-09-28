@@ -270,6 +270,7 @@ export default {
   "ui.status.completed": "同期完了",
   "ui.status.completed_with_failures": "同期完了、${count}件の失敗あり",
   "ui.status.timeout_partial": "同期タイムアウト、一部のファイルが未完了です。次の同期で続行されます。",
+  "ui.status.stalled_restarting": "サーバーのページ待ちで同期が停滞しました。新しいラウンドを開始します",
   "ui.status.failed": "同期に失敗しました",
   "ui.status.cancelled": "同期がキャンセルされました",
   "ui.status.conflict": "同期の競合が検出されました。強制マージ済みです。${path} を手動で処理する必要があります。",
@@ -330,6 +331,8 @@ export default {
   "ui.log.summary.title_inc": "同期完了（増分）",
   "ui.log.summary.title_cancelled_full": "同期がキャンセルされました (全量)",
   "ui.log.summary.title_cancelled_inc": "同期がキャンセルされました (増分)",
+  "ui.log.summary.title_stalled_full": "同期が停滞したため再開しました (フル)",
+  "ui.log.summary.title_stalled_inc": "同期が停滞したため再開しました (増分)",
   "ui.log.summary.no_changes": "変更なし",
 
   // --- ui.log.action ---

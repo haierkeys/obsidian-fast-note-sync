@@ -270,6 +270,7 @@ export default {
   "ui.status.completed": "Sync completed",
   "ui.status.completed_with_failures": "Sync completed, ${count} items failed",
   "ui.status.timeout_partial": "Sync timed out; some files were not completed and will continue in the next sync cycle",
+  "ui.status.stalled_restarting": "Sync stalled waiting for server pages; starting a new round",
   "ui.status.failed": "Sync failed",
   "ui.status.cancelled": "Sync cancelled",
   "ui.status.conflict": "Sync conflict detected, forced merge applied. Manual handling required for ${path}.",
@@ -330,6 +331,8 @@ export default {
   "ui.log.summary.title_inc": "Sync Complete (Incremental)",
   "ui.log.summary.title_cancelled_full": "Sync cancelled (full)",
   "ui.log.summary.title_cancelled_inc": "Sync cancelled (incremental)",
+  "ui.log.summary.title_stalled_full": "Sync stalled, restarted (full)",
+  "ui.log.summary.title_stalled_inc": "Sync stalled, restarted (incremental)",
   "ui.log.summary.no_changes": "No changes",
 
   // --- ui.log.action ---

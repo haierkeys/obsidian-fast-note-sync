@@ -36,7 +36,12 @@ const { ConcurrencyLimiter } = load('src/lib/sync/concurrency_limiter.ts');
     syncState: { activeSyncContext: 'long-running' }, isSyncing: true,
     settings: { syncEnabled: true, configSyncEnabled: true },
     websocket: { ws: { readyState: 1, bufferedAmount: 0 } },
-    fileDownloadSessions: new Map(),
+    fileDownloadSessions: new Map(), isSyncRequesting: false,
+    // Fields read by the stall watchdog (#285); an upload is still in flight, so it is not a stall.
+    noteSyncTasks: { completed: 0, failed: 0 }, fileSyncTasks: { completed: 0, failed: 0 },
+    folderSyncTasks: { completed: 0 }, configSyncTasks: { completed: 0 },
+    uploadedChunksCount: 0, downloadedChunksCount: 0,
+    concurrencyLimiter: { activeKeys: new Set(['pending-upload.bin']), queue: [] },
     progressTracker: { isTypeFullyDone: () => false, getOverallPct: () => 100,
       getDetailText: () => 'pending uploads', forceComplete: fail },
     resetSyncTasks: fail,
