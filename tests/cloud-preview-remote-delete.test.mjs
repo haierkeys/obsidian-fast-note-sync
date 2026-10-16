@@ -36,6 +36,7 @@ function fixture(restricted) {
     fileHashManager: { removeFileHash: noop }, concurrencyLimiter: { releaseSlot: noop },
     localStorageManager: { getMetadata: k => k === 'isInitSync' ? true : 0, setMetadata: noop,
       loadPending: () => new Map(), savePending: noop, clearPending: noop },
+    syncState: { pendingFilePushPageIndex: new Map() },
     fileSyncTasks: { failed: 0 }, recordSyncCompleted: (...a) => completed.push(a),
   };
   return { plugin, deleted, modified, completed };
