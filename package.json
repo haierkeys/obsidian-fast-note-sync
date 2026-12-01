@@ -15,6 +15,7 @@
     "test:auth": "node tests/websocket-auth-error.test.mjs",
     "test:mirror": "node tests/file-mirror-restore.test.mjs",
     "test:vault-name": "node tests/vault-name-setting.test.mjs",
+    "test:conflict-paths": "node tests/conflict-paths.test.mjs",
     "ver": "node ./scripts/update-version.js",
     "dist": "npx tsx scripts/copy-dist.ts",
     "translate": "node scripts/translate-i18n.mjs --model Qwen/Qwen3.6-35B-A3B",

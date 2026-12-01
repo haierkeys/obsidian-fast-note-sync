@@ -771,7 +771,19 @@ export class MenuManager {
       return;
     }
     const file = this.plugin.app.vault.getFileByPath(normalizedPath);
-    if (!file) return;
+    if (!file) {
+      // 冲突记录指向的笔记已不存在（通常是在其他设备上被删除）：
+      // 清理这条失效记录，避免冲突列表里出现点了没反应的幽灵条目。
+      // The conflicted note no longer exists (usually deleted on another device):
+      // drop the stale record so the conflict list cannot keep an item that does nothing.
+      this.plugin.syncState.dropConflict(
+        normalizedPath,
+        (paths) => this.plugin.localStorageManager.setConflictedPaths(paths),
+        () => this.plugin.statusBarManager.updateConflictBadge()
+      );
+      new Notice($("ui.conflict.original_missing") || "原文件不存在，可能已被删除");
+      return;
+    }
 
     try {
       const adapter = this.plugin.app.vault.adapter;
