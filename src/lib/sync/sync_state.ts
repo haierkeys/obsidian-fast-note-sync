@@ -264,4 +264,52 @@ export class SyncState {
     return this.noteSyncTasks.completed + this.fileSyncTasks.completed
       + this.configSyncTasks.completed + this.folderSyncTasks.completed;
   }
+
+  /**
+   * 剔除本地已不存在对应文件的冲突记录（幽灵条目），返回被剔除的路径。
+   *
+   * 冲突记录会持久化保存，且只有「解决冲突」按钮会删除；一旦冲突笔记在别的设备上被删除，
+   * 本地再无对应文件，记录既无法解析也不会自动消失，角标与冲突列表会永久残留。
+   *
+   * Drop conflict records whose note no longer exists locally and return the removed
+   * paths. Records are persisted and only the "resolve conflict" action clears them, so a
+   * note deleted elsewhere would otherwise leave an unresolvable ghost entry forever.
+   *
+   * @param hasFile 判定路径在本地是否存在文件 / predicate: does the path exist locally
+   * @param normalize 路径归一化函数，默认原样返回 / path normalizer, identity by default
+   */
+  pruneMissingConflicts(
+    hasFile: (path: string) => boolean,
+    normalize: (path: string) => string = (path) => path
+  ): string[] {
+    const removed: string[] = [];
+    for (const path of this.conflictedPaths) {
+      if (!hasFile(normalize(path))) {
+        removed.push(path);
+      }
+    }
+    for (const path of removed) {
+      this.conflictedPaths.delete(path);
+    }
+    return removed;
+  }
+
+  /**
+   * 删除单条冲突记录，并触发持久化与角标刷新回调。
+   * Drop a single conflict record and run the persist + badge-refresh callbacks.
+   *
+   * @returns 记录是否存在并被删除 / whether the record existed and was removed
+   */
+  dropConflict(
+    path: string,
+    persist: (paths: Set<string>) => void,
+    refreshBadge: () => void
+  ): boolean {
+    if (!this.conflictedPaths.delete(path)) {
+      return false;
+    }
+    persist(this.conflictedPaths);
+    refreshBadge();
+    return true;
+  }
 }
