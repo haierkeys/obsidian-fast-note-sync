@@ -1,3 +1,4 @@
+import { normalizePath } from "obsidian";
 import type { FileDownloadSession } from "../utils/types";
 
 /**
@@ -68,6 +69,14 @@ export class SyncState {
   pendingNotePushPageIndex = new Map<string, number>();
   pendingFilePushPageIndex = new Map<string, number>();
   pendingConfigPushPageIndex = new Map<string, number>();
+  /** 本轮同步中由服务端 NeedPush 驱动发起的笔记/文件/配置上传路径集合，用于区分 live-edit ACK 与同步轮次 ACK */
+  public pendingNotePushPaths: Set<string> = new Set();
+  public pendingFilePushPaths: Set<string> = new Set();
+  public pendingConfigPushPaths: Set<string> = new Set();
+  /** 发送 NoteModify 前捕获的本地文件快照，用于 NoteModifyAck 时检测在途编辑（Issue #304） */
+  public pendingNoteSendSnapshots: Map<string, { hash: string; mtime: number; size: number }> = new Map();
+  /** 当 SyncEnd 仍有待处理任务（trueTotal > 0）时暂存各类型时间戳，待该类型无失败完成后再推进 last*SyncTime */
+  public pendingSyncEndTimestamps: Partial<Record<"note" | "file" | "folder" | "setting", number>> = {};
 
   // ─── Sync-session control flags ──────────────────────────────────────────────
   /** 是否正在执行同步流程 / Whether sync process is running */
@@ -240,6 +249,14 @@ export class SyncState {
     this.configSyncEnd = false;
     this.folderSyncEnd = false;
     this.offlineGuardSkippedThisRound = false;
+    this.pendingNoteSendSnapshots.clear();
+    this.pendingSyncEndTimestamps = {};
+    this.pendingNotePushPaths.clear();
+    this.pendingFilePushPaths.clear();
+    this.pendingConfigPushPaths.clear();
+    this.pendingNotePushPageIndex.clear();
+    this.pendingFilePushPageIndex.clear();
+    this.pendingConfigPushPageIndex.clear();
     // 注意：不再清空 scannedXxxHashes。这些哈希是扫描期实打实算出来的，条目自带 mtime/size 校验，
     // 留到下一轮同步结束时提交依然有效；在这里清空会把上一轮（可能仍在收尾）算出的哈希白白丢掉，
     // 导致同一批文件每次同步都要重算。提交由 operator.ts 的 commitScannedHashes 按键移除。
@@ -247,6 +264,48 @@ export class SyncState {
     // carrying their own mtime/size for validation, so they stay valid for the next commit.
     // Clearing them here threw away work from a round that was still finishing, forcing the same
     // files to be re-hashed on every sync. Entries are removed per-key by commitScannedHashes.
+  }
+
+  /**
+   * 兼容别名：重置本轮会话状态（保留 conflictedPaths，直至解决或被剪枝）
+   */
+  reset(): void {
+    this.resetSession();
+  }
+
+  /**
+   * 清理 conflictedPaths 中本地已不存在的失效路径，返回被移除的路径列表
+   * Prune paths from conflictedPaths that no longer exist locally; returns pruned paths.
+   */
+  pruneMissingConflicts(hasFile: (path: string) => boolean, normalize: (path: string) => string): string[] {
+    const pruned: string[] = [];
+    for (const path of Array.from(this.conflictedPaths)) {
+      const normalized = normalize(path);
+      if (!hasFile(normalized)) {
+        this.conflictedPaths.delete(path);
+        this.newConflictedPathsThisRound.delete(path);
+        pruned.push(path);
+      }
+    }
+    return pruned;
+  }
+
+  /**
+   * 从冲突集合中移除指定路径；若确实移除了条目则持久化并刷新状态栏角标
+   * Remove a conflict entry; persists and refreshes badge if removed.
+   */
+  dropConflict(path: string, persist: () => void, refreshBadge: () => void): boolean {
+    const normalized = normalizePath(path);
+    const removedNormalized = this.conflictedPaths.delete(normalized);
+    const removedRaw = normalized !== path ? this.conflictedPaths.delete(path) : false;
+    this.newConflictedPathsThisRound.delete(normalized);
+    this.newConflictedPathsThisRound.delete(path);
+    if (removedNormalized || removedRaw) {
+      persist();
+      refreshBadge();
+      return true;
+    }
+    return false;
   }
 
   /**

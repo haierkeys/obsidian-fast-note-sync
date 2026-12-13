@@ -22,7 +22,7 @@ export class AboutModal extends Modal {
     onOpen() {
         const { contentEl } = this;
         this.containerEl.addClass("fns-about-modal-container");
-        this.titleEl.setText(this.type === 'plugin' ? "插件版本" : "服务器版本");
+        this.titleEl.setText(this.type === 'plugin' ? $("ui.about.plugin_version") : $("ui.about.server_version"));
 
         this.root = createRoot(contentEl);
         this.root.render(
@@ -167,17 +167,21 @@ const ChangelogRenderer = ({ app, content }: { app: App; content: string }) => {
     const ref = React.useRef<HTMLDivElement>(null);
 
     React.useEffect(() => {
-        if (content && ref.current) {
-            ref.current.empty();
-            const component = new Component();
-            void MarkdownRenderer.render(
-                app,
-                content,
-                ref.current,
-                "",
-                component
-            );
-        }
+        const container = ref.current;
+        if (!content || !container) return;
+        container.empty();
+        const component = new Component();
+        component.load();
+        void MarkdownRenderer.render(
+            app,
+            content,
+            container,
+            "",
+            component
+        );
+        return () => {
+            component.unload();
+        };
     }, [content, app]);
 
     return <div ref={ref} className="fns-changelog-content markdown-rendered" />;
@@ -187,20 +191,20 @@ const ChangelogRenderer = ({ app, content }: { app: App; content: string }) => {
  * 历史版本折叠项组件 (Collapsible Changelog History Item)
  */
 const ChangelogHistoryItem = ({
-    app, version, content, defaultOpen, isOpenControlled
+    app, version, content, defaultOpen, expandSignal
 }: {
     app: App; version: string; content: string; defaultOpen: boolean;
-    isOpenControlled?: boolean;
+    expandSignal?: number;
 }) => {
     const [isOpen, setIsOpen] = React.useState(defaultOpen);
 
-    // 监听外部受控的打开状态，以支持从提示框点击一键强开
-    // Listen to external controlled open state, supporting one-click expand from hint bar
+    // 监听外部递增展开信号，即使手动收起后再次点击提示条也能重新展开
+    // Listen to external incrementing expand signal so clicking the hint bar always re-expands
     React.useEffect(() => {
-        if (isOpenControlled !== undefined) {
-            setIsOpen(isOpenControlled);
+        if (expandSignal !== undefined && expandSignal > 0) {
+            setIsOpen(true);
         }
-    }, [isOpenControlled]);
+    }, [expandSignal]);
 
     return (
         <div className={`fns-changelog-history-item ${isOpen ? 'is-expanded' : 'is-collapsed'}`}>
@@ -233,13 +237,13 @@ const VersionItem = ({
     canUpgrade?: boolean; onUpgrade?: () => void; isUpgrading?: boolean; status?: string; isPlugin: boolean;
     app: App;
 }) => {
-    const [firstHistoryOpen, setFirstHistoryOpen] = React.useState(false);
+    const [expandSignal, setExpandSignal] = React.useState(0);
     const containerRef = React.useRef<HTMLDivElement>(null);
 
     // 点击提示词：一键强制展开第一个历史版本，并极其平滑地滚动对齐该卡片头部
     // Click hint: one-key expand the first intermediate version, and smooth scroll into view
     const handleHintClick = () => {
-        setFirstHistoryOpen(true);
+        setExpandSignal(prev => prev + 1);
         window.setTimeout(() => {
             const firstHistoryItem = containerRef.current?.querySelector('.fns-changelog-history-item');
             if (firstHistoryItem) {
@@ -336,7 +340,7 @@ const VersionItem = ({
                                                     version={item.version}
                                                     content={item.changelogContent}
                                                     defaultOpen={false}
-                                                    isOpenControlled={index === 0 ? (firstHistoryOpen || undefined) : undefined}
+                                                    expandSignal={index === 0 ? expandSignal : undefined}
                                                 />
                                             ))}
                                         </div>

@@ -46,6 +46,9 @@ export class ShareManageModal extends Modal {
 
     private render() {
         const { contentEl } = this;
+        const prevList = contentEl.querySelector(".fns-list-container");
+        const savedScrollTop = prevList ? prevList.scrollTop : 0;
+
         contentEl.empty();
         contentEl.addClass("fns-share-manage-modal");
         this.containerEl.addClass("fns-modal-wide");
@@ -54,6 +57,10 @@ export class ShareManageModal extends Modal {
 
         const listContainer = contentEl.createDiv("fns-list-container");
         this.renderList(listContainer);
+
+        if (savedScrollTop > 0) {
+            listContainer.scrollTop = savedScrollTop;
+        }
     }
 
     private renderList(listContainer: HTMLElement) {
@@ -132,6 +139,25 @@ export class ShareManageModal extends Modal {
         }
     }
 
+    private resolveItemBaseUrl(baseUrl?: string): string {
+        const configuredBase = (this.plugin.runApi || this.plugin.settings.api).replace(/\/+$/, "");
+        const serverBase = (baseUrl || "").replace(/\/+$/, "");
+        if (!serverBase) return configuredBase;
+        if (configuredBase) {
+            try {
+                const serverUrl = new URL(serverBase);
+                const configuredUrl = new URL(configuredBase);
+                if (serverUrl.hostname === configuredUrl.hostname && !serverUrl.port && configuredUrl.port) {
+                    serverUrl.port = configuredUrl.port;
+                    return serverUrl.toString().replace(/\/+$/, "");
+                }
+            } catch {
+                // Keep serverBase as-is if URL parsing fails
+            }
+        }
+        return serverBase;
+    }
+
     private renderItem(container: HTMLElement, item: ShareListItem) {
         const itemDiv = container.createDiv("fns-share-manage-item");
         itemDiv.addClass("fns-flex-between", "fns-padding-8-10", "fns-border-b");
@@ -160,14 +186,15 @@ export class ShareManageModal extends Modal {
         const rightDiv = itemDiv.createDiv();
         rightDiv.addClass("fns-flex", "fns-gap-5");
 
-        const shareUrl = `${item.baseUrl || ""}${item.url || ""}`;
+        const shareUrl = `${this.resolveItemBaseUrl(item.baseUrl)}${item.url || ""}`;
 
         new ButtonComponent(rightDiv)
             .setIcon("copy")
             .setTooltip($("ui.share.copy"))
             .onClick(() => {
-                void navigator.clipboard.writeText(shareUrl);
-                showSyncNotice($("ui.share.copy_success"));
+                void navigator.clipboard.writeText(shareUrl)
+                    .then(() => showSyncNotice($("ui.share.copy_success")))
+                    .catch((err) => dumpError("Failed to copy share URL:", err));
             });
 
         const editBtn = new ButtonComponent(rightDiv)
@@ -175,7 +202,10 @@ export class ShareManageModal extends Modal {
             .setDisabled(isCancelled);
         setTooltip(editBtn.buttonEl, $("ui.share_manage.edit"));
         editBtn.onClick(() => {
-            new ShareModal(this.app, this.plugin, item.notePath).open();
+            new ShareModal(this.app, this.plugin, item.notePath, () => {
+                this.page = 1;
+                void this.loadData();
+            }).open();
         });
 
         const cancelBtn = new ButtonComponent(rightDiv)
@@ -231,7 +261,7 @@ export class ShareManageModal extends Modal {
             }
             this.totalRows = res.pager?.totalRows || 0;
         } catch (e) {
-            if (e instanceof Error && e.name === 'AbortError') {
+            if (signal.aborted || (e instanceof Error && e.name === 'AbortError')) {
                 return;
             }
             showSyncNotice($("ui.history.load_failed"));

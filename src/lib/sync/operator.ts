@@ -1,11 +1,11 @@
 import { TFolder, TFile, normalizePath } from "obsidian";
 
-import { receiveFileUpload, receiveFileSyncUpdate, receiveFileSyncDelete, receiveFileSyncMtime, receiveFileSyncChunkDownload, receiveFileSyncEnd, checkAndUploadAttachments, receiveFileSyncRename, receiveFileRenameAck, receiveFileUploadAck, receiveFileDeleteAck, isPluginUnloading } from "./operator_file";
-import { hashContent, hashContentAsync, dump, isPathExcluded, isFolderSyncPathExcluded, configIsPathExcluded, getConfigSyncCustomDirs, generateUUID, showSyncNotice, isLargeBinarySyncRisk, describeBinarySyncLimit, hashFileAsync, formatFileSize, yieldToMain, getPluginDir } from "../utils/helpers";
-import { receiveConfigSyncModify, receiveConfigUpload, receiveConfigSyncMtime, receiveConfigSyncDelete, receiveConfigSyncEnd, configAllPaths, receiveConfigSyncClear, receiveConfigModifyAck, receiveConfigDeleteAck } from "./operator_config";
+import { receiveFileUpload, receiveFileSyncUpdate, receiveFileSyncDelete, receiveFileSyncMtime, receiveFileSyncChunkDownload, receiveFileSyncEnd, checkAndUploadAttachments, receiveFileSyncRename, receiveFileRenameAck, receiveFileUploadAck, receiveFileDeleteAck, isPluginUnloading, resetFileDownloadSessions, failStalledFileDownloadSessions } from "./operator_file";
+import { hashContent, hashContentAsync, dump, dumpError, isPathExcluded, isFolderSyncPathExcluded, configIsPathExcluded, getConfigSyncCustomDirs, generateUUID, showSyncNotice, isLargeBinarySyncRisk, describeBinarySyncLimit, hashFileAsync, formatFileSize, yieldToMain, getPluginDir, sleep } from "../utils/helpers";
+import { receiveConfigSyncModify, receiveConfigUpload, receiveConfigSyncMtime, receiveConfigSyncDelete, receiveConfigSyncEnd, configAllPaths, configShouldSyncFile, receiveConfigSyncClear, receiveConfigModifyAck, receiveConfigDeleteAck } from "./operator_config";
 import { receiveNoteSyncModify, receiveNoteUpload, receiveNoteSyncMtime, receiveNoteSyncDelete, receiveNoteSyncEnd, receiveNoteSyncRename, receiveNoteModifyAck, receiveNoteRenameAck, receiveNoteDeleteAck } from "./operator_note";
 import { SyncMode, SnapFile, SnapFolder, SyncEndData, PathHashFile, NoteSyncData, FileSyncData, ConfigSyncData, FolderSyncData } from "../utils/types";
-import { receiveFolderSyncModify, receiveFolderSyncDelete, receiveFolderSyncRename, receiveFolderSyncEnd } from "./operator_folder";
+import { receiveFolderSyncModify, receiveFolderSyncDelete, receiveFolderSyncRename, receiveFolderSyncEnd, receiveFolderModifyAck, receiveFolderRenameAck, receiveFolderDeleteAck } from "./operator_folder";
 import { FileCloudPreview } from "../storage/file_cloud_preview";
 import { SyncLogManager } from "./sync_log_manager";
 import * as WSAction from "./websocket_action";
@@ -14,14 +14,31 @@ import { $ } from "../../i18n/lang";
 import { SyncType } from "./sync_progress_tracker";
 import { ConfirmModal } from "../../views/confirm-modal";
 
-// C9: 离线超墓碑期保护 — 默认与服务端 soft-delete-retention-time 默认值对应（90 天），
-// 先硬编码常量；服务端墓碑物理清除窗口过后，长期离线设备重连若检测到"本地有服务端无"的
-// 待上传文件，可能是已被服务端物理清除的删除墓碑被误判为本地新增而复活，需用户确认
-// C9: Offline tombstone-retention guard — hardcoded default aligned with the server's
-// soft-delete-retention-time default (90 days). After the server physically purges tombstones,
-// a long-offline device reconnecting may misidentify already-deleted files (server-side purged)
-// as "local-only new files" and revive them; require user confirmation before uploading.
+// C9: 离线超墓碑期保护 — 默认与服务端 soft-delete-retention-time 默认值对应（90 天）
 const OFFLINE_TOMBSTONE_GUARD_MS = 90 * 24 * 60 * 60 * 1000;
+
+// 串行化离线守护弹窗队列，避免 note 与 file 并发 SyncEnd 时弹窗重叠
+let offlineGuardPromptQueue: Promise<void> = Promise.resolve();
+
+// 模块级状态栏延迟清空定时器，防止新同步或插件卸载时旧定时器误清状态栏
+let statusBarClearTimer: number | null = null;
+// 上一次扫描停滞下载会话的时间戳，节流避免每 100ms 重复遍历
+let lastStallScanTime = 0;
+
+function clearStatusBarTimer(): void {
+  if (statusBarClearTimer !== null) {
+    window.clearTimeout(statusBarClearTimer);
+    statusBarClearTimer = null;
+  }
+}
+
+function scheduleStatusBarClear(plugin: FastSync, delayMs = 10000): void {
+  clearStatusBarTimer();
+  statusBarClearTimer = window.setTimeout(() => {
+    statusBarClearTimer = null;
+    plugin.updateStatusBar("");
+  }, delayMs);
+}
 
 function isOfflineTombstoneGuardDue(plugin: FastSync): boolean {
   const lastSuccess = Number(plugin.localStorageManager.getMetadata("lastSyncSuccessTime"));
@@ -42,6 +59,21 @@ function confirmOfflineTombstoneUpload(plugin: FastSync, uploadCount: number): P
       true,
       () => resolve(false)
     ).open();
+  });
+}
+
+function confirmOfflineTombstoneUploadSerialized(plugin: FastSync, uploadCount: number): Promise<boolean> {
+  const prev = offlineGuardPromptQueue;
+  let release!: () => void;
+  offlineGuardPromptQueue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return prev.then(async () => {
+    try {
+      return await confirmOfflineTombstoneUpload(plugin, uploadCount);
+    } finally {
+      release();
+    }
   });
 }
 
@@ -96,6 +128,11 @@ function commitScannedHashes(scanned: ScannedHashMap, commit: (m: ScannedHashMap
  * 检查同步是否完成
  */
 export function checkSyncCompletion(plugin: FastSync, intervalId?: number, syncStartTime?: number, ownerContext?: string) {
+  // 非会话 ACK 不得完成或重置同步。 / Live-edit ACKs must not finish an inactive round.
+  if (!plugin.syncState.activeSyncContext) {
+    if (intervalId) window.clearInterval(intervalId);
+    return;
+  }
   // 会话归属守卫：本轮检测所属的 context 已被新会话取代，说明是旧会话的迟到定时器
   // （例如断线重连后旧会话的 BatchAck 超时才姗姗来迟），此时只清理自己的 interval，
   // 不再触碰任何共享同步状态，避免把新会话的进度/上下文误清掉
@@ -111,21 +148,34 @@ export function checkSyncCompletion(plugin: FastSync, intervalId?: number, syncS
     }
     return;
   }
-  // 超时保底：调大为 300s 以支持超大库（多批次）的分批同步，防止误判超时终止
-  // Safety timeout: increased to 300s to support large vaults with many batches, preventing false timeout termination
-  const SYNC_TIMEOUT_MS = 300000;
-  if (syncStartTime && Date.now() - syncStartTime > SYNC_TIMEOUT_MS) {
+  // 定期清理长时间无分片进展的停滞下载会话（每 5s 检查一次，120s 无活动视为停滞）
+  const now = Date.now();
+  if (now - lastStallScanTime >= 5000) {
+    lastStallScanTime = now;
+    failStalledFileDownloadSessions(plugin, 120000);
+  }
+
+  // 活跃度看门狗（P0-6 / PR #280 / #284 / #285）：仅当连续 300s 没有任何同步进度/分片收发活动时
+  // 才判定停滞超时，不再用固定 300s 总时长截断正常推进中的超大型首次同步
+  const SYNC_STALL_TIMEOUT_MS = 300000;
+  const lastActivity = Math.max(syncStartTime || 0, plugin.progressTracker.getLastActivityTime());
+  if (now - lastActivity > SYNC_STALL_TIMEOUT_MS) {
     if (intervalId) {
       window.clearInterval(intervalId);
       if (plugin.syncState.progressCheckIntervalId === intervalId) {
         plugin.syncState.progressCheckIntervalId = null;
       }
     }
-    dump(`Sync completion timeout after ${SYNC_TIMEOUT_MS}ms. Tasks: note=${JSON.stringify(plugin.noteSyncTasks)}, file=${JSON.stringify(plugin.fileSyncTasks)}, folder=${JSON.stringify(plugin.folderSyncTasks)}, config=${JSON.stringify(plugin.configSyncTasks)}`)
-    plugin.syncState.activeSyncContext = null; // 同步超时，清空活跃的上下文 / Sync timeout, reset the active context
+    dump(`Sync inactivity timeout after ${SYNC_STALL_TIMEOUT_MS}ms. Tasks: note=${JSON.stringify(plugin.noteSyncTasks)}, file=${JSON.stringify(plugin.fileSyncTasks)}, folder=${JSON.stringify(plugin.folderSyncTasks)}, config=${JSON.stringify(plugin.configSyncTasks)}`);
+    plugin.syncState.activeSyncContext = null;
+    plugin.isSyncing = false;
+    plugin.isSyncRequesting = false;
     plugin.syncTypeCompleteCount = 0;
+    resetFileDownloadSessions(plugin);
+    settleAllBatchSendSessionsOnClose();
+    plugin.concurrencyLimiter.clear();
     plugin.resetSyncTasks();
-    plugin.syncPageStateMap.clear(); // 清空残留的页状态 / Clear stale page state map
+    plugin.syncPageStateMap.clear();
     plugin.totalFilesToDownload = 0;
     plugin.downloadedFilesCount = 0;
     plugin.totalChunksToDownload = 0;
@@ -133,16 +183,9 @@ export function checkSyncCompletion(plugin: FastSync, intervalId?: number, syncS
     plugin.totalChunksToUpload = 0;
     plugin.uploadedChunksCount = 0;
     plugin.progressTracker.forceComplete();
-    // 超时保底不代表真正完成：仍有下载会话未结束时，如实提示"部分未完成"，而非静默上报成功
-    // A safety timeout does not mean genuine completion: if download sessions are still pending,
-    // surface "partially incomplete" instead of silently reporting success
-    if (plugin.fileDownloadSessions.size > 0) {
-      dump(`Sync completion timeout with ${plugin.fileDownloadSessions.size} unfinished file download session(s), reporting partial completion.`);
-      plugin.updateStatusBar($("ui.status.timeout_partial"));
-    } else {
-      plugin.updateStatusBar($("ui.status.completed"));
-    }
-    window.setTimeout(() => plugin.updateStatusBar(""), 10000);
+    // 超时总是未完成，不能因没有附件下载就显示成功。 / Timeout is never success.
+    plugin.updateStatusBar($("ui.status.timeout_partial"));
+    scheduleStatusBarClear(plugin, 10000);
     return;
   }
 
@@ -223,14 +266,35 @@ export function checkSyncCompletion(plugin: FastSync, intervalId?: number, syncS
       timestamp: Date.now()
     });
 
-    // C9: 在 resetSyncTasks（会连带重置 offlineGuardSkippedThisRound）之前先取走本轮是否被
-    // 离线超墓碑期保护拦截过的标记，用于下方决定是否可信地刷新 lastSyncSuccessTime
-    // C9: capture whether this round was intercepted by the offline tombstone-retention guard
-    // before resetSyncTasks (which also clears offlineGuardSkippedThisRound), so we can decide
-    // below whether refreshing lastSyncSuccessTime is trustworthy
+    // C9: 在 resetSyncTasks（会连带重置 offlineGuardSkippedThisRound 与 pendingSyncEndTimestamps）之前
+    // 先取走本轮状态并按类型在 failed === 0 时推进延迟的 last*SyncTime（P0-6）
     const offlineGuardSkippedThisRound = plugin.syncState.offlineGuardSkippedThisRound;
+    const pendingTs = plugin.syncState.pendingSyncEndTimestamps;
+    const folderCleanSuccess = plugin.settings.syncEnabled && plugin.folderSyncTasks.failed === 0;
+
+    if (pendingTs.note && plugin.noteSyncTasks.failed === 0 && pendingTs.note > Number(plugin.localStorageManager.getMetadata("lastNoteSyncTime"))) {
+      plugin.localStorageManager.setMetadata("lastNoteSyncTime", pendingTs.note);
+    }
+    if (pendingTs.file && plugin.fileSyncTasks.failed === 0 && pendingTs.file > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
+      plugin.localStorageManager.setMetadata("lastFileSyncTime", pendingTs.file);
+    }
+    if (pendingTs.folder && plugin.folderSyncTasks.failed === 0 && pendingTs.folder > Number(plugin.localStorageManager.getMetadata("lastFolderSyncTime"))) {
+      plugin.localStorageManager.setMetadata("lastFolderSyncTime", pendingTs.folder);
+    }
+    if (pendingTs.setting && plugin.configSyncTasks.failed === 0 && pendingTs.setting > Number(plugin.localStorageManager.getMetadata("lastConfigSyncTime"))) {
+      plugin.localStorageManager.setMetadata("lastConfigSyncTime", pendingTs.setting);
+    }
+
+    plugin.fileHashManager?.flush();
+    plugin.configHashManager?.flush();
+    plugin.folderSnapshotManager?.flush();
+    if (folderCleanSuccess && plugin.folderSnapshotManager?.isReady()) {
+      plugin.folderSnapshotManager.reconcileWithVault();
+    }
 
     plugin.syncState.activeSyncContext = null; // 同步完成，清空活跃的上下文 / Sync completed, reset the active context
+    plugin.isSyncing = false;
+    plugin.isSyncRequesting = false;
     plugin.syncTypeCompleteCount = 0;
     plugin.resetSyncTasks();
     plugin.syncPageStateMap.clear(); // 同步完成，清空残留的页状态 / Sync completed, clear page state map
@@ -267,15 +331,7 @@ export function checkSyncCompletion(plugin: FastSync, intervalId?: number, syncS
       plugin.localStorageManager.setMetadata("isInitSync", true);
     }
 
-    // C9: 记录每次同步成功完成的时间戳，供离线超墓碑期保护判断本机离线时长；
-    // 但若本轮有类型被离线守护拦截（用户点「取消」），说明本轮并未真正处理完那批风险文件，
-    // 不能刷新该时间戳——否则离线时长会被清零，导致下一轮保护形同虚设、风险文件被静默上传
-    // C9: record the timestamp of every successful sync completion, used by the offline
-    // tombstone-retention guard to judge how long this device has been offline. But if any type
-    // was intercepted by the offline guard this round (user clicked "Cancel"), that batch of
-    // risky files was never actually handled — refreshing the timestamp would zero out the
-    // offline duration and silently defeat the guard on the very next round.
-    if (!offlineGuardSkippedThisRound) {
+    if (!offlineGuardSkippedThisRound && totalFailed === 0) {
       plugin.localStorageManager.setMetadata("lastSyncSuccessTime", Date.now());
     }
 
@@ -287,8 +343,10 @@ export function checkSyncCompletion(plugin: FastSync, intervalId?: number, syncS
     // 同步完成后刷新分享指示器状态
     // Refresh share indicator state after sync completion
     void plugin.shareIndicatorManager?.syncWithServer();
+    // 补发同步期间的本地配置变更。 / Replay local config edits deferred during the round.
+    void plugin.configManager.flushPendingChanges().catch(error => dumpError("Deferred config sync failed", error));
 
-    window.setTimeout(() => plugin.updateStatusBar(""), 10000);
+    scheduleStatusBarClear(plugin, 10000);
   } else {
     // --- 强制完成逻辑与 90% 补偿 ---
     let statusText = $("ui.status.syncing");
@@ -339,6 +397,9 @@ export const receiveOperators: Map<WSAction.WSReceiveAction, OperatorHandler> = 
   [WSAction.FolderSyncModify, receiveFolderSyncModify],
   [WSAction.FolderSyncDelete, receiveFolderSyncDelete],
   [WSAction.FolderSyncRename, receiveFolderSyncRename],
+  [WSAction.FolderModifyAck, (data, plugin) => receiveFolderModifyAck(data as { lastTime?: number; path?: string }, plugin)],
+  [WSAction.FolderRenameAck, (data, plugin) => receiveFolderRenameAck(data as { lastTime?: number; path?: string }, plugin)],
+  [WSAction.FolderDeleteAck, (data, plugin) => receiveFolderDeleteAck(data as { lastTime?: number; path?: string }, plugin)],
   [WSAction.FolderSyncEnd, (data, plugin) => receiveSyncEndWrapper(data, plugin, "folder")],
   // --- 分批同步确认 BatchAck handlers ---
   // Each handler emits the event on the websocket bus so sendInBatches can unblock the await.
@@ -370,8 +431,9 @@ async function handleSyncPage(data: unknown, plugin: FastSync, type: "note" | "f
   // 通知进度追踪器
   plugin.progressTracker.recordPageProgress(type, pageMsg.pageIndex, pageMsg.totalCount, pageMsg.isLast);
 
-  // 登记当前下载分页状态 (Register page metadata)
-  plugin.syncPageStateMap.set(type, {
+  // 登记当前下载分页状态（按 type:pageIndex 键控，避免 W_down > 0 多页在途时互相覆盖）
+  // Register page metadata keyed by type:pageIndex so pipelined pages do not overwrite each other
+  plugin.syncPageStateMap.set(`${type}:${pageMsg.pageIndex}`, {
     pageIndex: pageMsg.pageIndex,
     pageSize: pageMsg.pageSize,
     totalCount: pageMsg.totalCount,
@@ -419,15 +481,21 @@ async function receiveSyncEndWrapper(data: unknown, plugin: FastSync, type: "not
   const syncData = data as SyncEndData;
   dump(`Receive ${type} sync end (wrapper):`, syncData.context, syncData);
 
-  // SyncEnd 隐式全 ack（设计稿 §3.2）：本类型上行批发送若仍有窗口会话存活（W>0 时可能仍有在途 timer），
-  // 视为全部批已确认，清空 timer 并结束会话；W==0/旧路径下没有会话注册，no-op
+  if (syncData.context && plugin.syncState.activeSyncContext !== syncData.context) {
+    dump(`[SyncContext] Discard stale ${type} SyncEnd (context=${syncData.context})`);
+    return;
+  }
+
+  // SyncEnd 隐式全 ack（设计稿 §3.2）：核对 context 后结算本类型的在途上行批发送会话
   const batchAckEventByType: Record<"note" | "file" | "config" | "folder", string> = {
     note: "NoteSyncBatchAck",
     file: "FileSyncBatchAck",
     config: "SettingSyncBatchAck",
     folder: "FolderSyncBatchAck",
   };
-  settleBatchSendSessionOnSyncEnd(batchAckEventByType[type]);
+  settleBatchSendSessionOnSyncEnd(batchAckEventByType[type], syncData.context);
+
+  const trackerType: SyncType = type === "config" ? "setting" : type;
 
   // 1. 基础任务计数解析
   const tasks = type === "note" ? plugin.noteSyncTasks : type === "file" ? plugin.fileSyncTasks : type === "config" ? plugin.configSyncTasks : plugin.folderSyncTasks;
@@ -436,89 +504,102 @@ async function receiveSyncEndWrapper(data: unknown, plugin: FastSync, type: "not
   tasks.needSyncMtime = syncData.needSyncMtimeCount || 0;
   tasks.needDelete = syncData.needDeleteCount || 0;
 
-  // C9: 离线超墓碑期保护 — 本类型即将上传"本地有服务端无"的文件，且本机已长期离线超过墓碑
-  // 保留期，先弹窗确认；取消则本轮跳过该类型同步（上传/修改/删除/时间戳一并推迟到下次），
-  // 其余同步类型（笔记/文件互不影响，文件夹/配置独立同步）不受影响正常继续
-  // C9: Offline tombstone-retention guard — this type is about to upload "local-only" files and
-  // the device has been offline past the tombstone retention window; confirm first. Cancelling
-  // skips this type's sync round entirely (upload/modify/delete/mtime all deferred to next round);
-  // other sync types are unaffected and proceed normally.
+  // C9: 离线超墓碑期保护 — 串行化弹窗确认；确认后复检 context 归属，取消则直接早退（不删除 pendingDelete、不清空 pendingModifies、不提交 scannedHashes、不推进 last*SyncTime）
   let offlineGuardSkipped = false;
   if ((type === "note" || type === "file") && tasks.needUpload > 0 && isOfflineTombstoneGuardDue(plugin)) {
-    const proceed = await confirmOfflineTombstoneUpload(plugin, tasks.needUpload);
+    const proceed = await confirmOfflineTombstoneUploadSerialized(plugin, tasks.needUpload);
+    if (syncData.context && plugin.syncState.activeSyncContext !== syncData.context) {
+      dump(`[SyncContext] ${type} SyncEnd superseded while waiting for offline guard prompt (context=${syncData.context})`);
+      return;
+    }
     if (!proceed) {
       offlineGuardSkipped = true;
-      plugin.syncState.offlineGuardSkippedThisRound = true;
-      tasks.needUpload = 0;
-      tasks.needModify = 0;
-      tasks.needSyncMtime = 0;
-      tasks.needDelete = 0;
     }
+  }
+
+  if (offlineGuardSkipped) {
+    plugin.syncState.offlineGuardSkippedThisRound = true;
+    tasks.needUpload = 0;
+    tasks.needModify = 0;
+    tasks.needSyncMtime = 0;
+    tasks.needDelete = 0;
+    plugin.progressTracker.setDownloadTotal(trackerType, 0, plugin.syncState.syncDownChunkNum);
+    plugin.progressTracker.recordUploadComplete(trackerType, tasks.completed);
+    if (type === "note") {
+      plugin.noteSyncEnd = true;
+    } else if (type === "file") {
+      plugin.fileSyncEnd = true;
+    }
+    plugin.syncTypeCompleteCount++;
+    dump(`[OfflineGuard] Skipped ${type} sync round by user cancellation; preserving pending queues and lastSyncTime`);
+    return;
   }
 
   const trueTotal = tasks.needUpload + tasks.needModify + tasks.needSyncMtime + tasks.needDelete;
-  const trackerType: SyncType = type === "config" ? "setting" : type;
   plugin.progressTracker.setDownloadTotal(trackerType, trueTotal, plugin.syncState.syncDownChunkNum);
   plugin.progressTracker.recordUploadComplete(trackerType, tasks.completed);
 
-  // 1.1 注意：v1.1 协议中 End 消息不再携带 messages 列表。
-  // 排除项的处理将依赖于后端是否推送相关通知。
-
-  // 2. SyncEnd 到达说明服务端已处理本轮同步（含删除），将 pending 删除路径从 hashManager 移除
-  // SyncEnd means server processed this sync round (including deletes); remove pending delete paths from hashManager
+  // 2. SyncEnd 到达说明服务端已处理本轮删除，将 pendingDelete 路径从 hashManager/snapshotManager 移除；
+  // 仅当 trueTotal === 0 时清理 pending*Modifies；trueTotal > 0 时保留 pending*Modifies 等待各自 ACK 提交，
+  // 并将 syncData.lastTime 暂存至 pendingSyncEndTimestamps，待该类型全部无失败完成后再推进 last*SyncTime（P0-6）
   if (type === "note") {
-    plugin.fileHashManager.removeFileHashes(plugin.pendingDeleteNotePaths)
-    plugin.pendingDeleteNotePaths.clear()
-    // 同步结束，提交本轮同步中可能产生的待确认上传 hash
-    plugin.fileHashManager.setFileHashes(plugin.pendingNoteModifies, (path) => plugin.app.vault.getFileByPath(path)?.stat)
-    plugin.pendingNoteModifies.clear()
-    plugin.localStorageManager.clearPending('pendingNoteModifies')
-    // 同步结束，提交扫描阶段计算出的哈希 (Commit hashes calculated during scan)
+    plugin.fileHashManager.removeFileHashes(plugin.pendingDeleteNotePaths);
+    plugin.pendingDeleteNotePaths.clear();
+    if (trueTotal === 0) {
+      plugin.fileHashManager.setFileHashes(plugin.pendingNoteModifies, (path) => plugin.app.vault.getFileByPath(path)?.stat);
+      plugin.pendingNoteModifies.clear();
+      plugin.localStorageManager.clearPending('pendingNoteModifies');
+    } else if (syncData.lastTime) {
+      plugin.syncState.pendingSyncEndTimestamps.note = syncData.lastTime;
+    }
     commitScannedHashes(plugin.scannedNoteHashes, (m) => plugin.fileHashManager.bulkSetFromScanned(m));
-    // 同步结束，强制落盘本轮防抖累积的哈希写入
     plugin.fileHashManager.flush();
   } else if (type === "file") {
-    plugin.fileHashManager.removeFileHashes(plugin.pendingDeleteFilePaths)
-    plugin.pendingDeleteFilePaths.clear()
-    // 同步结束，提交本轮同步中可能产生的待确认上传 hash
-    plugin.fileHashManager.setFileHashes(plugin.pendingUploadHashes, (path) => plugin.app.vault.getFileByPath(path)?.stat)
-    plugin.pendingUploadHashes.clear()
-    plugin.localStorageManager.clearPending('pendingUploadHashes')
-    // 同步结束，提交扫描阶段计算出的哈希 (Commit hashes calculated during scan)
+    plugin.fileHashManager.removeFileHashes(plugin.pendingDeleteFilePaths);
+    plugin.pendingDeleteFilePaths.clear();
+    if (trueTotal === 0) {
+      plugin.fileHashManager.setFileHashes(plugin.pendingUploadHashes, (path) => plugin.app.vault.getFileByPath(path)?.stat);
+      plugin.pendingUploadHashes.clear();
+      plugin.localStorageManager.clearPending('pendingUploadHashes');
+    } else if (syncData.lastTime) {
+      plugin.syncState.pendingSyncEndTimestamps.file = syncData.lastTime;
+    }
     commitScannedHashes(plugin.scannedFileHashes, (m) => plugin.fileHashManager.bulkSetFromScanned(m));
-    // 同步结束，强制落盘本轮防抖累积的哈希写入
     plugin.fileHashManager.flush();
   } else if (type === "folder") {
     plugin.folderSnapshotManager.removeFolders(plugin.pendingDeleteFolderPaths);
-    plugin.pendingDeleteFolderPaths.clear()
-    // 同步结束，强制落盘本轮防抖累积的快照写入
+    plugin.pendingDeleteFolderPaths.clear();
+    if (trueTotal > 0 && syncData.lastTime) {
+      plugin.syncState.pendingSyncEndTimestamps.folder = syncData.lastTime;
+    }
     plugin.folderSnapshotManager.flush();
   } else if (type === "config") {
     if (plugin.configHashManager && plugin.configHashManager.isReady()) {
-      plugin.configHashManager.removeFileHashes(plugin.pendingDeleteConfigPaths)
-      // 同步结束，提交本轮同步中可能产生的待确认上传 hash
-      await plugin.configHashManager.setFileHashes(plugin.pendingConfigModifies, async (path) => {
-        const isVirtual = path.startsWith(plugin.localStorageManager.syncPathPrefix)
-        if (isVirtual) return { mtime: Date.now(), size: plugin.localStorageManager.getItemValue(plugin.localStorageManager.pathToKey(path) || "")?.length || 0 }
-        try {
-          return await plugin.app.vault.adapter.stat(normalizePath(path))
-        } catch {
-          return null
-        }
-      })
+      plugin.configHashManager.removeFileHashes(plugin.pendingDeleteConfigPaths);
+      if (trueTotal === 0) {
+        await plugin.configHashManager.setFileHashes(plugin.pendingConfigModifies, async (path) => {
+          const isVirtual = path.startsWith(plugin.localStorageManager.syncPathPrefix);
+          if (isVirtual) return { mtime: Date.now(), size: plugin.localStorageManager.getItemValue(plugin.localStorageManager.pathToKey(path) || "")?.length || 0 };
+          try {
+            return await plugin.app.vault.adapter.stat(normalizePath(path));
+          } catch {
+            return null;
+          }
+        });
+      }
     }
-    plugin.pendingDeleteConfigPaths.clear()
-    plugin.pendingConfigModifies.clear()
-    plugin.localStorageManager.clearPending('pendingConfigModifies')
-    // 同步结束，提交扫描阶段计算出的哈希 (Commit hashes calculated during scan)
+    plugin.pendingDeleteConfigPaths.clear();
+    if (trueTotal === 0) {
+      plugin.pendingConfigModifies.clear();
+      plugin.localStorageManager.clearPending('pendingConfigModifies');
+    } else if (syncData.lastTime) {
+      plugin.syncState.pendingSyncEndTimestamps.setting = syncData.lastTime;
+    }
     commitScannedHashes(plugin.scannedConfigHashes, (m) => plugin.configHashManager.bulkSetFromScanned(m));
-    // 同步结束，强制落盘本轮防抖累积的哈希写入
     plugin.configHashManager.flush();
   }
 
-  //dddd
-
-  // 3. 调用原始 End 处理函数 (更新时间戳等)
+  // 3. 调用原始 End 处理函数 (当 trueTotal === 0 时立即推进 last*SyncTime)
   if (type === "note") {
     await receiveNoteSyncEnd(data, plugin);
     plugin.noteSyncEnd = true;
@@ -533,20 +614,7 @@ async function receiveSyncEndWrapper(data: unknown, plugin: FastSync, type: "not
     plugin.folderSyncEnd = true;
   }
 
-  // 原始 End 处理函数会从原始 syncData 无条件重置 needUpload 等统计字段（用于展示进度条），
-  // 离线守护取消后需要再次清零，避免同步小结日志误报"仍有 N 项待上传"
-  // The original End handler unconditionally resets needUpload/etc. stats from raw syncData
-  // (for progress display); re-zero them after an offline-guard cancellation so the sync summary
-  // log doesn't falsely report "N items still pending upload"
-  if (offlineGuardSkipped) {
-    tasks.needUpload = 0;
-    tasks.needModify = 0;
-    tasks.needSyncMtime = 0;
-    tasks.needDelete = 0;
-  }
-
   // 4. 针对已就绪的本模块，如果存在服务端待下载任务，且尚未发送过首拉，则立即触发首拉 Ack 信号
-  // 4. For the ready module, if there are pending tasks to download and initial ACK is not sent, trigger it immediately
   const taskTotal = plugin.progressTracker.getTypeTaskTotal(trackerType);
   if (taskTotal > 0 && !plugin.progressTracker.isInitialAckSent(trackerType)) {
     dump(`[Sync] Triggering initial ACK for type: ${trackerType}, total tasks: ${taskTotal}`);
@@ -571,25 +639,36 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
     dump("Sync already in progress, skipping");
     return;
   }
+  clearStatusBarTimer();
   plugin.isSyncing = true;
 
-  // 同步开始前，全局清空上一轮残留的 conflict-notes 物理冲突临时目录中的文件（位于插件目录下，避免 Windows 锁定目录报错）
-  // Before sync: clear any leftover conflict-notes backup files from the previous round
+  // 同步开始前，仅清理已无对应未解决冲突的残留 conflict-notes 备份文件，保留仍在 conflictedPaths 中的 .base.md/.remote.md/.meta.json
+  // Before sync: prune only orphaned conflict-notes backups while preserving active unresolved conflict backups
   const adapter = plugin.app.vault.adapter;
   const conflictDir = `${getPluginDir(plugin)}/conflict-notes`;
+  const activeConflictPrefixes = new Set<string>();
+  for (const conflictPath of plugin.syncState.conflictedPaths) {
+    const normalizedConflict = normalizePath(conflictPath);
+    const safeName = (normalizedConflict.split("/").pop() || "note").replace(/[\\/:*?"<>|]/g, "_");
+    activeConflictPrefixes.add(`${safeName}_${hashContent(normalizedConflict)}.`);
+  }
   try {
     if (await adapter.exists(conflictDir)) {
       const files = await adapter.list(conflictDir);
       const deletePromises: Promise<void>[] = [];
       if (files && files.files) {
         for (const f of files.files) {
-          deletePromises.push(adapter.remove(f));
+          const fileName = f.split("/").pop() || "";
+          const belongsToActiveConflict = Array.from(activeConflictPrefixes).some(prefix => fileName.startsWith(prefix));
+          if (!belongsToActiveConflict) {
+            deletePromises.push(adapter.remove(f));
+          }
         }
       }
       await Promise.all(deletePromises);
     }
   } catch (e) {
-    dump("Failed to clear conflict-notes folder:", e);
+    dump("Failed to clear orphaned conflict-notes files:", e);
   }
 
   // 仅清空本轮捕获的局部新冲突集合，防止上一轮残留的冲突引起本轮再次多余弹出冲突列表。
@@ -798,17 +877,21 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
           if (file instanceof TFile) {
             if (isPathExcluded(file.path, plugin)) continue;
             if (file.extension === "md") {
+              // Issue #276: 处于未解决冲突状态的笔记不得在同步扫描期强制推送，防止覆盖其他设备
+              if (plugin.syncState.conflictedPaths.has(file.path)) continue;
+
+              const cachedNoteHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
+              // P0-1: 增量跳过要求本地有效缓存哈希与云端同步基准表（syncHashMap）一致
               if (isLoadLastTime
                 && file.stat.mtime < Number(plugin.localStorageManager.getMetadata("lastNoteSyncTime"))
-                && plugin.fileHashManager.getPathHash(file.path) !== null
-                && !plugin.pendingNoteModifies.has(file.path)
-                && !plugin.syncState.conflictedPaths.has(file.path)) continue;
+                && cachedNoteHash !== null
+                && cachedNoteHash === plugin.fileHashManager.getPathHash(file.path)
+                && !plugin.pendingNoteModifies.has(file.path)) continue;
 
               // Skip excessively large .md files (>noteSyncLimit MB)
               const noteLimit = (plugin.settings.noteSyncLimit ?? 20) * 1024 * 1024;
               if (file.stat.size > noteLimit) continue;
 
-              const cachedNoteHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
               if (cachedNoteHash !== null) {
                 const baseHash = plugin.fileHashManager.getPathHash(file.path);
                 notes.push({
@@ -825,10 +908,17 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
                 hashComputeCount++;
                 const notePath = file.path, noteMtime = file.stat.mtime, noteCtime = file.stat.ctime, noteSize = file.stat.size;
                 await scheduleHashTask(async () => {
+                  let timeoutId: number | null = null;
                   try {
+                    // PR #281 / P2-8: 将 vault.read 与 hashContentAsync 一并纳入超时竞速，并在 finally 释放定时器
                     const contentHash = await Promise.race([
-                      hashContentAsync(await plugin.app.vault.read(file)),
-                      new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error(`Hash timeout`)), 15000))
+                      (async () => {
+                        const content = await plugin.app.vault.read(file);
+                        return await hashContentAsync(content);
+                      })(),
+                      new Promise<never>((_, reject) => {
+                        timeoutId = window.setTimeout(() => reject(new Error("Hash timeout")), 15000);
+                      })
                     ]);
                     plugin.scannedNoteHashes.set(notePath, { hash: contentHash, mtime: noteMtime, size: noteSize });
                     const baseHash = plugin.fileHashManager.getPathHash(notePath);
@@ -843,6 +933,8 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
                     });
                   } catch {
                     // 哈希失败或超时，跳过该文件，不计入本轮同步 / Skip file on hash failure or timeout
+                  } finally {
+                    if (timeoutId !== null) window.clearTimeout(timeoutId);
                   }
                 });
               }
@@ -853,12 +945,14 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
               const skipSync = plugin.settings.cloudPreviewEnabled && (!plugin.settings.cloudPreviewTypeRestricted || FileCloudPreview.isRestrictedType("." + file.extension));
               if (skipSync) continue;
 
+              const cachedFileHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
+              // P0-1: 增量跳过要求本地有效缓存哈希与云端同步基准表（syncHashMap）一致
               if (isLoadLastTime
                 && file.stat.mtime < Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))
-                && plugin.fileHashManager.getPathHash(file.path) !== null
+                && cachedFileHash !== null
+                && cachedFileHash === plugin.fileHashManager.getPathHash(file.path)
                 && !plugin.pendingUploadHashes.has(file.path)) continue;
 
-              const cachedFileHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
               if (cachedFileHash !== null) {
                 const baseHash = plugin.fileHashManager.getPathHash(file.path);
                 files.push({
@@ -875,10 +969,13 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
                 hashComputeCount++;
                 const attPath = file.path, attMtime = file.stat.mtime, attCtime = file.stat.ctime, attSize = file.stat.size;
                 await scheduleHashTask(async () => {
+                  let timeoutId: number | null = null;
                   try {
                     const contentHash = await Promise.race([
                       hashFileAsync(plugin.app, attPath),
-                      new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error(`Hash timeout`)), 15000))
+                      new Promise<never>((_, reject) => {
+                        timeoutId = window.setTimeout(() => reject(new Error("Hash timeout")), 15000);
+                      })
                     ]);
                     plugin.scannedFileHashes.set(attPath, { hash: contentHash, mtime: attMtime, size: attSize });
                     const baseHash = plugin.fileHashManager.getPathHash(attPath);
@@ -893,6 +990,8 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
                     });
                   } catch {
                     // 哈希失败或超时，跳过该文件，不计入本轮同步 / Skip file on hash failure or timeout
+                  } finally {
+                    if (timeoutId !== null) window.clearTimeout(timeoutId);
                   }
                 });
               }
@@ -979,24 +1078,37 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
       }
     }
 
-    const configDirs = [plugin.app.vault.configDir, ...getConfigSyncCustomDirs(plugin)]
-    const configPaths = plugin.settings.configSyncEnabled && shouldSyncConfigs ? await configAllPaths(configDirs, plugin) : [];
+    const configDirs = [plugin.app.vault.configDir, ...getConfigSyncCustomDirs(plugin)];
+    let configPaths: string[] = [];
+    let configScanFailed = false;
+    if (plugin.settings.configSyncEnabled && shouldSyncConfigs) {
+      try {
+        configPaths = await configAllPaths(configDirs, plugin);
+      } catch (e) {
+        // P0-2: 配置目录扫描异常仅隔离失败配置同步（跳过 delConfigs/missingConfigs/SettingSync），不中断笔记/附件/文件夹同步
+        configScanFailed = true;
+        dumpError("[FastSync] Config scan failed, isolating failure to config sync only:", e);
+        SyncLogManager.getInstance().addLog('info', 'ConfigScan', e instanceof Error ? e.message : String(e), 'error');
+        plugin.configSyncTasks.failed++;
+        plugin.configSyncEnd = true;
+        plugin.progressTracker.setDownloadTotal('setting', 0, plugin.syncState.syncDownChunkNum);
+        plugin.progressTracker.recordUploadComplete('setting', 0);
+      }
+    }
 
     let configCount = 0;
     const totalConfigs = configPaths.length;
     // 获取已处理的基础文件数，用于连续进度条
-    const baseProcessedCount = plugin.settings.syncEnabled ? plugin.app.vault.getAllLoadedFiles().length : 0;
+    const baseProcessedCount = plugin.settings.syncEnabled && shouldSyncNotes ? plugin.app.vault.getAllLoadedFiles().length : 0;
     const overallTotal = baseProcessedCount + totalConfigs;
 
     for (const path of configPaths) {
-      if (++configCount % 20 === 0) { // 已将 50 优化为 20
+      if (++configCount % 20 === 0) {
         await sleep(0);
         if (isPluginUnloading) {
-          plugin.syncState.activeSyncContext = null; // 插件卸载中，清空上下文 / Plugin unloading, reset the context
+          plugin.syncState.activeSyncContext = null;
           return;
         }
-        // 同上：被新一轮同步取代时立即退出配置扫描
-        // Same as above: abort the config scan once superseded by a newer sync
         if (plugin.syncState.activeSyncContext !== context) {
           dump(`[SyncContext] Scan (context=${context}) superseded, aborting config scan.`);
           return;
@@ -1024,9 +1136,9 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
         }
         if (isLoadLastTime
           && stat.mtime < Number(plugin.localStorageManager.getMetadata("lastConfigSyncTime"))
+          && plugin.configHashManager.getValidHash(path, stat.mtime, stat.size) !== null
           && !plugin.pendingConfigModifies.has(path)) continue;
 
-        // 处理大配置文件时更新消息
         if (stat.size > 2 * 1024 * 1024) {
           SyncLogManager.getInstance().addOrUpdateLog({
             id: hashingLogId,
@@ -1036,20 +1148,17 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
           });
         }
 
-        // 尝试从缓存获取有效的哈希 (Try to get valid hash from cache)
         let contentHash = plugin.configHashManager.getValidHash(path, stat.mtime, stat.size);
         if (contentHash === null) {
           try {
             contentHash = await hashFileAsync(plugin.app, path);
-            // 暂存哈希，待同步结束时统一存入 (Temporarily store hash, commit on sync end)
             plugin.scannedConfigHashes.set(path, { hash: contentHash, mtime: stat.mtime, size: stat.size });
-            // 注意：hashFileAsync 内部已经带了 [Calc] 类型的 dump
           } catch (e) {
             console.warn(`[FastNoteSync] 哈希配置失败，跳过: ${path}`, e);
             continue;
           }
         } else {
-          dump(`[HashConfig] [Cache] path=${path} size=${formatFileSize(stat.size)} hash=${contentHash}`)
+          dump(`[HashConfig] [Cache] path=${path} size=${formatFileSize(stat.size)} hash=${contentHash}`);
         }
 
         configs.push({
@@ -1068,48 +1177,53 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
     }
 
     // 加入 LocalStorage 同步项
-    if (plugin.settings.configSyncEnabled && shouldSyncConfigs) {
-      const storageConfigs = await plugin.localStorageManager.getStorageConfigs();
-      for (const sc of storageConfigs) {
-        configs.push(sc);
-      }
+    const storageConfigs = plugin.settings.configSyncEnabled && shouldSyncConfigs && !configScanFailed
+      ? await plugin.localStorageManager.getStorageConfigs()
+      : [];
+    for (const sc of storageConfigs) {
+      configs.push(sc);
     }
 
-    // 检测被删除的配置文件 (对比哈希表和本地配置)
-    if (plugin.settings.configSyncEnabled && shouldSyncConfigs && plugin.settings.offlineDeleteSyncEnabled) {
-      if (plugin.configHashManager && plugin.configHashManager.isReady()) {
-        const trackedConfigPaths = plugin.configHashManager.getAllPaths();
-        const localConfigPathsSet = new Set(configPaths);
-
-        // 添加 LocalStorage 虚拟路径
-        const storageConfigs = await plugin.localStorageManager.getStorageConfigs();
-        for (const sc of storageConfigs) {
-          localConfigPathsSet.add(sc.path);
+    // 检测被删除/缺失的配置文件（P0-2: 过滤未启用的虚拟键及不符合 configShouldSyncFile 的路径）
+    if (plugin.settings.configSyncEnabled && shouldSyncConfigs && !configScanFailed) {
+      const enabledVirtualKeys = new Set(plugin.localStorageManager.getKeys());
+      const shouldCheckTrackedConfig = (trackedPath: string): boolean => {
+        if (configIsPathExcluded(trackedPath, plugin)) return false;
+        const virtualKey = plugin.localStorageManager.pathToKey(trackedPath);
+        if (virtualKey !== null) {
+          return enabledVirtualKeys.has(virtualKey);
         }
+        return configShouldSyncFile(trackedPath, plugin);
+      };
 
-        for (const path of trackedConfigPaths) {
-          if (configIsPathExcluded(path, plugin)) continue;
-          if (!localConfigPathsSet.has(path)) {
-            delConfigs.push({ path: path, pathHash: hashContent(path) });
+      if (plugin.settings.offlineDeleteSyncEnabled) {
+        if (plugin.configHashManager && plugin.configHashManager.isReady()) {
+          const trackedConfigPaths = plugin.configHashManager.getAllPaths();
+          const localConfigPathsSet = new Set(configPaths);
+          for (const sc of storageConfigs) {
+            localConfigPathsSet.add(sc.path);
+          }
+
+          for (const path of trackedConfigPaths) {
+            if (!shouldCheckTrackedConfig(path)) continue;
+            if (!localConfigPathsSet.has(path)) {
+              delConfigs.push({ path: path, pathHash: hashContent(path) });
+            }
           }
         }
-      }
-    } else if (plugin.settings.configSyncEnabled && shouldSyncConfigs && isLoadLastTime) {
-      // 增量同步且未开启离线删除同步：检测缺失的配置文件
-      if (plugin.configHashManager && plugin.configHashManager.isReady()) {
-        const trackedConfigPaths = plugin.configHashManager.getAllPaths();
-        const localConfigPathsSet = new Set(configPaths);
+      } else if (isLoadLastTime) {
+        if (plugin.configHashManager && plugin.configHashManager.isReady()) {
+          const trackedConfigPaths = plugin.configHashManager.getAllPaths();
+          const localConfigPathsSet = new Set(configPaths);
+          for (const sc of storageConfigs) {
+            localConfigPathsSet.add(sc.path);
+          }
 
-        // 添加 LocalStorage 虚拟路径
-        const storageConfigs = await plugin.localStorageManager.getStorageConfigs();
-        for (const sc of storageConfigs) {
-          localConfigPathsSet.add(sc.path);
-        }
-
-        for (const path of trackedConfigPaths) {
-          if (configIsPathExcluded(path, plugin)) continue;
-          if (!localConfigPathsSet.has(path)) {
-            missingConfigs.push({ path: path, pathHash: hashContent(path) });
+          for (const path of trackedConfigPaths) {
+            if (!shouldCheckTrackedConfig(path)) continue;
+            if (!localConfigPathsSet.has(path)) {
+              missingConfigs.push({ path: path, pathHash: hashContent(path) });
+            }
           }
         }
       }
@@ -1154,42 +1268,47 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
     // Yield to let the 100% progress message render before entering WebSocket send phase
     await sleep(0);
 
+    if (plugin.syncState.activeSyncContext !== context) return;
+
     // 设置发起请求状态位，防止 checkSyncCompletion 过早判定结束 (Set requesting flag to prevent premature completion detection)
     plugin.isSyncRequesting = true;
 
     try {
-      await handleRequestSend(plugin, syncMode, noteData, fileData, configData, folderData);
+      await handleRequestSend(plugin, syncMode, noteData, fileData, configData, folderData, configScanFailed);
     } finally {
-      plugin.isSyncRequesting = false;
+      if (plugin.syncState.activeSyncContext === context) plugin.isSyncRequesting = false;
     }
+    if (plugin.syncState.activeSyncContext !== context) return;
 
     // 启动进度检测循环,每 100ms 检测一次(更频繁以获得更平滑的进度更新)
-    // 同时记录开始时间，用于超时保底
+    // 同时记录开始时间，用于活跃度看门狗兜底
     const syncStartTime = Date.now();
+    lastStallScanTime = syncStartTime;
+    plugin.progressTracker.touchActivity();
     const progressCheckInterval = window.setInterval(() => {
       checkSyncCompletion(plugin, progressCheckInterval, syncStartTime, context);
     }, 100);
     plugin.syncState.progressCheckIntervalId = progressCheckInterval;
   } catch (error) {
     dump("Sync failed with error: " + (error instanceof Error ? error.message : String(error)));
-    // 归属判断：只有当前活跃上下文仍是本次会话时才清空/重置，防止旧会话的迟到异常
-    // （例如断线重连后旧会话 BatchAck 15s 超时才抛出）把已经在跑的新会话状态清掉
-    // Ownership guard: only clear/reset when the active context still belongs to this
-    // invocation, so a late exception from a superseded (stale) sync session cannot
-    // clobber a newer session that has already taken over.
+    // 归属判断：只有当前活跃上下文仍是本次会话时才清空/重置，防止旧会话的迟到异常把新会话清掉
     if (plugin.syncState.activeSyncContext === context) {
-      plugin.syncState.activeSyncContext = null; // 同步失败，清空上下文 / Sync failed, reset the context
+      plugin.syncState.activeSyncContext = null;
+      plugin.isSyncing = false;
+      plugin.isSyncRequesting = false;
+      resetFileDownloadSessions(plugin);
+      settleAllBatchSendSessionsOnClose();
+      plugin.concurrencyLimiter.clear();
+      plugin.progressTracker.forceComplete();
       plugin.updateStatusBar($("ui.status.failed") || "Sync Failed");
-      window.setTimeout(() => plugin.updateStatusBar(""), 10000);
+      scheduleStatusBarClear(plugin, 10000);
     } else {
       dump(`[SyncContext] Stale sync session (context=${context}) failed after being superseded; skip clobbering active state.`);
     }
   } finally {
-    // 同上：仅当自己仍是活跃会话（或已无活跃会话）时才重置 isSyncing，
-    // 避免旧会话迟到的 finally 打断已经在跑的新会话
-    // Same guard: only reset isSyncing when this invocation still owns the active
-    // session (or no session is active), so a stale session cannot interrupt a running new one.
-    if (plugin.syncState.activeSyncContext === context || plugin.syncState.activeSyncContext === null) {
+    // 发送结束后仍须保持会话锁，直到所有下载和 ACK 完成。
+    // Keep the round locked after sending, until downloads and ACKs finish.
+    if (plugin.syncState.activeSyncContext === null) {
       plugin.isSyncing = false;
     }
   }
@@ -1197,16 +1316,24 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
 
 /**
  * 取消当前正在进行的同步，并重置所有运行时状态。
- * Cancel the current sync and reset all runtime states.
+ * @param silent 为 true（插件卸载场景）时静默清理，不记录取消日志也不排 10s 状态栏清空定时器
  */
-export function cancelSync(plugin: FastSync): void {
+export function cancelSync(plugin: FastSync, silent = false): void {
+  clearStatusBarTimer();
   if (plugin.syncState.progressCheckIntervalId !== null) {
     window.clearInterval(plugin.syncState.progressCheckIntervalId);
     plugin.syncState.progressCheckIntervalId = null;
   }
 
   plugin.syncState.activeSyncContext = null;
+  plugin.isSyncRequesting = false;
   plugin.syncTypeCompleteCount = 0;
+
+  // 清理下载会话、批发送窗口会话与并发槽位（P0-6 / P1-5）
+  resetFileDownloadSessions(plugin);
+  settleAllBatchSendSessionsOnClose();
+  plugin.concurrencyLimiter.clear();
+
   plugin.resetSyncTasks();
   plugin.syncPageStateMap.clear();
   plugin.totalFilesToDownload = 0;
@@ -1229,6 +1356,10 @@ export function cancelSync(plugin: FastSync): void {
   plugin.syncState.pendingNotePushPageIndex.clear();
   plugin.syncState.pendingFilePushPageIndex.clear();
   plugin.syncState.pendingConfigPushPageIndex.clear();
+  plugin.syncState.pendingNotePushPaths.clear();
+  plugin.syncState.pendingConfigPushPaths.clear();
+  plugin.syncState.pendingNoteSendSnapshots.clear();
+  plugin.syncState.pendingSyncEndTimestamps = {};
   plugin.pendingConfigModifies.clear();
   plugin.localStorageManager.clearPending('pendingConfigModifies');
   plugin.pendingNoteModifies.clear();
@@ -1237,10 +1368,16 @@ export function cancelSync(plugin: FastSync): void {
   plugin.localStorageManager.clearPending('pendingUploadHashes');
 
   plugin.progressTracker.forceComplete();
-  plugin.updateStatusBar($("ui.status.cancelled") || "Sync Cancelled");
-  window.setTimeout(() => plugin.updateStatusBar(""), 10000);
+  plugin.isSyncing = false;
 
-  // 记录一条“同步取消”的小结日志，供同步日志视图渲染卡片 / Record a "Sync Cancelled" summary log for rendering in the Sync Log View
+  if (silent) {
+    return;
+  }
+
+  plugin.updateStatusBar($("ui.status.cancelled") || "Sync Cancelled");
+  scheduleStatusBarClear(plugin, 10000);
+
+  // 记录一条“同步取消”的小结日志，供同步日志视图渲染卡片
   const syncType = plugin.syncState.currentSyncType;
   const summaryMessage = JSON.stringify({
     syncType,
@@ -1255,9 +1392,6 @@ export function cancelSync(plugin: FastSync): void {
     message: summaryMessage,
     timestamp: Date.now()
   });
-
-  // 确保重置同步状态标志 / Ensure sync state flag is reset
-  plugin.isSyncing = false;
 
   dump("Sync cancelled by user");
 }
@@ -1294,6 +1428,7 @@ async function sendSyncInBatchesLegacy<T1, T2, T3>(
   const totalBatches = Math.max(1, Math.ceil(maxLen / syncUpChunkNum));
 
   for (let batchIndex = 0; batchIndex < totalBatches; batchIndex++) {
+    if (context && plugin.syncState.activeSyncContext !== context) throw new Error("Sync session superseded");
     const start = batchIndex * syncUpChunkNum;
     const end = start + syncUpChunkNum;
 
@@ -1308,48 +1443,55 @@ async function sendSyncInBatchesLegacy<T1, T2, T3>(
       // 非最后批：发送并阻塞等待服务端 BatchAck，超时则抛出异常
       // Non-final batch: send and await server BatchAck; throw on timeout
       await new Promise<void>((resolve, reject) => {
+        let timer: number;
         const ackHandler = (data: unknown) => {
           const d = data as { context?: string; batchIndex?: number };
           if (d.context === context && d.batchIndex === batchIndex) {
+            window.clearTimeout(timer);
             plugin.websocket.off(batchAckEvent, ackHandler);
             resolve();
           }
         };
         plugin.websocket.on(batchAckEvent, ackHandler);
-        void plugin.websocket.SendMessage(action, payload);
-
-        window.setTimeout(() => {
+        timer = window.setTimeout(() => {
           plugin.websocket.off(batchAckEvent, ackHandler);
           reject(new Error(`[BatchSync] ${action} batch ${batchIndex}/${totalBatches} ack timeout (15s)`));
         }, 15000);
+        void plugin.websocket.SendMessage(action, payload).then((sent) => {
+          if (!sent) {
+            window.clearTimeout(timer);
+            plugin.websocket.off(batchAckEvent, ackHandler);
+            reject(new Error(`[BatchSync] ${action} batch ${batchIndex}/${totalBatches} failed to send`));
+          }
+        }).catch(error => {
+          window.clearTimeout(timer);
+          plugin.websocket.off(batchAckEvent, ackHandler);
+          reject(error instanceof Error ? error : new Error("Sync batch send failed"));
+        });
       });
     } else {
       // 最后批：发送后调用回调，交由原有 SyncEnd 流程完成
-      // Final batch: send then invoke callback; existing SyncEnd flow handles completion
-      void plugin.websocket.SendMessage(action, payload, undefined, () => {
-        onLastBatchAcked?.();
+      const sent = await plugin.websocket.SendMessage(action, payload, undefined, () => {
+        if (plugin.syncState.activeSyncContext === context) onLastBatchAcked?.();
       });
+      if (!sent) {
+        throw new Error(`[BatchSync] ${action} final batch ${batchIndex}/${totalBatches} failed to send`);
+      }
     }
   }
 }
 
 /**
  * 单个上行批发送会话的滑动窗口状态机（设计稿 §3.2）。
- * nextToSend/inFlight(Map)/acked(Set) 三态；重传 timer 在 SendMessage 真正写入 socket 后启动，
- * 10s 超时 × 最多 3 次重传；SyncEnd 到达视为全部批隐式 ack（settleFromSyncEnd）；
- * 连接断开由 websocket_manager onClose 现有清理处统一调用 settleFromClose 清空 timer。
- *
- * Sliding-window state machine for a single upload batch-send session (design §3.2).
- * nextToSend/inFlight(Map)/acked(Set); retransmit timer starts only after SendMessage actually
- * writes to the socket; 10s timeout x up to 3 retries; SyncEnd implies all-batches-acked
- * (settleFromSyncEnd); connection close is handled by websocket_manager's existing onClose cleanup
- * calling settleFromClose to clear all pending timers.
+ * P1-5 修复：发送前先占坑 inFlight、pump 重入保护、覆盖旧会话前先结算、SyncEnd 校验 context
  */
 class BatchSendSession {
   private nextToSend = 0;
   private readonly inFlight = new Map<number, { payload: Record<string, unknown>; retries: number; timer: number | null }>();
   private readonly acked = new Set<number>();
   private settled = false;
+  private pumping = false;
+  private pendingPump = false;
   private resolveFn!: () => void;
   private rejectFn!: (e: Error) => void;
   public readonly promise: Promise<void>;
@@ -1359,7 +1501,7 @@ class BatchSendSession {
     private readonly plugin: FastSync,
     private readonly action: string,
     private readonly batchAckEvent: string,
-    private readonly context: string | undefined,
+    public readonly context: string | undefined,
     private readonly totalBatches: number,
     private readonly window: number,
     private readonly buildPayloadForIndex: (batchIndex: number) => Record<string, unknown>,
@@ -1371,8 +1513,14 @@ class BatchSendSession {
     });
     this.ackHandler = (data: unknown) => this.onAck(data);
     this.plugin.websocket.on(this.batchAckEvent, this.ackHandler);
+
+    // 覆盖前先结算同类型遗留会话，避免旧定时器/监听器泄漏
+    const existing = activeBatchSendSessions.get(this.batchAckEvent);
+    if (existing && existing !== this) {
+      existing.settleFromClose();
+    }
     activeBatchSendSessions.set(this.batchAckEvent, this);
-    void this.pump();
+    void this.pump().catch(error => this.fail(error));
   }
 
   private cleanup(): void {
@@ -1388,36 +1536,58 @@ class BatchSendSession {
     }
   }
 
+  private fail(error: unknown): void {
+    if (this.settled) return;
+    this.cleanup();
+    this.rejectFn(error instanceof Error ? error : new Error("Sync batch send failed"));
+  }
+
   private async pump(): Promise<void> {
-    while (!this.settled && this.nextToSend < this.totalBatches && this.inFlight.size < this.window) {
-      const idx = this.nextToSend++;
-      await this.sendBatch(idx);
-      if (this.settled) return;
-      if (idx === this.totalBatches - 1) {
-        // 最后一批 send 后调用回调，语义与现状（stop-and-wait 最后批直接发出后调用 onLastBatchAcked）一致
-        // Invoke callback right after the final batch is sent, matching the existing
-        // stop-and-wait semantics (final batch fires the callback immediately on send, not on ack)
-        this.onLastBatchSent?.();
-      }
+    if (this.pumping) {
+      this.pendingPump = true;
+      return;
+    }
+    this.pumping = true;
+    try {
+      do {
+        this.pendingPump = false;
+        while (!this.settled && this.nextToSend < this.totalBatches && this.inFlight.size < this.window) {
+          const idx = this.nextToSend++;
+          await this.sendBatch(idx);
+          if (this.settled) return;
+          if (idx === this.totalBatches - 1) {
+            this.onLastBatchSent?.();
+          }
+        }
+      } while (this.pendingPump && !this.settled);
+    } finally {
+      this.pumping = false;
     }
   }
 
   private async sendBatch(idx: number, isRetry = false): Promise<void> {
-    const payload = isRetry ? this.inFlight.get(idx)?.payload : this.buildPayloadForIndex(idx);
-    if (!payload) return;
-    await this.plugin.websocket.SendMessage(this.action, payload);
-    if (this.settled) return;
-    // 重传 timer 从 SendMessage 实际写入 socket 后起算（而非发起时），避免 bufferedAmount 背压
-    // 导致 drain 等待期间就被误判超时（设计稿 §3.5 异常路径表）
-    // Retransmit timer starts only after SendMessage actually writes to the socket (not when
-    // issued), so time spent waiting on bufferedAmount drain doesn't get misjudged as a timeout
-    const timer = window.setTimeout(() => this.onTimeout(idx), 10000);
-    const entry = this.inFlight.get(idx);
-    if (entry) {
-      entry.timer = timer;
+    let entry = this.inFlight.get(idx);
+    let payload: Record<string, unknown>;
+    if (isRetry) {
+      if (!entry) return;
+      payload = entry.payload;
     } else {
-      this.inFlight.set(idx, { payload, retries: 0, timer });
+      payload = this.buildPayloadForIndex(idx);
+      // 在 await SendMessage 之前先登记 inFlight（timer: null），防止窗口并发超发与 ACK 先于注册到达
+      entry = { payload, retries: 0, timer: null };
+      this.inFlight.set(idx, entry);
     }
+
+    const sent = await this.plugin.websocket.SendMessage(this.action, payload);
+    if (this.settled) return;
+    const currentEntry = this.inFlight.get(idx);
+    if (!currentEntry) return; // 发送期间已收到该批次 ACK
+    if (!sent) {
+      this.fail(new Error(`[BatchSync] ${this.action} batch ${idx}/${this.totalBatches} failed to send`));
+      return;
+    }
+    // 重传 timer 从 SendMessage 实际写入 socket 后起算
+    currentEntry.timer = window.setTimeout(() => this.onTimeout(idx), 10000);
   }
 
   private onAck(data: unknown): void {
@@ -1425,7 +1595,7 @@ class BatchSendSession {
     const d = data as { context?: string; batchIndex?: number };
     if (d.context !== this.context || typeof d.batchIndex !== "number") return;
     const entry = this.inFlight.get(d.batchIndex);
-    if (!entry) return; // 已确认过或非本会话在途批次，幂等忽略 / already acked or unknown index, idempotent no-op
+    if (!entry) return;
     if (entry.timer !== null) window.clearTimeout(entry.timer);
     this.inFlight.delete(d.batchIndex);
     this.acked.add(d.batchIndex);
@@ -1435,7 +1605,7 @@ class BatchSendSession {
       this.resolveFn();
       return;
     }
-    void this.pump();
+    void this.pump().catch(error => this.fail(error));
   }
 
   private onTimeout(idx: number): void {
@@ -1450,7 +1620,7 @@ class BatchSendSession {
     entry.retries++;
     entry.timer = null;
     dump(`[BatchSync] ${this.action} batch ${idx} ack timeout, retry ${entry.retries}/3`);
-    void this.sendBatch(idx, true);
+    void this.sendBatch(idx, true).catch(error => this.fail(error));
   }
 
   /** SyncEnd 到达：视为本类型全部批隐式 ack，清空 timer 并成功结束会话 */
@@ -1460,7 +1630,7 @@ class BatchSendSession {
     this.resolveFn();
   }
 
-  /** 连接断开：清空全部 timer，会话直接终止（不再重传，交由重连后新 context 整轮重启） */
+  /** 连接断开或取消：清空全部 timer，会话直接终止 */
   public settleFromClose(): void {
     if (this.settled) return;
     this.cleanup();
@@ -1472,10 +1642,13 @@ class BatchSendSession {
 const activeBatchSendSessions = new Map<string, BatchSendSession>();
 
 /**
- * SyncEnd 到达时隐式结束对应类型的在途批发送会话（设计稿 §3.2）。W==0/旧路径下没有会话注册，no-op。
+ * SyncEnd 到达时核对 context 后隐式结束对应类型的在途批发送会话
  */
-function settleBatchSendSessionOnSyncEnd(batchAckEvent: string): void {
-  activeBatchSendSessions.get(batchAckEvent)?.settleFromSyncEnd();
+function settleBatchSendSessionOnSyncEnd(batchAckEvent: string, context?: string): void {
+  const session = activeBatchSendSessions.get(batchAckEvent);
+  if (!session) return;
+  if (context && session.context && session.context !== context) return;
+  session.settleFromSyncEnd();
 }
 
 /**
@@ -1544,16 +1717,31 @@ async function sendSyncInBatches<T1, T2, T3>(
  * The four batch types (folder/note/file/setting) are dispatched concurrently (folder barrier removed);
  * concurrent createFolder races are absorbed by each handler's lazy folder-creation fallback (design §6.2)
  */
-export const handleRequestSend = async function (plugin: FastSync, syncMode: SyncMode, noteData: NoteSyncData, fileData: FileSyncData, configData: ConfigSyncData, folderData: FolderSyncData) {
+export const handleRequestSend = async function (
+  plugin: FastSync,
+  syncMode: SyncMode,
+  noteData: NoteSyncData,
+  fileData: FileSyncData,
+  configData: ConfigSyncData,
+  folderData: FolderSyncData,
+  configScanFailed = false
+) {
   const shouldSyncNotes = syncMode === "auto" || syncMode === "note";
-  const shouldSyncConfigs = syncMode === "auto" || syncMode === "config";
+  const shouldSyncConfigs = (syncMode === "auto" || syncMode === "config") && !configScanFailed;
 
   const jobs: Promise<void>[] = [];
 
   if (plugin.settings.syncEnabled && shouldSyncNotes) {
+    // P0-3: 在派发各类型同步批次之前即填充 pendingDelete*Paths，避免 SyncEnd 早于 Promise.allSettled 到达时漏清删除路径
+    if (plugin.settings.offlineDeleteSyncEnabled) {
+      plugin.pendingDeleteFolderPaths = new Set(folderData.delFolders.map(i => i.path));
+      plugin.pendingDeleteNotePaths = new Set(noteData.delNotes.map(i => i.path));
+      if (!plugin.settings.cloudPreviewEnabled || plugin.settings.cloudPreviewTypeRestricted) {
+        plugin.pendingDeleteFilePaths = new Set(fileData.delFiles.map(i => i.path));
+      }
+    }
 
     // 并发分批发送 FolderSync / NoteSync / FileSync
-    // Concurrently batch-send FolderSync / NoteSync / FileSync
     dump(`[Sync] Starting batch send: ${folderData.folders.length} folders, ${noteData.notes.length} notes, ${fileData.files.length} files`);
     jobs.push(sendSyncInBatches(
       plugin,
@@ -1596,17 +1784,10 @@ export const handleRequestSend = async function (plugin: FastSync, syncMode: Syn
         totalBatches,
         ...(plugin.settings.offlineDeleteSyncEnabled ? { delNotes: delChunk } : {}),
         ...(missingChunk.length > 0 ? { missingNotes: missingChunk } : {}),
-      }),
-      () => {
-        for (const note of noteData.notes) {
-          plugin.pendingNoteModifies.set(note.path, note.contentHash);
-        }
-        plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies);
-      }
+      })
     ));
 
     // 云预览模式且未开启类型限制时跳过 FileSync
-    // Skip FileSync when cloud-preview is on without type restriction
     if (!plugin.settings.cloudPreviewEnabled || plugin.settings.cloudPreviewTypeRestricted) {
       jobs.push(sendSyncInBatches(
         plugin,
@@ -1631,10 +1812,11 @@ export const handleRequestSend = async function (plugin: FastSync, syncMode: Syn
   }
 
   if (plugin.settings.configSyncEnabled && shouldSyncConfigs) {
-    // 分批发送 SettingSync（配置同步），与上方三类并发发出
-    // Batch-send SettingSync (config sync), dispatched concurrently with the three types above
-    // 注意：客户端发送字段名为 settings / delSettings / missingSettings（非 configs）
-    // Note: client sends field names 'settings' / 'delSettings' / 'missingSettings' (not 'configs')
+    // P0-3: 在派发 SettingSync 之前即填充 pendingDeleteConfigPaths
+    if (plugin.settings.offlineDeleteSyncEnabled && plugin.configHashManager && plugin.configHashManager.isReady()) {
+      plugin.pendingDeleteConfigPaths = new Set(configData.delConfigs.map(i => i.path));
+    }
+
     const isCover = Number(plugin.localStorageManager.getMetadata("lastConfigSyncTime")) === 0;
     jobs.push(sendSyncInBatches(
       plugin,
@@ -1654,35 +1836,14 @@ export const handleRequestSend = async function (plugin: FastSync, syncMode: Syn
         totalBatches,
         ...(plugin.settings.offlineDeleteSyncEnabled ? { delSettings: delChunk } : {}),
         ...(missingChunk.length > 0 ? { missingSettings: missingChunk } : {}),
-      }),
-      () => {
-        for (const config of configData.configs) {
-          plugin.pendingConfigModifies.set(config.path, config.contentHash);
-        }
-        plugin.localStorageManager.savePending('pendingConfigModifies', plugin.pendingConfigModifies);
-      }
+      })
     ));
   }
 
-  // 任一类失败不阻断其他类；失败类由 300s 总兜底（checkSyncCompletion）复位
-  // A failure in any single type does not block the others; a failed type is reset by the 300s overall fallback (checkSyncCompletion)
-  await Promise.allSettled(jobs);
-
-  if (plugin.settings.syncEnabled && shouldSyncNotes) {
-    // 将已删除路径加入 pending set，等待 SyncEnd 确认服务端已处理后再从 hashManager 移除
-    // Populate pending delete sets; remove from hashManager only after SyncEnd confirms server processed
-    if (plugin.settings.offlineDeleteSyncEnabled) {
-      plugin.pendingDeleteNotePaths = new Set(noteData.delNotes.map(i => i.path));
-      plugin.pendingDeleteFilePaths = new Set(fileData.delFiles.map(i => i.path));
-      plugin.pendingDeleteFolderPaths = new Set(folderData.delFolders.map(i => i.path));
-    }
-  }
-
-  if (plugin.settings.configSyncEnabled && shouldSyncConfigs) {
-    // 将已删除配置路径加入 pending set，等待 SettingSyncEnd 确认服务端已处理后再移除
-    // Populate pending config delete set; remove from hashManager only after SettingSyncEnd
-    if (plugin.settings.offlineDeleteSyncEnabled && plugin.configHashManager && plugin.configHashManager.isReady()) {
-      plugin.pendingDeleteConfigPaths = new Set(configData.delConfigs.map(i => i.path));
-    }
+  // 等待各类发送收尾，并将失败交给会话错误处理，避免空等超时
+  const results = await Promise.allSettled(jobs);
+  const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+  if (failure) {
+    throw failure.reason instanceof Error ? failure.reason : new Error("Sync batch send failed");
   }
 };

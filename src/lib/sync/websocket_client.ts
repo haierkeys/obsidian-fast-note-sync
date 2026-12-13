@@ -34,7 +34,7 @@ function getWsCountStorageKey(plugin: AppStoragePlugin): string {
 export interface WebSocketClientOptions {
   getWsUrl: (count: number) => string;
   preConnectProbe?: () => Promise<boolean>;
-  
+
   onOpen?: (client: WebSocketClient) => void;
   onClose?: (client: WebSocketClient, code: number, reason: string) => void;
   onMessage?: (client: WebSocketClient, action: string, data: unknown) => void;
@@ -45,22 +45,24 @@ export interface WebSocketClientOptions {
 }
 
 export class WebSocketClient {
-  public ws: WebSocket;
+  public ws: WebSocket | null = null;
   private plugin: AppStoragePlugin;
   private options: WebSocketClientOptions;
 
   public isOpen = false;
   public isAuth = false;
   public useProtobuf = false;
-  public checkConnection: number;
-  public checkReConnectTimeout: number;
+  public checkConnection = 0;
+  public checkReConnectTimeout = 0;
   public timeConnect = 0;
   // 是否已经在本轮重连失败序列中提示过用户（首次达到原上限第 16 次时提示一次，重连成功后重置）
   private hasNotifiedReconnectFailure = false;
   public count = 0;
   private registerPromise: Promise<void> | null = null;
+  private registerGeneration = 0;
+  private incomingBinaryChain: Promise<void> = Promise.resolve();
   public isRegister = true;
-  
+
   private statusListeners: Set<(status: boolean) => void> = new Set();
   private activityListeners: Set<() => void> = new Set();
   private binaryHandlers = new Map<string, (data: ArrayBuffer | Blob) => void>();
@@ -97,7 +99,8 @@ export class WebSocketClient {
       }
     }
 
-    this.count = storedCount ? parseInt(storedCount) : 0;
+    const parsedCount = storedCount ? parseInt(storedCount, 10) : 0;
+    this.count = Number.isFinite(parsedCount) && parsedCount >= 0 ? parsedCount : 0;
   }
 
   public registerBinaryHandler(prefix: string, handler: (data: ArrayBuffer | Blob) => void) {
@@ -156,6 +159,8 @@ export class WebSocketClient {
   }
 
   private async _doRegister() {
+    const gen = ++this.registerGeneration;
+
     if (this.ws) {
       this.cleanupWebSocket(this.ws);
     }
@@ -164,6 +169,10 @@ export class WebSocketClient {
 
     if (this.options.preConnectProbe) {
       const isHealthy = await this.options.preConnectProbe();
+      if (gen !== this.registerGeneration || !this.isRegister) {
+        dump("WebSocket register aborted after preConnectProbe (superseded or unregistered)");
+        return;
+      }
       if (!isHealthy) {
         dump("Health check failed before ws connect, scheduling reconnect...");
         this.isOpen = false;
@@ -173,24 +182,36 @@ export class WebSocketClient {
       }
     }
 
+    if (gen !== this.registerGeneration || !this.isRegister) {
+      return;
+    }
+
     const wsUrl = this.options.getWsUrl(this.count);
     if (isWsUrl(wsUrl)) {
-      this.ws = new WebSocket(wsUrl);
-      this.ws.binaryType = "arraybuffer";
+      const ws = new WebSocket(wsUrl);
+      this.ws = ws;
+      this.incomingBinaryChain = Promise.resolve();
+      ws.binaryType = "arraybuffer";
+      if (!Number.isFinite(this.count) || this.count < 0) {
+        this.count = 0;
+      }
       this.count++;
       this.plugin.app.saveLocalStorage(getWsCountStorageKey(this.plugin), this.count.toString());
 
-      this.ws.onerror = (error: Event) => {
+      ws.onerror = (error: Event) => {
         dump("WebSocket error:", {
           timestamp: safeMoment().format("YYYY-MM-DD HH:mm:ss.SSS"),
           url: wsUrl,
-          readyState: this.ws.readyState,
+          readyState: ws.readyState,
           error: error
         });
-        this.notifyStatusChange(false);
+        if (this.ws === ws) {
+          this.notifyStatusChange(false);
+        }
       };
 
-      this.ws.onopen = (e: Event): void => {
+      ws.onopen = (_e: Event): void => {
+        if (this.ws !== ws) return;
         this.timeConnect = 0;
         this.hasNotifiedReconnectFailure = false;
         this.isAuth = false;
@@ -203,7 +224,9 @@ export class WebSocketClient {
         this.options.onOpen?.(this);
       };
 
-      this.ws.onclose = (e: CloseEvent) => {
+      ws.onclose = (e: CloseEvent) => {
+        if (this.ws !== ws) return;
+        this.ws = null;
         this.isAuth = false;
         this.useProtobuf = false;
         this.isOpen = false;
@@ -230,49 +253,18 @@ export class WebSocketClient {
         dump("Service close");
       };
 
-      this.ws.onmessage = (event: MessageEvent) => {
+      ws.onmessage = (event: MessageEvent) => {
+        if (this.ws !== ws) return;
         if (event.data instanceof ArrayBuffer || event.data instanceof Blob) {
-          void (async () => {
-            let buf: ArrayBuffer;
-            if (event.data instanceof Blob) {
-              buf = await event.data.arrayBuffer();
-            } else {
-              buf = event.data as ArrayBuffer;
-            }
-            if (buf.byteLength < 2) return;
-
-            const prefixBytes = new Uint8Array(buf.slice(0, 2));
-            const prefixStr = new TextDecoder().decode(prefixBytes);
-
-            const handler = this.binaryHandlers.get(prefixStr);
-            if (handler) {
-              const rest = buf.slice(2);
-              handler(rest);
-              this.notifyActivity();
-            } else if (prefixStr === "pb") {
-              try {
-                const rest = buf.slice(2);
-                const view = new Uint8Array(rest);
-                if (this.options.deserializeMessage) {
-                  const result = this.options.deserializeMessage(view);
-                  
-                  // Only upgrade to Protobuf if the setting is enabled locally
-                  // 仅在本地设置启用时才升级为 Protobuf
-                  if (result.action === "ClientInfo" && this.plugin.settings?.protobufEnabled !== false) {
-                    this.useProtobuf = true;
-                    dump("WS Client upgraded to Protobuf successfully");
-                  }
-                  
-                  this.options.onMessage?.(this, result.action, result);
-                }
-              } catch (err) {
-                dumpError("Failed to decode incoming Protobuf message:", err);
-              }
-            } else {
-              dump("No handler for binary prefix:", prefixStr);
-            }
-          })();
-
+          const rawData = event.data;
+          // 通过 FIFO 队列串行化 Blob 异步转换，确保二进制帧绝不乱序
+          // Serialize binary/Blob conversion via FIFO chain so binary frames can never reorder
+          this.incomingBinaryChain = this.incomingBinaryChain.then(async () => {
+            if (this.ws !== ws) return;
+            await this.handleBinaryFrame(rawData);
+          }).catch((err) => {
+            dumpError("Failed to process incoming binary WebSocket message:", err);
+          });
           return;
         }
 
@@ -294,6 +286,42 @@ export class WebSocketClient {
     }
   }
 
+  private async handleBinaryFrame(rawData: ArrayBuffer | Blob): Promise<void> {
+    const buf = rawData instanceof Blob ? await rawData.arrayBuffer() : rawData;
+    if (buf.byteLength < 2) return;
+
+    const prefixBytes = new Uint8Array(buf.slice(0, 2));
+    const prefixStr = new TextDecoder().decode(prefixBytes);
+
+    const handler = this.binaryHandlers.get(prefixStr);
+    if (handler) {
+      const rest = buf.slice(2);
+      handler(rest);
+      this.notifyActivity();
+    } else if (prefixStr === "pb") {
+      try {
+        const rest = buf.slice(2);
+        const view = new Uint8Array(rest);
+        if (this.options.deserializeMessage) {
+          const result = this.options.deserializeMessage(view);
+
+          // Only upgrade to Protobuf if the setting is enabled locally
+          // 仅在本地设置启用时才升级为 Protobuf
+          if (result.action === "ClientInfo" && this.plugin.settings?.protobufEnabled !== false) {
+            this.useProtobuf = true;
+            dump("WS Client upgraded to Protobuf successfully");
+          }
+
+          this.options.onMessage?.(this, result.action, result);
+        }
+      } catch (err) {
+        dumpError("Failed to decode incoming Protobuf message:", err);
+      }
+    } else {
+      dump("No handler for binary prefix:", prefixStr);
+    }
+  }
+
   private cleanupWebSocket(ws: WebSocket) {
     if (!ws) return;
 
@@ -309,9 +337,15 @@ export class WebSocketClient {
     } catch (e) {
       dumpError("Error closing WebSocket:", e);
     }
+
+    if (ws === this.ws) {
+      this.ws = null;
+    }
+    this.incomingBinaryChain = Promise.resolve();
   }
 
   public unRegister(setUnregistered = false) {
+    this.registerGeneration++;
     window.clearTimeout(this.checkReConnectTimeout);
     this.timeConnect = 0;
     this.hasNotifiedReconnectFailure = false;
@@ -324,7 +358,6 @@ export class WebSocketClient {
 
     if (this.ws) {
       this.cleanupWebSocket(this.ws);
-      this.ws = null as unknown as WebSocket;
     }
 
     this.notifyStatusChange(false);
@@ -364,35 +397,48 @@ export class WebSocketClient {
     void this.register();
   }
 
-  private async waitForBufferDrain(maxBufferSize = 5 * 1024 * 1024): Promise<void> {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-      return;
-    }
-
-    while (this.ws.bufferedAmount > maxBufferSize) {
+  private async waitForBufferDrain(ws: WebSocket, maxBufferSize = 5 * 1024 * 1024): Promise<void> {
+    while (this.ws === ws && ws.readyState === WebSocket.OPEN && ws.bufferedAmount > maxBufferSize) {
       await new Promise(resolve => window.setTimeout(resolve, 50));
     }
   }
 
-  public async SendMessage(action: string, data: unknown, before?: () => boolean, after?: () => void) {
+  public async SendMessage(action: string, data: unknown, before?: () => boolean, after?: () => void): Promise<boolean> {
     if (before && before()) {
-      return true; // Cancelled
+      return false; // Cancelled
     }
 
-    await this.waitForBufferDrain();
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      dump(`Service not connected, message dropped (will rely on next sync cycle): ${action}`);
+      return false;
+    }
 
-    this.Send(action, data, () => {
+    await this.waitForBufferDrain(ws);
+
+    if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) {
+      dump(`Service disconnected during buffer drain, message dropped: ${action}`);
+      return false;
+    }
+
+    if (before && before()) {
+      return false; // Cancelled during buffer drain
+    }
+
+    return this.Send(action, data, () => {
       after?.();
       this.notifyActivity();
     });
   }
 
-  public Send(action: string, data: unknown, after?: () => void) {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+  public Send(action: string, data: unknown, after?: () => void): boolean {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
       dump(`Service not connected, message dropped (will rely on next sync cycle): ${action}`);
-      return;
+      return false;
     }
 
+    let protoPayload: Uint8Array | null = null;
     if (this.useProtobuf && this.options.serializeMessage) {
       try {
         let payloadObj: unknown = data;
@@ -408,23 +454,35 @@ export class WebSocketClient {
         const bytesWithPrefix = new Uint8Array(prefixBytes.length + bytes.length);
         bytesWithPrefix.set(prefixBytes);
         bytesWithPrefix.set(bytes, prefixBytes.length);
-        this.ws.send(bytesWithPrefix);
+        protoPayload = bytesWithPrefix;
       } catch (err) {
         dumpError(`Failed to serialize Protobuf message for action: ${action}`, err);
-        // Fallback to text JSON
-        this.sendTextFallback(action, data);
+        protoPayload = null;
       }
-    } else {
-      this.sendTextFallback(action, data);
     }
+
+    // ws.send() 独立于 serializeMessage 的 try/catch，避免发送异常时走文本降级造成重复发送
+    // Keep ws.send() outside serializeMessage's try/catch to avoid double-sending via text fallback
+    try {
+      if (protoPayload !== null) {
+        ws.send(protoPayload);
+      } else {
+        this.sendTextFallback(ws, action, data);
+      }
+    } catch (err) {
+      dumpError(`Failed to send WebSocket message for action: ${action}`, err);
+      return false;
+    }
+
     after?.();
+    return true;
   }
 
-  private sendTextFallback(action: string, data: unknown) {
+  private sendTextFallback(ws: WebSocket, action: string, data: unknown) {
     if (typeof data === "string") {
-      this.ws.send(action + "|" + data);
+      ws.send(action + "|" + data);
     } else {
-      this.ws.send(action + "|" + JSON.stringify(data));
+      ws.send(action + "|" + JSON.stringify(data));
     }
   }
 
@@ -436,7 +494,8 @@ export class WebSocketClient {
    * - 'closed': 连接不可用，未发送
    */
   public async SendBinary(data: ArrayBuffer | Uint8Array, prefix: string, before?: () => boolean, after?: () => void): Promise<'sent' | 'cancelled' | 'closed'> {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
       return 'closed';
     }
 
@@ -448,12 +507,16 @@ export class WebSocketClient {
       return 'cancelled';
     }
 
-    await this.waitForBufferDrain();
+    await this.waitForBufferDrain(ws);
 
-    // 等待缓冲区排空期间连接可能已断开，发送前再次确认，避免对已关闭的 socket 调用 send()
-    // Connection may have dropped while waiting for the buffer to drain; re-check before sending
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+    // 等待缓冲区排空期间连接可能已断开或被取消，发送前再次确认
+    // Re-check socket state and cancellation after awaiting buffer drain
+    if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) {
       return 'closed';
+    }
+
+    if (before && before()) {
+      return 'cancelled';
     }
 
     const prefixBytes = new TextEncoder().encode(prefix);
@@ -470,7 +533,13 @@ export class WebSocketClient {
       dataToSend.set(dataView, prefixBytes.length);
     }
 
-    this.ws.send(dataToSend);
+    try {
+      ws.send(dataToSend);
+    } catch (err) {
+      dumpError("Failed to send binary WebSocket frame:", err);
+      return 'closed';
+    }
+
     after?.();
     this.notifyActivity();
     return 'sent';

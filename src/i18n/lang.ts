@@ -62,7 +62,28 @@ export const localeMap: { [k: string]: Partial<typeof en> } = {
 // 先用字符串变量缓存，避免静态分析无法解析计算属性名
 const _moment = moment as unknown as { locale?: () => string };
 export const getLocale = () => typeof _moment.locale === 'function' ? _moment.locale() : "en";
-const locale = (localeMap as Record<string, Partial<typeof en>>)[getLocale()] as Partial<LangMap> | undefined;
+
+const LOCALE_ALIASES: Record<string, string> = {
+    "zh": "zh-cn",
+    "zh-sg": "zh-cn",
+    "zh-hk": "zh-tw",
+    "zh-mo": "zh-tw",
+};
+
+function resolveLocale(): Partial<LangMap> {
+    const raw = (getLocale() || "en").toLowerCase().replace(/_/g, "-");
+    const mapped = LOCALE_ALIASES[raw] ?? raw;
+    const map = localeMap as Record<string, Partial<LangMap>>;
+    if (Object.prototype.hasOwnProperty.call(map, mapped)) {
+        return map[mapped];
+    }
+    const base = mapped.split("-")[0];
+    const mappedBase = LOCALE_ALIASES[base] ?? base;
+    if (Object.prototype.hasOwnProperty.call(map, mappedBase)) {
+        return map[mappedBase];
+    }
+    return en;
+}
 
 
 function getValueFromPath(root: Record<string, unknown>, path: string): unknown {
@@ -118,8 +139,10 @@ export function $(
 ): string {
     // str 的类型现在必为 string，安全用于索引
     const key = str;
+    const currentLocale = resolveLocale();
+    const localized = currentLocale?.[key];
     const fallback = en[key];
-    const result = (locale && (locale[key] as string)) ?? fallback ?? key;
+    const result = (localized !== undefined && localized !== "") ? localized : (fallback ?? key);
 
     if (params) {
         return interpolate(result, params);

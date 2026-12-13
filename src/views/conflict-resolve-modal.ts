@@ -28,6 +28,8 @@ export class ConflictResolveModal extends Modal {
   private editorEl: HTMLTextAreaElement;
   private editorContainerEl: HTMLElement;
   private resolved: boolean = false;
+  private resizeObserver: ResizeObserver | null = null;
+  private lineNumbersRafId: number | null = null;
 
   public static activePaths: Set<string> = new Set();
 
@@ -324,10 +326,16 @@ export class ConflictResolveModal extends Modal {
 
     // Confirm Resolve Button // 确认解决
     const resolveBtn = actionEl.createEl("button", {
-      text: $("ui.conflict.menu_item") || "解决冲突",
+      text: $("ui.conflict.menu_item"),
       cls: "mod-cta"
     });
-    resolveBtn.onClickEvent(async () => {
+    const handleResolve = async () => {
+      if (this.resolved) return;
+      if (!this.plugin.websocket?.isAuth || !this.plugin.websocket?.isConnected()) {
+        new Notice($("ui.conflict.offline_error"));
+        return;
+      }
+
       this.resolved = true;
       resolveBtn.disabled = true;
       cancelBtn.disabled = true;
@@ -340,37 +348,80 @@ export class ConflictResolveModal extends Modal {
       try {
         // Use raw textarea content directly — no diff markup to clean // 直接使用编辑器纯文本，无需清洗差异标记
         const finalContent = this.editorEl.value;
-
-        // 1. Overwrite local file // 覆写本地文件
-        await this.app.vault.modify(this.file, finalContent);
-
-        // 2. Repush NoteModify marked as resolved // 向服务器发起携带 resolved 标志的推送
         const contentHash = await hashContentAsync(finalContent);
-        const data = {
-          vault: this.plugin.settings.vault,
-          path: this.file.path,
-          pathHash: hashContent(this.file.path),
-          baseHash: this.serverHash,
-          content: finalContent,
-          contentHash: contentHash,
-          ctime: this.file.stat.ctime,
-          mtime: this.file.stat.mtime,
-          isConflictResolved: true,
-        };
+        const filePath = this.file.path;
 
-        // Remove path from suppressed collection // 解除路径抑制
-        this.plugin.syncState.conflictedPaths.delete(this.file.path);
-        this.plugin.localStorageManager.setConflictedPaths(this.plugin.syncState.conflictedPaths);
-        this.plugin.statusBarManager.updateConflictBadge();
+        type ResolveOutcome = "sent" | "offline" | "locked";
+        const lockResult = await this.plugin.lockManager.withLock<ResolveOutcome>(
+          filePath,
+          async () => {
+            this.plugin.addIgnoredFile(filePath);
+            try {
+              // 1. Overwrite local file // 覆写本地文件
+              await this.app.vault.modify(this.file, finalContent);
+
+              // 2. Repush NoteModify marked as resolved // 向服务器发起携带 resolved 标志的推送
+              const data = {
+                vault: this.plugin.settings.vault,
+                path: filePath,
+                pathHash: hashContent(filePath),
+                baseHash: this.serverHash,
+                content: finalContent,
+                contentHash: contentHash,
+                ctime: this.file.stat.ctime,
+                mtime: this.file.stat.mtime,
+                isConflictResolved: true,
+              };
+
+              this.plugin.pendingNoteModifies.set(filePath, contentHash);
+              this.plugin.localStorageManager.savePending("pendingNoteModifies", this.plugin.pendingNoteModifies);
+
+              const acquired = await this.plugin.concurrencyLimiter.waitForSlot(filePath);
+              if (!acquired) {
+                return "offline";
+              }
+
+              const sent = await this.plugin.websocket.SendMessage("NoteModify", data);
+              if (!sent) {
+                this.plugin.concurrencyLimiter.releaseSlot(filePath);
+                return "offline";
+              }
+
+              return "sent";
+            } finally {
+              window.setTimeout(() => {
+                this.plugin.removeIgnoredFile(filePath);
+              }, 500);
+            }
+          },
+          { maxRetries: 5, retryInterval: 50 }
+        );
+
+        if (lockResult !== "sent") {
+          new Notice(lockResult === "offline" ? $("ui.conflict.offline_error") : $("ui.conflict.action_failed"));
+          this.resolved = false;
+          loaderSpan.remove();
+          resolveBtn.disabled = false;
+          cancelBtn.disabled = false;
+          return;
+        }
+
+        // Remove path from suppressed collection ONLY after sent === true // 仅在发送成功后解除路径抑制
+        this.plugin.syncState.dropConflict(
+          filePath,
+          () => this.plugin.localStorageManager.setConflictedPaths(this.plugin.syncState.conflictedPaths),
+          () => this.plugin.statusBarManager?.updateConflictBadge()
+        );
 
         // 清理本地 conflict-notes 中的备份文件 (位于插件目录下，文件名附加路径哈希以防碰撞)
         try {
           const adapter = this.app.vault.adapter;
-          const safeName = this.file.path.replace(/\.md$/, "").replace(/[/\\]/g, "_");
-          const pathHash = hashContent(this.file.path);
+          const safeName = filePath.replace(/\.md$/, "").replace(/[/\\]/g, "_");
+          const pathHash = hashContent(filePath);
           const conflictDir = `${getPluginDir(this.plugin)}/conflict-notes`;
           const baseBackupPath = `${conflictDir}/${safeName}_${pathHash}.base.md`;
           const remoteBackupPath = `${conflictDir}/${safeName}_${pathHash}.remote.md`;
+          const metaBackupPath = `${conflictDir}/${safeName}_${pathHash}.meta.json`;
 
           const deletePromises: Promise<void>[] = [];
           if (await adapter.exists(baseBackupPath)) {
@@ -378,6 +429,9 @@ export class ConflictResolveModal extends Modal {
           }
           if (await adapter.exists(remoteBackupPath)) {
             deletePromises.push(adapter.remove(remoteBackupPath));
+          }
+          if (await adapter.exists(metaBackupPath)) {
+            deletePromises.push(adapter.remove(metaBackupPath));
           }
           await Promise.all(deletePromises);
 
@@ -396,16 +450,18 @@ export class ConflictResolveModal extends Modal {
           console.error("Failed to clean up conflict-notes files on resolve:", e);
         }
 
-        await this.plugin.concurrencyLimiter.waitForSlot(this.file.path);
-        void this.plugin.websocket.SendMessage("NoteModify", data);
-
         this.close();
       } catch (err) {
         console.error("Failed to resolve conflict:", err);
+        new Notice($("ui.conflict.action_failed"));
+        this.resolved = false;
         loaderSpan.remove();
         resolveBtn.disabled = false;
         cancelBtn.disabled = false;
       }
+    };
+    resolveBtn.onClickEvent(() => {
+      void handleResolve();
     });
 
     // Cancel Button // 稍后处理
@@ -448,11 +504,13 @@ export class ConflictResolveModal extends Modal {
         .filter(l => l.type !== "delete")
         .map(l => l.text)
         .join("\n");
-      const copyBtn = btnGroup.createEl("button", { text: $("ui.history.copy") || "复制" });
+      const copyBtn = btnGroup.createEl("button", { text: $("ui.history.copy") });
       copyBtn.onClickEvent(() => {
         void navigator.clipboard.writeText(fullContent).then(() => {
-          copyBtn.setText($("ui.history.copied") || "已复制");
-          window.setTimeout(() => copyBtn.setText($("ui.history.copy") || "复制"), 2000);
+          copyBtn.setText($("ui.history.copied"));
+          window.setTimeout(() => copyBtn.setText($("ui.history.copy")), 2000);
+        }).catch((err) => {
+          console.error("Failed to copy diff content:", err);
         });
       });
     }
@@ -520,8 +578,8 @@ export class ConflictResolveModal extends Modal {
   }
 
   /**
-   * Appends a single line from diff columns to the end of the corresponding line in the merged content editor.
-   * 将对比栏中的新增行内容追加到最终冲突解决编辑器对应行文字的末尾。
+   * Inserts a single line from diff columns into the merged content editor at the corresponding line position.
+   * 将对比栏中的新增行内容插入到最终冲突解决编辑器对应行位置。
    */
   private applyLineToEditor(line: DiffLine): void {
     if (!this.editorEl) return;
@@ -529,8 +587,8 @@ export class ConflictResolveModal extends Modal {
     const lines = this.editorEl.value.split(/\r?\n/);
     const targetIdx = line.lineNumber !== undefined ? line.lineNumber - 1 : lines.length;
 
-    if (targetIdx >= 0 && targetIdx < lines.length) {
-      lines[targetIdx] = lines[targetIdx] + line.text;
+    if (targetIdx >= 0 && targetIdx <= lines.length) {
+      lines.splice(targetIdx, 0, line.text);
     } else {
       lines.push(line.text);
     }
@@ -540,7 +598,7 @@ export class ConflictResolveModal extends Modal {
     this.triggerFlashEffect();
 
     if (Platform.isMobile) {
-      new Notice($("ui.conflict.applied_line_notice") || "已追加此行到冲突解决版本");
+      new Notice($("ui.conflict.applied_line_notice"));
     }
   }
 
@@ -555,17 +613,19 @@ export class ConflictResolveModal extends Modal {
     const header = col.createDiv({ cls: "conflict-col-header" });
     header.createDiv({
       cls: "col-title",
-      text: $("ui.conflict.final_title") || "解决冲突内容"
+      text: $("ui.conflict.final_title")
     });
 
     const btnGroup = header.createDiv({ cls: "col-btn-group" });
 
     // Copy button // 复制按钮
-    const copyBtn = btnGroup.createEl("button", { text: $("ui.history.copy") || "复制" });
+    const copyBtn = btnGroup.createEl("button", { text: $("ui.history.copy") });
     copyBtn.onClickEvent(() => {
       void navigator.clipboard.writeText(textarea.value).then(() => {
-        copyBtn.setText($("ui.history.copied") || "已复制");
-        window.setTimeout(() => copyBtn.setText($("ui.history.copy") || "复制"), 2000);
+        copyBtn.setText($("ui.history.copied"));
+        window.setTimeout(() => copyBtn.setText($("ui.history.copy")), 2000);
+      }).catch((err) => {
+        console.error("Failed to copy editor content:", err);
       });
     });
 
@@ -585,52 +645,57 @@ export class ConflictResolveModal extends Modal {
     textarea.value = this.localContent;
 
     // Helper to dynamically update the line numbers column with shadow element height measurements
-    // 基于影子节点高度动态精确更新行号列表的辅助函数，解决 textarea 长文本自动折行导致的行号错位问题
+    // 基于影子节点高度动态精确更新行号列表的辅助函数，批量读写避免 O(N) 强制同步回流
     const updateLineNumbers = () => {
       const lines = textarea.value.split(/\r?\n/);
-      
-      // 1. Fill shadow div to measure real folded heights
-      shadowDiv.empty();
-      lines.forEach(lineText => {
-        // Empty lines need a space to occupy vertical height
-        shadowDiv.createDiv({ text: lineText || " " });
-      });
 
-      // 2. Clear lineNumbers and reconstruct matching measured heights
-      lineNumbers.empty();
-      const shadowChildren = shadowDiv.children;
-      for (let i = 0; i < shadowChildren.length; i++) {
-        const height = (shadowChildren[i] as HTMLElement).offsetHeight;
-        const numDiv = lineNumbers.createDiv({ text: String(i + 1) });
-        numDiv.style.height = `${height}px`;
+      // 1. Batch write shadow nodes via DocumentFragment
+      const shadowFrag = createFragment();
+      for (let i = 0; i < lines.length; i++) {
+        shadowFrag.createDiv({ text: lines[i] || " " });
       }
+      shadowDiv.empty();
+      shadowDiv.appendChild(shadowFrag);
+
+      // 2. Batch read all offsetHeights in a single pass before any DOM writes
+      const shadowChildren = shadowDiv.children;
+      const heights: number[] = new Array<number>(shadowChildren.length);
+      for (let i = 0; i < shadowChildren.length; i++) {
+        heights[i] = (shadowChildren[i] as HTMLElement).offsetHeight;
+      }
+
+      // 3. Batch write line numbers via DocumentFragment
+      const numFrag = createFragment();
+      for (let i = 0; i < heights.length; i++) {
+        const numDiv = numFrag.createDiv({ text: String(i + 1) });
+        numDiv.setCssProps({ height: `${heights[i]}px` });
+      }
+      lineNumbers.empty();
+      lineNumbers.appendChild(numFrag);
+    };
+
+    const scheduleUpdateLineNumbers = () => {
+      if (this.lineNumbersRafId !== null) {
+        window.cancelAnimationFrame(this.lineNumbersRafId);
+      }
+      this.lineNumbersRafId = window.requestAnimationFrame(() => {
+        this.lineNumbersRafId = null;
+        updateLineNumbers();
+        lineNumbers.scrollTop = textarea.scrollTop;
+      });
     };
 
     // Update numbers on input change // 当输入改变时更新行号
-    textarea.addEventListener("input", updateLineNumbers);
+    textarea.addEventListener("input", scheduleUpdateLineNumbers);
     updateLineNumbers();
 
     // Trigger update on resize to recalculate line wraps if window size changes
     // 监听模态框大小改变，重算换行高度，防止放大拉伸后行号高低不对称
     if (typeof ResizeObserver !== "undefined") {
-      const observer = new ResizeObserver(() => {
-        updateLineNumbers();
-        // Keep scroll synced after resize
-        lineNumbers.scrollTop = textarea.scrollTop;
+      this.resizeObserver = new ResizeObserver(() => {
+        scheduleUpdateLineNumbers();
       });
-      observer.observe(textarea);
-
-      // Clean up observer on close.
-      // Capture the current onClose via bind() so the saved reference is not
-      // affected by the this.onClose reassignment below. Using an arrow fn
-      // (() => this.onClose()) here reads this.onClose lazily at call time,
-      // which after the reassignment resolves back to the wrapper itself and
-      // recurses until "Maximum call stack size exceeded".
-      const originalOnClose = this.onClose.bind(this);
-      this.onClose = () => {
-        observer.disconnect();
-        originalOnClose();
-      };
+      this.resizeObserver.observe(textarea);
     }
 
     return { textarea, lineNumbers };
@@ -656,6 +721,14 @@ export class ConflictResolveModal extends Modal {
   }
 
   onClose() {
+    if (this.lineNumbersRafId !== null) {
+      window.cancelAnimationFrame(this.lineNumbersRafId);
+      this.lineNumbersRafId = null;
+    }
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
+    }
     ConflictResolveModal.activePaths.delete(this.file.path);
     this.contentEl.empty();
   }

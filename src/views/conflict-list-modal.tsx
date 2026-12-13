@@ -28,12 +28,12 @@ export class ConflictListModal extends Modal {
         ConflictListModal.activeInstance = this;
 
         const { contentEl } = this;
-        this.titleEl.setText($("ui.menu.conflicts") || "笔记冲突");
+        this.titleEl.setText($("ui.menu.conflicts"));
         this.containerEl.addClass("fns-ws-clients-modal-container"); // 复用样式，保持一致
 
         this.root = createRoot(contentEl);
         this.root.render(
-            <ConflictListView plugin={this.plugin} modal={this} />
+            <ConflictListView plugin={this.plugin} />
         );
     }
 
@@ -50,19 +50,22 @@ export class ConflictListModal extends Modal {
     }
 }
 
-const ConflictListView = ({ plugin, modal }: { plugin: FastSync, modal: ConflictListModal }) => {
+const ConflictListView = ({ plugin }: { plugin: FastSync }) => {
     // 动态同步 conflictedPaths 列表，检测到发生解决或新增时刷新
-    const [conflicts, setConflicts] = React.useState<string[]>(Array.from(plugin.syncState.conflictedPaths));
+    const [conflicts, setConflicts] = React.useState<string[]>(() => Array.from(plugin.syncState.conflictedPaths));
 
     React.useEffect(() => {
         const timer = window.setInterval(() => {
             const current = Array.from(plugin.syncState.conflictedPaths);
-            if (current.length !== conflicts.length || current.some((val, idx) => val !== conflicts[idx])) {
-                setConflicts(current);
-            }
+            setConflicts((prev) => {
+                if (current.length !== prev.length || current.some((val, idx) => val !== prev[idx])) {
+                    return current;
+                }
+                return prev;
+            });
         }, 300);
         return () => window.clearInterval(timer);
-    }, [conflicts]);
+    }, [plugin]);
 
     const handleResolve = async (path: string) => {
         // 在去解决冲突时不再提前强制关闭列表页，以便用户回到列表页时能继续解决其他文件的冲突
@@ -74,12 +77,12 @@ const ConflictListView = ({ plugin, modal }: { plugin: FastSync, modal: Conflict
             <div className="fns-ws-clients-header">
                 <div className="fns-ws-clients-title-group">
                     <LucideIcon icon="alert-triangle" size={20} style={{ color: 'var(--text-warning)' }} />
-                    {$("ui.menu.conflicts") || "笔记冲突"}
+                    {$("ui.menu.conflicts")}
                 </div>
                 <div className="fns-ws-clients-stats-group">
                     {conflicts.length > 0 && (
                         <span className="fns-ws-clients-count-badge">
-                            {conflicts.length} 个文件冲突
+                            {conflicts.length}{$("ui.conflict.count_suffix")}
                         </span>
                     )}
                 </div>
@@ -93,7 +96,7 @@ const ConflictListView = ({ plugin, modal }: { plugin: FastSync, modal: Conflict
                                 <LucideIcon icon="check-circle" size={48} />
                             </div>
                             <div className="fns-font-lg">
-                                当前无发生冲突的笔记
+                                {$("ui.conflict.empty")}
                             </div>
                         </div>
                     </div>
@@ -136,7 +139,7 @@ const ConflictListView = ({ plugin, modal }: { plugin: FastSync, modal: Conflict
                                             cursor: 'pointer'
                                         }}
                                     >
-                                        去解决冲突
+                                        {$("ui.conflict.resolve_btn")}
                                     </button>
                                 </div>
                             </div>

@@ -1,7 +1,7 @@
 import { App, Modal, setIcon, ButtonComponent, setTooltip } from "obsidian";
 import type FastSync from "../main";
 import { $ } from "../i18n/lang";
-import { showSyncNotice } from "../lib/utils/helpers";
+import { showSyncNotice, dumpError } from "../lib/utils/helpers";
 import { ConfirmModal } from "./confirm-modal";
 
 // 过期选项对应的秒数（1 天 / 7 天 / 30 天），"never" 表示永久，"keep" 表示编辑时保持现有有效期不变
@@ -27,13 +27,18 @@ export class ShareModal extends Modal {
     private expireEditValue: string = "keep";
     private isExpireDirty: boolean = false;
 
-    constructor(app: App, plugin: FastSync, path: string) {
+    private isClosed: boolean = false;
+    private onChanged?: () => void;
+
+    constructor(app: App, plugin: FastSync, path: string, onChanged?: () => void) {
         super(app);
         this.plugin = plugin;
         this.path = path;
+        this.onChanged = onChanged;
     }
 
     onOpen() {
+        this.isClosed = false;
         void this.checkShareStatus();
     }
 
@@ -45,15 +50,41 @@ export class ShareModal extends Modal {
         this.loading = true;
         this.render();
         const res = await this.plugin.api.getShare(this.path);
+        if (this.isClosed) return;
         this.shareData = res;
         this.loading = false;
         this.isPasswordDirty = false;
+        this.expireEditValue = "keep";
+        this.isExpireDirty = false;
         this.render();
     }
 
     onClose() {
+        this.isClosed = true;
         const { contentEl } = this;
         contentEl.empty();
+    }
+
+    // 保留端口号，防止服务端返回的 baseUrl 仅使用 hostname 导致丢失端口 (Issue #252)
+    private resolveShareBaseUrl(): string {
+        const configuredBase = (this.plugin.runApi || this.plugin.settings.api).replace(/\/+$/, "");
+        const serverBase = (this.shareData?.baseUrl || "").replace(/\/+$/, "");
+        if (!serverBase) {
+            return configuredBase;
+        }
+        if (configuredBase) {
+            try {
+                const serverUrl = new URL(serverBase);
+                const configuredUrl = new URL(configuredBase);
+                if (serverUrl.hostname === configuredUrl.hostname && !serverUrl.port && configuredUrl.port) {
+                    serverUrl.port = configuredUrl.port;
+                    return serverUrl.toString().replace(/\/+$/, "");
+                }
+            } catch {
+                // Keep serverBase as-is if URL parsing fails
+            }
+        }
+        return serverBase;
     }
 
     // 解析服务端返回的 expiresAt（ISO 字符串），Go 零值时间或空值表示永久有效，返回 0
@@ -159,11 +190,13 @@ export class ShareModal extends Modal {
                 this.render();
                 const expireAt = this.resolveExpireAt(this.expireCreateValue);
                 const res = await this.plugin.api.createShare(this.path, expireAt);
+                if (this.isClosed) return;
                 this.loading = false;
                 if (res) {
                     this.shareData = res;
                     showSyncNotice($("ui.share.success"));
                     void this.plugin.shareIndicatorManager?.addSharedPath(this.path);
+                    this.onChanged?.();
                 }
                 this.render();
             });
@@ -182,7 +215,7 @@ export class ShareModal extends Modal {
         setIcon(linkHeader.createSpan("fns-header-icon"), "globe");
         linkHeader.createSpan({ text: $("ui.share.link"), cls: "fns-header-title" });
 
-        const apiBase = this.shareData?.baseUrl || (this.plugin.runApi || this.plugin.settings.api).replace(/\/+$/, "");
+        const apiBase = this.resolveShareBaseUrl();
         const shareUrl = `${apiBase}/share/${this.shareData?.id}/${this.shareData?.token}`;
 
         const linkActionGroup = linkSection.createDiv("fns-share-input-group");
@@ -200,8 +233,9 @@ export class ShareModal extends Modal {
             .setTooltip($("ui.share.copy"));
         linkCopyBtn.buttonEl.addClass("fns-input-action-btn");
         linkCopyBtn.onClick(() => {
-            void navigator.clipboard.writeText(shareUrl);
-            showSyncNotice($("ui.share.copy_success"));
+            void navigator.clipboard.writeText(shareUrl)
+                .then(() => showSyncNotice($("ui.share.copy_success")))
+                .catch((err) => dumpError("Failed to copy share URL:", err));
         });
 
         const externalBtn = new ButtonComponent(linkActionGroup)
@@ -220,15 +254,14 @@ export class ShareModal extends Modal {
         const pwdActionGroup = pwdSection.createDiv("fns-share-input-group");
         const pwdInputWrapper = pwdActionGroup.createDiv("fns-input-wrapper");
 
-        let displayValue = this.passwordValue;
-        if (this.shareData?.isPassword && !this.isPasswordVisible && !this.passwordValue) {
-            displayValue = "******";
-        }
+        const pwdPlaceholder = (this.shareData?.isPassword && !this.passwordValue)
+            ? "••••••"
+            : $("ui.share.passwordPlaceholder");
 
         const pwdInput = pwdInputWrapper.createEl("input", {
             type: this.isPasswordVisible ? "text" : "password",
-            value: displayValue,
-            placeholder: $("ui.share.passwordPlaceholder"),
+            value: this.passwordValue,
+            placeholder: pwdPlaceholder,
             cls: "fns-share-input"
         });
 
@@ -237,9 +270,6 @@ export class ShareModal extends Modal {
         eyeBtn.buttonEl.addClass("fns-input-action-btn");
         eyeBtn.onClick(() => {
             this.isPasswordVisible = !this.isPasswordVisible;
-            if (this.isPasswordVisible && this.shareData?.isPassword && !this.passwordValue) {
-                this.passwordValue = "";
-            }
             this.render();
         });
 
@@ -248,7 +278,7 @@ export class ShareModal extends Modal {
             .setTooltip($("ui.common.save"))
             .setDisabled(this.loading);
         savePwdBtn.buttonEl.addClass("fns-share-icon-btn");
-        if (this.isPasswordDirty) savePwdBtn.buttonEl.addClass("is-dirty");
+        if (this.isPasswordDirty || this.isExpireDirty) savePwdBtn.buttonEl.addClass("is-dirty");
 
         pwdInput.addEventListener("input", (e) => {
             this.passwordValue = (e.target as HTMLInputElement).value;
@@ -261,11 +291,12 @@ export class ShareModal extends Modal {
             this.render();
             const expireAt = this.resolveExpireAt(this.expireEditValue, this.shareData?.expiresAt);
             const success = await this.plugin.api.updateSharePassword(this.path, this.passwordValue, expireAt);
+            if (this.isClosed) return;
             this.loading = false;
-            if (success) {
+            if (success && this.shareData) {
                 showSyncNotice($("ui.common.saveSuccess"));
-                this.shareData!.isPassword = !!this.passwordValue;
-                this.shareData!.expiresAt = expireAt > 0 ? new Date(expireAt * 1000).toISOString() : undefined;
+                this.shareData.isPassword = !!this.passwordValue;
+                this.shareData.expiresAt = expireAt > 0 ? new Date(expireAt * 1000).toISOString() : undefined;
                 this.isPasswordDirty = false;
                 this.isExpireDirty = false;
                 this.expireEditValue = "keep";
@@ -273,6 +304,7 @@ export class ShareModal extends Modal {
                     this.passwordValue = "";
                     this.isPasswordVisible = false;
                 }
+                this.onChanged?.();
             }
             this.render();
         };
@@ -351,8 +383,11 @@ export class ShareModal extends Modal {
                 .setTooltip($("ui.share.shortLinkCopy"));
             shortCopyBtn.buttonEl.addClass("fns-input-action-btn");
             shortCopyBtn.onClick(() => {
-                void navigator.clipboard.writeText(this.shareData!.shortLink!);
-                showSyncNotice($("ui.share.copy_success"));
+                const shortLink = this.shareData?.shortLink;
+                if (!shortLink) return;
+                void navigator.clipboard.writeText(shortLink)
+                    .then(() => showSyncNotice($("ui.share.copy_success")))
+                    .catch((err) => dumpError("Failed to copy short link:", err));
             });
             
             const refreshBtn = new ButtonComponent(shortActionGroup)
@@ -363,9 +398,12 @@ export class ShareModal extends Modal {
             refreshBtn.onClick(async () => {
                 refreshBtn.setDisabled(true);
                 const newShortLink = await this.plugin.api.createShortLink(this.path, true, shareUrl);
-                if (newShortLink) {
-                    this.shareData!.shortLink = newShortLink;
+                if (this.isClosed) return;
+                if (newShortLink && this.shareData) {
+                    this.shareData.shortLink = newShortLink;
+                    this.onChanged?.();
                     this.render();
+                    return;
                 }
                 refreshBtn.setDisabled(false);
             });
@@ -389,9 +427,11 @@ export class ShareModal extends Modal {
                 this.loading = true;
                 this.render();
                 const shortLink = await this.plugin.api.createShortLink(this.path, false, shareUrl);
+                if (this.isClosed) return;
                 this.loading = false;
-                if (shortLink) {
-                    this.shareData!.shortLink = shortLink;
+                if (shortLink && this.shareData) {
+                    this.shareData.shortLink = shortLink;
+                    this.onChanged?.();
                 }
                 this.render();
             });
@@ -410,14 +450,18 @@ export class ShareModal extends Modal {
                 this.loading = true;
                 this.render();
                 const success = await this.plugin.api.cancelShare(this.path);
+                if (this.isClosed) return;
                 this.loading = false;
                 if (success) {
                     this.shareData = null;
                     this.passwordValue = "";
                     this.isPasswordVisible = false;
                     this.isPasswordDirty = false;
+                    this.expireEditValue = "keep";
+                    this.isExpireDirty = false;
                     showSyncNotice($("ui.share.cancel_success"));
                     void this.plugin.shareIndicatorManager?.removeSharedPath(this.path);
+                    this.onChanged?.();
                 }
                 this.render();
             });

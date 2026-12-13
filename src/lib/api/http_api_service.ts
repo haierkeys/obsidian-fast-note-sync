@@ -163,6 +163,48 @@ export class HttpApiService {
     }
 
     /**
+     * 从重定向后的最终 URL 中提取新的 API base URL（按实际 endpoint 路径匹配并保留端口）
+     */
+    private extractBaseFromRedirectUrl(finalUrl: string, endpoint: string): string | null {
+        try {
+            const parsed = new URL(finalUrl);
+            const endpointPath = endpoint.split("?")[0];
+            if (!endpointPath) return null;
+            const pathIndex = parsed.pathname.lastIndexOf(endpointPath);
+            if (pathIndex === -1) return null;
+            const basePath = parsed.pathname.substring(0, pathIndex).replace(/\/+$/, "");
+            return `${parsed.origin}${basePath}`;
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * 统一校验并处理请求重定向
+     */
+    private handleRedirectCheck(originalUrl: string, finalUrl: string, endpoint: string): void {
+        if (!finalUrl || finalUrl === originalUrl) return;
+        try {
+            if (!isAllowedRedirect(originalUrl, finalUrl, this.plugin.settings.allowedRedirectDomains)) {
+                let targetHost = finalUrl;
+                try {
+                    targetHost = new URL(finalUrl).hostname || finalUrl;
+                } catch {
+                    // keep raw finalUrl
+                }
+                throw new Error(`Unsafe cross-domain redirect blocked. The destination domain "${targetHost}" is not in your allowed redirect list. Please add it to the allowed list in settings if you trust it.`);
+            }
+            const newBase = this.extractBaseFromRedirectUrl(finalUrl, endpoint);
+            if (newBase) {
+                this.plugin.updateRuntimeApi(newBase);
+            }
+        } catch (e) {
+            dumpError("Redirect origin check error:", e);
+            throw e;
+        }
+    }
+
+    /**
      * 探测 API 跳转情况。
      * 该方法应在插件加载、配置保存后、WebSocket 启动前调用。
      * 它基于 settings.api 进行探测，并同步更新运行时的 runApi。
@@ -180,7 +222,12 @@ export class HttpApiService {
             // 如果未开启自动重定向检测，使用标准请求检查健康状态
             if (!this.plugin.settings.autoRedirectEnabled) {
                 try {
-                    const { status } = await this.request("/api/health", { method: "GET", signal: controller.signal, noAuth: true });
+                    const { status } = await this.request("/api/health", {
+                        method: "GET",
+                        signal: controller.signal,
+                        noAuth: true,
+                        baseOverride: base,
+                    });
                     // 2xx 表示健康，404 表示旧版服务端（也允许连接）
                     const isOk = (status >= 200 && status < 300) || status === 404;
                     if (isOk) {
@@ -203,9 +250,13 @@ export class HttpApiService {
             });
             if (res.url) {
                 dump("probeApiRedirect", res.url);
-                const healthIndex = res.url.indexOf("/api/health");
-                if (healthIndex !== -1 && isAllowedRedirect(probeUrl, res.url, this.plugin.settings.allowedRedirectDomains)) {
-                    const newBase = res.url.substring(0, healthIndex).replace(/\/+$/, "");
+                if (!isAllowedRedirect(probeUrl, res.url, this.plugin.settings.allowedRedirectDomains)) {
+                    dumpError("probeApiRedirect blocked unsafe redirect:", res.url);
+                    this.plugin.updateRuntimeApi(base);
+                    return false;
+                }
+                const newBase = this.extractBaseFromRedirectUrl(res.url, "/api/health");
+                if (newBase) {
                     this.plugin.updateRuntimeApi(newBase);
                 } else {
                     this.plugin.updateRuntimeApi(base);
@@ -235,7 +286,7 @@ export class HttpApiService {
      * 调用 /api/admin/upgrade
      */
     async adminUpgrade(version: string = "latest"): Promise<boolean> {
-        const endpoint = `/api/admin/upgrade?version=${version}`;
+        const endpoint = `/api/admin/upgrade?version=${encodeURIComponent(version)}`;
         try {
             const { status, json } = await this.request(endpoint, {
                 method: "GET"
@@ -286,10 +337,20 @@ export class HttpApiService {
      * @param endpoint 接口相对路径（如 /api/notes，不包含主机名）
      * @param options 请求选项
      */
-    private async request(endpoint: string, options: { method: string, headers?: Record<string, string>, body?: string, signal?: AbortSignal, noAuth?: boolean }): Promise<{ status: number, json: unknown, finalUrl: string }> {
+    private async request(
+        endpoint: string,
+        options: {
+            method: string;
+            headers?: Record<string, string>;
+            body?: string;
+            signal?: AbortSignal;
+            noAuth?: boolean;
+            baseOverride?: string;
+        }
+    ): Promise<{ status: number; json: unknown; finalUrl: string }> {
         const networkLibrary = this.plugin.settings.networkLibrary;
-        // 使用 runApi 作为基准
-        const base = (this.plugin.runApi || this.plugin.settings.api).replace(/\/+$/, "");
+        // 优先使用 baseOverride，其次 runApi，最后 settings.api
+        const base = (options.baseOverride || this.plugin.runApi || this.plugin.settings.api).replace(/\/+$/, "");
         const url = addRandomParam(base + endpoint);
 
         // 默认 Header 标准化
@@ -308,66 +369,89 @@ export class HttpApiService {
             headers["Content-Type"] = "application/json";
         }
 
-        if (networkLibrary === 'requestUrl') {
-            const requestPromise = requestUrl({
-                url: url,
-                method: options.method,
-                headers: headers,
-                body: options.body,
-                throw: false
-            }).then(response => ({
-                status: response.status,
-                json: response.json as unknown,
-                finalUrl: (response as unknown as { url?: string }).url || url
-            }));
+        // 未显式传入 signal 时使用 30s 默认超时，避免请求无限挂起
+        let defaultTimeoutId: number | null = null;
+        let effectiveSignal = options.signal;
+        if (!effectiveSignal) {
+            const defaultController = new AbortController();
+            defaultTimeoutId = window.setTimeout(() => defaultController.abort(), 30000);
+            effectiveSignal = defaultController.signal;
+        }
 
-            if (options.signal) {
-                const timeoutPromise = new Promise<{ status: number, json: unknown, finalUrl: string }>((_, reject) => {
-                    options.signal!.addEventListener('abort', () => reject(new Error('Network request timeout')));
-                    if (options.signal!.aborted) reject(new Error('Network request timeout'));
-                });
-                return await Promise.race([requestPromise, timeoutPromise]);
-            }
-
-            return await requestPromise;
-        } else {
-            const fetchOptions: RequestInit = {
-                method: options.method,
-                headers: headers,
-                body: options.body,
-                redirect: "follow",
-                signal: options.signal
-            };
-            const res = await nativeFetch(url, fetchOptions);
-            let json: unknown = null;
-            try {
-                json = await res.json();
-            } catch {
-                // ignore
-            }
-
-            if (res.url && res.url !== url) {
-                try {
-                    if (!isAllowedRedirect(url, res.url, this.plugin.settings.allowedRedirectDomains)) {
-                        throw new Error(`Unsafe cross-domain redirect blocked. The destination domain "${new URL(res.url).hostname}" is not in your allowed redirect list. Please add it to the allowed list in settings if you trust it.`);
-                    } else {
-                        const apiIndex = res.url.indexOf("/api/");
-                        if (apiIndex !== -1) {
-                            const newBase = res.url.substring(0, apiIndex).replace(/\/+$/, "");
-                            this.plugin.updateRuntimeApi(newBase);
-                        }
+        try {
+            if (networkLibrary === 'requestUrl') {
+                const requestPromise = requestUrl({
+                    url: url,
+                    method: options.method,
+                    headers: headers,
+                    body: options.body,
+                    throw: false
+                }).then(response => {
+                    let json: unknown = null;
+                    try {
+                        json = response.json as unknown;
+                    } catch {
+                        json = null;
                     }
-                } catch (e) {
-                    dumpError("Redirect origin check error:", e);
-                    throw e;
-                }
-            }
+                    return {
+                        status: response.status,
+                        json,
+                        finalUrl: (response as unknown as { url?: string }).url || url
+                    };
+                });
 
-            return {
-                status: res.status,
-                json: json,
-                finalUrl: res.url
-            };
+                // 防止超时竞态胜出后 requestPromise 后续 reject 触发未处理异常
+                requestPromise.catch(() => undefined);
+
+                let onAbort: (() => void) | null = null;
+                const timeoutPromise = new Promise<never>((_, reject) => {
+                    onAbort = () => reject(new Error('Network request timeout'));
+                    if (effectiveSignal.aborted) {
+                        reject(new Error('Network request timeout'));
+                        return;
+                    }
+                    effectiveSignal.addEventListener('abort', onAbort, { once: true });
+                });
+
+                let result: { status: number; json: unknown; finalUrl: string };
+                try {
+                    result = await Promise.race([requestPromise, timeoutPromise]);
+                } finally {
+                    if (onAbort) {
+                        effectiveSignal.removeEventListener('abort', onAbort);
+                    }
+                }
+
+                this.handleRedirectCheck(url, result.finalUrl, endpoint);
+                return result;
+            } else {
+                const fetchOptions: RequestInit = {
+                    method: options.method,
+                    headers: headers,
+                    body: options.body,
+                    redirect: "follow",
+                    signal: effectiveSignal
+                };
+                const res = await nativeFetch(url, fetchOptions);
+                let json: unknown = null;
+                try {
+                    json = await res.json();
+                } catch {
+                    // ignore non-JSON body
+                }
+
+                this.handleRedirectCheck(url, res.url, endpoint);
+
+                return {
+                    status: res.status,
+                    json: json,
+                    finalUrl: res.url
+                };
+            }
+        } finally {
+            if (defaultTimeoutId !== null) {
+                window.clearTimeout(defaultTimeoutId);
+            }
         }
     }
 
@@ -840,8 +924,8 @@ export class HttpApiService {
         try {
             const { status, json } = await this.request(endpoint, { method: "GET" });
             if (status !== 200 || !this.isSuccess(json)) return null;
-            const res = json as ApiResponse<string[]>;
-            return res.data || [];
+            const res = json as ApiResponse<unknown>;
+            return Array.isArray(res.data) ? res.data.filter((p): p is string => typeof p === "string") : [];
         } catch (e) {
             dumpError("getSharePaths error:", e);
             return null;

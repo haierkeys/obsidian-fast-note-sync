@@ -34,6 +34,10 @@ export class SyncLogView extends ItemView {
     }
 
     async onOpen() {
+        if (this.root) {
+            this.root.unmount();
+            this.root = null;
+        }
         this.root = createRoot(this.containerEl.children[1]);
         this.root.render(
             <SyncLogComponent plugin={this.plugin} />
@@ -43,6 +47,7 @@ export class SyncLogView extends ItemView {
     async onClose() {
         if (this.root) {
             this.root.unmount();
+            this.root = null;
         }
     }
 }
@@ -458,13 +463,12 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
             return true;
         });
 
+        const getEffectiveTimestamp = (log: SyncLog) =>
+            log.category === 'summary' ? log.timestamp + 2000 : log.timestamp;
+
         return list.sort((a, b) => {
-            // 如果两个日志的时间差在 2 秒（2000ms）之内，且其中一个是同步完成小结卡片，则强制将小结卡片排在前面（即降序排序的最上方）
-            // If the time difference is within 2s and one of them is the sync summary card, force summary card to be sorted first
-            if (Math.abs(a.timestamp - b.timestamp) <= 2000) {
-                if (a.category === 'summary' && b.category !== 'summary') return -1;
-                if (b.category === 'summary' && a.category !== 'summary') return 1;
-            }
+            const diff = getEffectiveTimestamp(b) - getEffectiveTimestamp(a);
+            if (diff !== 0) return diff;
             return b.timestamp - a.timestamp;
         });
     }, [logs, categoryFilter, typeFilter, onlyFailed, plugin.settings.vault]);
@@ -597,9 +601,10 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                 <div className="fns-sync-log-header-actions" style={{ display: 'flex', gap: '2px' }}>
                     <button
                         onClick={() => {
-                        (plugin.app as unknown as { setting: { open: () => void, openTabById: (id: string) => void } }).setting.open();
-                        (plugin.app as unknown as { setting: { open: () => void, openTabById: (id: string) => void } }).setting.openTabById(plugin.manifest.id);
-                    }}
+                            const appWithSetting = plugin.app as unknown as { setting?: { open: () => void; openTabById: (id: string) => void } };
+                            appWithSetting.setting?.open();
+                            appWithSetting.setting?.openTabById(plugin.manifest.id);
+                        }}
                         className="fns-sync-log-clear-btn clickable-icon"
                         title={$("ui.menu.settings")}
                     >
@@ -795,8 +800,13 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                                         onClick={() => {
                                             if (!log.path) return;
                                             if (isCopyable) {
-                                                void navigator.clipboard.writeText(log.path);
-                                                new Notice($("ui.log.path_copied") || "File path copied");
+                                                void navigator.clipboard.writeText(log.path)
+                                                    .then(() => {
+                                                        new Notice($("ui.log.path_copied"));
+                                                    })
+                                                    .catch((err) => {
+                                                        console.error("Failed to copy log path:", err);
+                                                    });
                                             } else {
                                                 void handlePathClick(log.path, log.category);
                                             }

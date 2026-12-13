@@ -26,7 +26,7 @@ export class ConfigHashManager {
     // 脏标记 + 防抖落盘：高频单条写入（下载/Ack 路径）不再逐条同步整表 JSON.stringify，
     // 避免高频写 localStorage 阻塞主线程导致界面白屏
     private isDirty: boolean = false;
-    private debouncedFlush: () => void;
+    private debouncedFlush: (() => void) & { cancel: () => void };
     // 文件镜像：localStorage 被移动端系统清除后的兜底恢复
     private mirror: LocalStateFileMirror;
 
@@ -51,6 +51,7 @@ export class ConfigHashManager {
      * 立即将脏数据落盘（用于同步结束、插件卸载等需要保证持久化的时机）
      */
     flush(): void {
+        this.debouncedFlush.cancel();
         if (this.isDirty) {
             this.isDirty = false;
             this.saveToStorage();
@@ -99,6 +100,7 @@ export class ConfigHashManager {
 
     private async buildConfigHashMap(): Promise<void> {
         const notice = showSyncNotice("正在初始化配置哈希映射...", 0);
+        const nextHashMap = new Map<string, HashCache>();
 
         try {
             // 获取所有配置文件路径
@@ -143,9 +145,9 @@ export class ConfigHashManager {
                         const key = this.plugin.localStorageManager.pathToKey(path);
                         if (key) {
                             let value: string | null = this.plugin.localStorageManager.getItemValue(key);
-                            if (value) {
+                            if (value !== null) {
                                 contentHash = await hashContentAsync(value);
-                                this.hashMap.set(path, { hash: contentHash, mtime: 0, size: 0 });
+                                nextHashMap.set(path, { hash: contentHash, mtime: 0, size: 0 });
                                 value = null; // 显式释放引用 (Explicitly release reference)
                             }
                         }
@@ -157,7 +159,7 @@ export class ConfigHashManager {
                             const stat = await this.plugin.app.vault.adapter.stat(filePath);
                             if (stat) {
                                 contentHash = await hashFileAsync(this.plugin.app, filePath);
-                                this.hashMap.set(path, { hash: contentHash, mtime: stat.mtime, size: stat.size });
+                                nextHashMap.set(path, { hash: contentHash, mtime: stat.mtime, size: stat.size });
                             }
                         } catch (error) {
                             dumpError("读取配置文件出错:", error);
@@ -180,7 +182,8 @@ export class ConfigHashManager {
                 await Promise.all(Array.from(hashInFlight));
             }
 
-            // 保存到 localStorage
+            // 原子替换并保存到 localStorage
+            this.hashMap = nextHashMap;
             this.saveToStorage();
 
             notice.setMessage(`配置哈希映射初始化完成! 共处理 ${totalConfigs} 个配置`);
@@ -281,6 +284,7 @@ export class ConfigHashManager {
     private loadFromStorage(): boolean {
         try {
             let data = this.plugin.app.loadLocalStorage(this.storageKey) as string | null;
+            let migratedFromLegacy = false;
 
             // 迁移逻辑：如果新键无数据，按由新到旧依次回溯历史键格式
             if (!data) {
@@ -298,13 +302,17 @@ export class ConfigHashManager {
 
                 if (data) {
                     dump("ConfigHashManager: 发现旧版配置哈希数据，执行迁移");
-                    this.plugin.app.saveLocalStorage(this.storageKey, data);
+                    migratedFromLegacy = true;
                 } else {
                     return false;
                 }
             }
 
-            return this.parseAndLoad(data);
+            const ok = this.parseAndLoad(data);
+            if (ok && migratedFromLegacy) {
+                this.saveToStorage();
+            }
+            return ok;
         } catch (error) {
             dump("ConfigHashManager: 从 localStorage 加载失败", error);
             return false;
@@ -316,16 +324,34 @@ export class ConfigHashManager {
      */
     private parseAndLoad(data: string): boolean {
         try {
-            const parsed = JSON.parse(data) as Record<string, unknown>;
+            const parsed: unknown = JSON.parse(data);
+            if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+                dump("ConfigHashManager: 哈希表数据格式非法（非对象）");
+                return false;
+            }
             const migratedMap = new Map<string, HashCache>();
             let needsSave = false;
 
-            for (const [path, value] of Object.entries(parsed)) {
+            for (const [path, value] of Object.entries(parsed as Record<string, unknown>)) {
                 if (typeof value === "string") {
                     migratedMap.set(path, { hash: value, mtime: 0, size: 0 });
                     needsSave = true;
+                } else if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+                    const entry = value as Record<string, unknown>;
+                    if (
+                        typeof entry.hash !== "string" ||
+                        typeof entry.mtime !== "number" ||
+                        !Number.isFinite(entry.mtime) ||
+                        typeof entry.size !== "number" ||
+                        !Number.isFinite(entry.size)
+                    ) {
+                        dump("ConfigHashManager: 哈希表条目格式非法", path);
+                        return false;
+                    }
+                    migratedMap.set(path, { hash: entry.hash, mtime: entry.mtime, size: entry.size });
                 } else {
-                    migratedMap.set(path, value as HashCache);
+                    dump("ConfigHashManager: 哈希表条目值类型非法", path);
+                    return false;
                 }
             }
 
@@ -343,6 +369,8 @@ export class ConfigHashManager {
      * 保存哈希映射到 localStorage，同时镜像写入文件 (兜底移动端 localStorage 被清除)
      */
     private saveToStorage(): void {
+        this.isDirty = false;
+        this.debouncedFlush.cancel();
         let data: string;
         try {
             const obj = Object.fromEntries(this.hashMap);
@@ -370,7 +398,6 @@ export class ConfigHashManager {
      */
     async rebuildHashMap(): Promise<void> {
         dump("ConfigHashManager: 手动重建配置哈希映射");
-        this.clearAll();
         await this.buildConfigHashMap();
     }
 

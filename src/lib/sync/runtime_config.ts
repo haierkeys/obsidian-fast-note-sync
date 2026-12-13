@@ -18,8 +18,10 @@ export class RuntimeConfig {
    * Atomically update both URLs (strip trailing slash, derive WS URL).
    */
   update(api: string) {
-    const clean = api ? api.replace(/\/+$/, "") : "";
+    const clean = api ? api.trim().replace(/\/+$/, "") : "";
     this.runApi = clean;
-    this.runWsApi = clean ? clean.replace(/^http/, "ws") : "";
+    this.runWsApi = clean
+      ? clean.replace(/^https(?=:\/\/)/i, "wss").replace(/^http(?=:\/\/)/i, "ws")
+      : "";
   }
 }

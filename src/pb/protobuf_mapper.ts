@@ -139,10 +139,13 @@ function enSendDataPayload(action: WSAction.WSSendAction, payload: unknown): Uin
  * 根据动作类型解码特定的 Protobuf 二进制消息。
  */
 function deReceiveProtobufToDTO(action: WSAction.WSReceiveAction, data: Uint8Array): unknown {
-    if (!data || data.length === 0) {
+    if (!data) {
         return null;
     }
     const tryJsonDecode = (): unknown => {
+        if (data.length === 0) {
+            return null;
+        }
         try {
             const jsonStr = new TextDecoder().decode(data);
             return JSON.parse(jsonStr) as unknown;

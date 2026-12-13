@@ -1,7 +1,7 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, ReactNode } from "react";
 import { KofiImage, WXImage } from "src/lib/utils/helpers_image";
 import { createPortal } from "react-dom";
-import { dump } from "src/lib/utils/helpers";
+import { dump, showSyncNotice } from "src/lib/utils/helpers";
 import { setIcon } from "obsidian";
 import FastSync from "src/main";
 
@@ -10,87 +10,126 @@ import { LucideIcon } from "./note-history/lucide-icon";
 import { $, getLocale } from "../i18n/lang";
 
 
-async function getClipboardContent(plugin: FastSync): Promise<void> {
-  const clipboardReadTipSave = async (api: string, apiToken: string, Vault: string, tip: string) => {
-    if (plugin.settings.api != api || plugin.settings.apiToken != apiToken) {
-      plugin.wsSettingChange = true
-    }
-    plugin.settings.api = api
-    plugin.settings.apiToken = apiToken
-    plugin.settings.vault = Vault
-    plugin.clipboardReadTip = tip
+/**
+ * Safely renders a limited subset of inline markup (<a href="...">, <b>...</b>, <br />)
+ * into React nodes without using dangerouslySetInnerHTML.
+ */
+function renderSafeInlineMarkup(text: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  const tokenRe = /<a\s+href=['"]([^'"]+)['"][^>]*>(.*?)<\/a>|<b>(.*?)<\/b>|<br\s*\/?>/gi;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let keyIdx = 0;
 
-    plugin.localStorageManager.clearSyncTime()
-    await plugin.saveAndReloadServices()
-    plugin.settingTab.refresh()
-
-    window.setTimeout(() => {
-      plugin.clipboardReadTip = ""
-      plugin.settingTab.refresh()
-    }, 2000)
-  }
-
-  //
-  const clipboardReadTipTipSave = async (tip: string) => {
-    plugin.clipboardReadTip = tip
-
-    await plugin.saveAndReloadServices()
-    plugin.settingTab.refresh()
-
-    window.setTimeout(() => {
-      plugin.clipboardReadTip = ""
-      plugin.settingTab.refresh()
-    }, 2000)
-  }
-
-  try {
-    // 检查浏览器是否支持 Clipboard API
-    if (!navigator.clipboard) {
-      return
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(text.slice(lastIndex, match.index));
     }
 
-    // 获取剪贴板文本内容
-    const text = await navigator.clipboard.readText()
-
-    // 检查是否为 JSON 格式
-    const parsedData = JSON.parse(text) as Record<string, unknown>;
-    // 检查是否为对象且包含 api 和 apiToken
-    if (typeof parsedData === "object" && parsedData !== null) {
-      const hasApi = "api" in parsedData
-      const hasApiToken = "apiToken" in parsedData
-      const vault = "vault" in parsedData
-
-      if (hasApi && hasApiToken && vault) {
-        void clipboardReadTipSave(parsedData.api as string, parsedData.apiToken as string, parsedData.vault as string, $("setting.remote.paste_success"))
-        return
+    if (match[1] !== undefined && match[2] !== undefined) {
+      const href = match[1];
+      const label = match[2];
+      if (/^https?:\/\//i.test(href)) {
+        nodes.push(
+          <a
+            key={`a-${keyIdx++}`}
+            href={href}
+            target="_blank"
+            rel="noreferrer"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {label}
+          </a>
+        );
+      } else {
+        nodes.push(label);
       }
+    } else if (match[3] !== undefined) {
+      nodes.push(<strong key={`b-${keyIdx++}`}>{match[3]}</strong>);
+    } else {
+      nodes.push(<br key={`br-${keyIdx++}`} />);
     }
-    void clipboardReadTipTipSave($("setting.remote.no_config"))
-    return
-  } catch (err) {
-    dump(err)
-    void clipboardReadTipTipSave($("setting.remote.no_config"))
-    return
-  }
-}
 
-const handleClipboardClick = (plugin: FastSync) => {
-  getClipboardContent(plugin).catch(err => { dump(err); });
-};
+    lastIndex = tokenRe.lastIndex;
+  }
+
+  if (lastIndex < text.length) {
+    nodes.push(text.slice(lastIndex));
+  }
+
+  return nodes;
+}
 
 export const SettingsView = ({ plugin }: { plugin: FastSync }) => {
   const [isConnected, setIsConnected] = useState<boolean>(plugin.websocket.isConnected());
   const [userInfo, setUserInfo] = useState<UserDTO | null>(null);
-  const [loadingUserInfo, setLoadingUserInfo] = useState<boolean>(false);
+  const [clipboardTip, setClipboardTip] = useState<string>("");
   const iconRef = useRef<HTMLSpanElement>(null);
   const isMounted = useRef(true);
+  const userInfoFetchedRef = useRef(false);
+  const tipTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     isMounted.current = true;
     return () => {
       isMounted.current = false;
+      if (tipTimerRef.current !== null) {
+        window.clearTimeout(tipTimerRef.current);
+        tipTimerRef.current = null;
+      }
     };
   }, []);
+
+  const showClipboardTip = useCallback((tip: string) => {
+    if (!isMounted.current) return;
+    if (tipTimerRef.current !== null) {
+      window.clearTimeout(tipTimerRef.current);
+    }
+    setClipboardTip(tip);
+    tipTimerRef.current = window.setTimeout(() => {
+      tipTimerRef.current = null;
+      if (isMounted.current) {
+        setClipboardTip("");
+      }
+    }, 2000);
+  }, []);
+
+  const handleClipboardClick = useCallback(async () => {
+    try {
+      if (!navigator.clipboard) {
+        return;
+      }
+
+      const text = await navigator.clipboard.readText();
+      const parsedData: unknown = JSON.parse(text);
+      if (typeof parsedData === "object" && parsedData !== null) {
+        const record = parsedData as Record<string, unknown>;
+        if (
+          typeof record.api === "string" &&
+          typeof record.apiToken === "string" &&
+          typeof record.vault === "string"
+        ) {
+          if (plugin.settings.api !== record.api || plugin.settings.apiToken !== record.apiToken) {
+            plugin.wsSettingChange = true;
+          }
+          plugin.settings.api = record.api;
+          plugin.settings.apiToken = record.apiToken;
+          plugin.settings.vault = record.vault;
+
+          plugin.localStorageManager.clearSyncTime();
+          await plugin.saveAndReloadServices("api");
+          showSyncNotice($("setting.remote.paste_success"));
+          showClipboardTip($("setting.remote.paste_success"));
+          plugin.settingTab.refresh();
+          return;
+        }
+      }
+      showClipboardTip($("setting.remote.no_config"));
+    } catch (err) {
+      dump(err);
+      showClipboardTip($("setting.remote.no_config"));
+    }
+  }, [plugin, showClipboardTip]);
 
   useEffect(() => {
     const listener = (status: boolean) => {
@@ -106,24 +145,26 @@ export const SettingsView = ({ plugin }: { plugin: FastSync }) => {
   }, [plugin.websocket]);
 
   useEffect(() => {
-    if (isConnected && !userInfo && !loadingUserInfo) {
-      setLoadingUserInfo(true);
-      plugin.api.getUserInfo()
-        .then(data => {
-          if (!isMounted.current) return;
-          setUserInfo(data);
-          setLoadingUserInfo(false);
-        })
-        .catch(err => {
-          dump("Failed to fetch user info:", err);
-          if (!isMounted.current) return;
-          setLoadingUserInfo(false);
-        });
-    } else if (!isConnected && (userInfo || loadingUserInfo)) {
+    if (!isConnected) {
+      userInfoFetchedRef.current = false;
       setUserInfo(null);
-      setLoadingUserInfo(false);
+      return;
     }
-  }, [isConnected, plugin.api, userInfo, loadingUserInfo]);
+
+    if (userInfoFetchedRef.current) {
+      return;
+    }
+    userInfoFetchedRef.current = true;
+
+    plugin.api.getUserInfo()
+      .then(data => {
+        if (!isMounted.current) return;
+        setUserInfo(data);
+      })
+      .catch(err => {
+        dump("Failed to fetch user info:", err);
+      });
+  }, [isConnected, plugin.api]);
 
   useEffect(() => {
     if (iconRef.current) {
@@ -145,7 +186,7 @@ export const SettingsView = ({ plugin }: { plugin: FastSync }) => {
     // 解析链接并在新窗口打开
     const handleMethodClick = (htmlContent: string) => {
       const match = htmlContent.match(/href=['"]([^'"]+)['"]/);
-      if (match && match[1]) {
+      if (match && match[1] && /^https?:\/\//i.test(match[1])) {
         window.open(match[1], '_blank');
       }
     };
@@ -155,11 +196,11 @@ export const SettingsView = ({ plugin }: { plugin: FastSync }) => {
         {bodyRows.map((row, i) => (
           <div key={i} className="fns-method-card" onClick={() => handleMethodClick(row[1])}>
             <div className="fns-method-icon">
-              <span dangerouslySetInnerHTML={{ __html: i === 0 ? "🛠️" : "☁️" }} />
+              <span>{i === 0 ? "🛠️" : "☁️"}</span>
             </div>
             <div className="fns-method-info">
               <div className="fns-method-title">{row[0]}</div>
-              <div className="fns-method-desc" dangerouslySetInnerHTML={{ __html: row[1] }} />
+              <div className="fns-method-desc">{renderSafeInlineMarkup(row[1] || "")}</div>
             </div>
             <div className="fns-method-arrow">→</div>
           </div>
@@ -175,7 +216,7 @@ export const SettingsView = ({ plugin }: { plugin: FastSync }) => {
           {renderMarkdownTable($("setting.remote.setup_table"))}
 
           <div className="fns-action-group">
-            <button className="fns-premium-btn" onClick={() => handleClipboardClick(plugin)}>
+            <button className="fns-premium-btn" onClick={() => { void handleClipboardClick(); }}>
               <span className="fns-btn-icon">📋</span>
               {$("setting.remote.paste_config")}
             </button>
@@ -194,8 +235,8 @@ export const SettingsView = ({ plugin }: { plugin: FastSync }) => {
               )}
             </div>
 
-            {plugin.clipboardReadTip && (
-              <div className="fns-paste-toast">{plugin.clipboardReadTip}</div>
+            {clipboardTip && (
+              <div className="fns-paste-toast">{clipboardTip}</div>
             )}
           </div>
         </div>
@@ -257,14 +298,15 @@ const SupportList = ({ plugin }: { plugin: FastSync }) => {
     return name.charAt(0).toUpperCase();
   };
 
-  const getAvatarColor = (name: string) => {
+  const getAvatarColor = (name?: string) => {
+    const safeName = name || "";
     const colors = [
       '#FF6B6B', '#4ECDC4', '#45B7D1', '#FFA07A', '#98D8C8',
       '#F06292', '#AED581', '#FFD54F', '#4DB6AC', '#7986CB'
     ];
     let hash = 0;
-    for (let i = 0; i < name.length; i++) {
-      hash = name.charCodeAt(i) + ((hash << 5) - hash);
+    for (let i = 0; i < safeName.length; i++) {
+      hash = safeName.charCodeAt(i) + ((hash << 5) - hash);
     }
     return colors[Math.abs(hash) % colors.length];
   };
@@ -410,7 +452,7 @@ const SupportList = ({ plugin }: { plugin: FastSync }) => {
               </button>
             </div>
           </div>
-          <div className="fns-support-desc" dangerouslySetInnerHTML={{ __html: $("setting.support.thanks") }} />
+          <div className="fns-support-desc">{renderSafeInlineMarkup($("setting.support.thanks"))}</div>
           {hoverTooltip && createPortal(
             <div
               className="fns-fast-tooltip"

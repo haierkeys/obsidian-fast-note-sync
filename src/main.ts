@@ -1,7 +1,7 @@
-import { Plugin, Platform, addIcon } from "obsidian";
+import { Plugin, Platform, addIcon, normalizePath } from "obsidian";
 
-import { dump, dumpError, checkAndNotifyCaseConflict, setLogEnabled, isPathMatch, parseRules, stringifyRules, getPluginDir, showSyncNotice, loadApiToken, saveApiToken, loadApiUrl, saveApiUrl, loadVault, saveVault, loadAutoRedirect, saveAutoRedirect, loadWsPreProbe, saveWsPreProbe, obfuscateToken } from "./lib/utils/helpers";
-import { clearAllTempChunks, abortAllFileOperations, resetFileOperations } from "./lib/sync/operator_file";
+import { dump, dumpError, checkAndNotifyCaseConflict, setLogEnabled, isPathOrSubPathMatch, clearRegexCache, parseRules, stringifyRules, getPluginDir, showSyncNotice, loadApiToken, saveApiToken, loadApiUrl, saveApiUrl, loadVault, saveVault, loadAutoRedirect, saveAutoRedirect, loadWsPreProbe, saveWsPreProbe, obfuscateToken } from "./lib/utils/helpers";
+import { clearAllTempChunks, abortAllFileOperations, resetFileOperations, resetFileDownloadSessions } from "./lib/sync/operator_file";
 import { SettingTab, PluginSettings, DEFAULT_SETTINGS } from "./setting";
 import { SyncLogView, SYNC_LOG_VIEW_TYPE } from "./views/sync-log-view";
 import { ShareIndicatorManager } from "./lib/ui/share_indicator_manager";
@@ -68,6 +68,11 @@ export default class FastSync extends Plugin {
   statusBarManager: StatusBarManager              // 状态栏管理器
   readonly progressTracker = new SyncProgressTracker() // 进度追踪器
   private menuManagerInitialized = false          // 防止 onLayoutReady 重复初始化 / Guard against duplicate onLayoutReady init
+  private isUnloaded = false                      // 插件卸载标记，阻断异步回调复活 / Unload guard to prevent post-unload resurrection
+  private activityTimer: number | null = null     // 活动指示器定时器 / Activity indicator timer
+  private applyingExternalSettings = false        // 防止 onExternalSettingsChange 重入保存循环 / Re-entrancy guard
+  private ignoredFileCounts = new Map<string, number>()        // 文件忽略引用计数 / Ref-counted ignored files
+  private ignoredConfigFileCounts = new Map<string, number>()  // 配置忽略引用计数 / Ref-counted ignored configs
 
   // ─── Aggregated state objects (replaces 30+ scattered fields) ────────────────
   /** 同步会话运行时状态 / Sync-session runtime state */
@@ -135,7 +140,8 @@ export default class FastSync extends Plugin {
 
     // 如果是首拉 ACK 信号 (pageIndex === -1)，强行忽略可能残留的 pageState，强制使用当前的 activeSyncContext
     // If it's the initial ACK signal (pageIndex === -1), ignore any stale pageState and force activeSyncContext
-    const pageState = pageIndex === -1 ? undefined : this.syncPageStateMap.get(type);
+    const pageKey = `${type}:${pageIndex}`;
+    const pageState = pageIndex === -1 ? undefined : (this.syncPageStateMap.get(pageKey) ?? this.syncPageStateMap.get(type));
     const msgContext = pageState?.context || this.syncState.activeSyncContext || "";
 
     dump(`[sendSyncPageAck] Sending ACK for type: ${type}, action: ${action}, pageIndex: ${pageIndex}, context: ${msgContext}`);
@@ -149,6 +155,7 @@ export default class FastSync extends Plugin {
     // 只有当存在真正的 pageState 且非首拉时，才在发送后删除对应状态
     // Only delete from the map if we used a real pageState and it's not the initial ACK
     if (pageIndex !== -1) {
+      this.syncPageStateMap.delete(pageKey);
       this.syncPageStateMap.delete(type);
     }
   }
@@ -311,27 +318,55 @@ export default class FastSync extends Plugin {
   }
 
   addIgnoredFile(path: string) {
-    this.ignoredFiles.add(path)
+    const normalized = normalizePath(path)
+    const count = (this.ignoredFileCounts.get(normalized) ?? 0) + 1
+    this.ignoredFileCounts.set(normalized, count)
+    this.ignoredFiles.add(normalized)
   }
 
   removeIgnoredFile(path: string) {
-    this.ignoredFiles.delete(path)
+    const normalized = normalizePath(path)
+    const current = this.ignoredFileCounts.get(normalized) ?? 0
+    if (current <= 1) {
+      this.ignoredFileCounts.delete(normalized)
+      this.ignoredFiles.delete(normalized)
+    } else {
+      this.ignoredFileCounts.set(normalized, current - 1)
+    }
   }
 
   isIgnoredFile(path: string): boolean {
-    if (this.ignoredFiles.has(path)) return true
+    const normalized = normalizePath(path)
+    if (this.ignoredFiles.has(normalized)) return true
     for (const ignoredPath of this.ignoredFiles) {
-      if (isPathMatch(path, ignoredPath)) return true
+      if (isPathOrSubPathMatch(normalized, ignoredPath, true)) return true
     }
     return false
   }
 
   addIgnoredConfigFile(path: string) {
-    this.ignoredConfigFiles.add(path)
+    const normalized = normalizePath(path)
+    const count = (this.ignoredConfigFileCounts.get(normalized) ?? 0) + 1
+    this.ignoredConfigFileCounts.set(normalized, count)
+    this.ignoredConfigFiles.add(normalized)
   }
 
   removeIgnoredConfigFile(path: string) {
-    this.ignoredConfigFiles.delete(path)
+    const normalized = normalizePath(path)
+    const current = this.ignoredConfigFileCounts.get(normalized) ?? 0
+    if (current <= 1) {
+      this.ignoredConfigFileCounts.delete(normalized)
+      this.ignoredConfigFiles.delete(normalized)
+    } else {
+      this.ignoredConfigFileCounts.set(normalized, current - 1)
+    }
+  }
+
+  private clearIgnoredTracking() {
+    this.ignoredFileCounts.clear()
+    this.ignoredConfigFileCounts.clear()
+    this.ignoredFiles.clear()
+    this.ignoredConfigFiles.clear()
   }
 
   updateRibbonIcon(status: boolean) {
@@ -350,10 +385,12 @@ export default class FastSync extends Plugin {
    */
   applyMobileToastTop() {
     if (!Platform.isMobile) return
-    activeDocument.body.style.setProperty("--fns-toast-top", `${this.settings.mobileToastTop}px`)
+    const targetBody = this.app.workspace.containerEl?.doc?.body ?? activeDocument.body
+    targetBody.setCssProps({ "--fns-toast-top": `${this.settings.mobileToastTop}px` })
   }
 
   async onload() {
+    this.isUnloaded = false;
     (window as Window & {
       FastSyncDebug?: {
         dumpError: typeof dumpError;
@@ -450,16 +487,40 @@ export default class FastSync extends Plugin {
             },
             () => {
               void (async () => {
-                this.settings.api = data.pushApi;
-                this.settings.apiToken = data.pushApiToken;
-                if (data?.pushVault) {
-                  this.settings.vault = data.pushVault;
+                const nextApi = (data.pushApi || "").trim().replace(/\/+$/, "");
+                const nextToken = (data.pushApiToken || "").trim();
+                const nextVault = data?.pushVault ? data.pushVault.trim() : this.settings.vault;
+                const endpointChanged = nextApi !== currentApi || nextVault !== this.settings.vault;
+
+                // 切换目标服务器或库时，禁止沿用旧服务器的 token，并清理旧库哈希快照防跨库误删
+                // Never carry over an old server's token across host switches, and clear stale sync baselines
+                this.settings.api = nextApi;
+                if (nextToken) {
+                  this.settings.apiToken = nextToken;
+                } else if (isHighRisk) {
+                  this.settings.apiToken = "";
+                  await saveApiToken(this.app, this, "");
                 }
+                if (data?.pushVault) {
+                  this.settings.vault = nextVault;
+                }
+
                 this.wsSettingChange = true;
                 this.localStorageManager.clearSyncTime();
+                if (endpointChanged) {
+                  this.fileHashManager?.clearAll();
+                  this.configHashManager?.clearAll();
+                  this.folderSnapshotManager?.clearAll();
+                  this.pendingNoteModifies.clear();
+                  this.pendingUploadHashes.clear();
+                  this.pendingConfigModifies.clear();
+                  this.localStorageManager.clearPending("pendingNoteModifies");
+                  this.localStorageManager.clearPending("pendingUploadHashes");
+                  this.localStorageManager.clearPending("pendingConfigModifies");
+                }
                 await this.saveSettings();
                 showSyncNotice($("ui.status.config_imported"), 5000);
-                void this.reloadServices();
+                this.reloadServices(true, "api");
               })();
             },
             isHighRisk
@@ -481,12 +542,19 @@ export default class FastSync extends Plugin {
     this.menuManager.initRibbon()
 
     // 大部分初始化逻辑移动到 onLayoutReady 之后，避免阻塞 Obsidian 启动
-    this.app.workspace.onLayoutReady(async () => {
-      // 防止重复初始化 (Prevent duplicate initialization)
-      if (this.menuManagerInitialized) return;
-      this.menuManagerInitialized = true
+    this.app.workspace.onLayoutReady(() => {
+      void this.initializeAfterLayoutReady().catch(error => {
+        dumpError("Fast Note Sync: Failed during onLayoutReady initialization", error);
+      });
+    });
+  }
 
-      // 校验与清洗陈旧的版本元数据标记 (Validate and clean up redundant version badges)1
+  private async initializeAfterLayoutReady(): Promise<void> {
+      // 防止重复初始化或卸载后执行 (Prevent duplicate or post-unload initialization)
+      if (this.isUnloaded || this.menuManagerInitialized) return;
+      this.menuManagerInitialized = true;
+
+      // 校验与清洗陈旧的版本元数据标记 (Validate and clean up redundant version badges)
       this.versionManager.validateAndRefreshTags();
 
       // 0. 清理残留的临时下载目录 (Cleanup residual temp download dirs)
@@ -518,15 +586,20 @@ export default class FastSync extends Plugin {
       this.menuManager.init()
 
       // 注册 WebSocket 状态监听 (Register WebSocket status listener)
-      this.websocket.addStatusListener((status: boolean) => this.updateRibbonIcon(status))
+      this.websocket.addStatusListener((status: boolean) => {
+        if (!this.isUnloaded) this.updateRibbonIcon(status)
+      })
 
       // 注册 WebSocket 数据传输活动监听 — 任何数据收发时显示同步指示器 / Register data transfer activity listener
-      let activityTimer: number | null = null;
       this.websocket.addActivityListener(() => {
+        if (this.isUnloaded) return;
         this.menuManager.setSyncStatus(true);
-        if (activityTimer) window.clearTimeout(activityTimer);
-        activityTimer = window.setTimeout(() => {
-          this.menuManager.setSyncStatus(false);
+        if (this.activityTimer) window.clearTimeout(this.activityTimer);
+        this.activityTimer = window.setTimeout(() => {
+          this.activityTimer = null;
+          if (!this.isUnloaded) {
+            this.menuManager.setSyncStatus(false);
+          }
         }, 1000);
       });
 
@@ -550,6 +623,7 @@ export default class FastSync extends Plugin {
         initPromises.push(this.configHashManager.initialize())
       }
       await Promise.all(initPromises)
+      if (this.isUnloaded) return;
 
       // 崩溃恢复：从 localStorage 恢复持久化的 pending Map，过滤本地已不存在的路径
       // Crash recovery: restore persisted pending Maps, filtering out paths that no longer exist locally
@@ -589,9 +663,8 @@ export default class FastSync extends Plugin {
       }
 
       // 清理过期的断点续传 checkpoint（超过 20 分钟即视为过期，与服务端 session 超时一致）
-      // Clean up expired upload resume checkpoints (>20 min matches server session timeout)
-      const uploadCheckpointPrefix = `fns-${this.app.vault.getName()}-uploadSession-`
-      const anyUploadCheckpointPattern = /^fns-.+-uploadSession-/
+      // Clean up expired upload resume checkpoints (>20 min matches server session timeout; match Obsidian's ${appId}- prefix)
+      const anyUploadCheckpointPattern = /(^|-)fns-.+-uploadSession-/
       const expireMs = 20 * 60 * 1000
       const now = Date.now()
 
@@ -599,7 +672,7 @@ export default class FastSync extends Plugin {
       // 我们只能继续使用 window.localStorage，但仅限于清理。
       for (let i = window.localStorage.length - 1; i >= 0; i--) {
         const key = window.localStorage.key(i)
-        if (key && (key.startsWith(uploadCheckpointPrefix) || anyUploadCheckpointPattern.test(key))) {
+        if (key && anyUploadCheckpointPattern.test(key)) {
           try {
             const data = window.localStorage.getItem(key)
             const cp = JSON.parse(data || '{}') as { timestamp?: number }
@@ -612,13 +685,13 @@ export default class FastSync extends Plugin {
         }
       }
 
-      if (this.fileHashManager.isReady()) {
-        this.eventManager = new EventManager(this)
-        void this.eventManager.registerEvents()
-      }
+      // 总是实例化 EventManager；若 fileHashManager 尚未就绪，其内部会安全轮询重试注册
+      // Always instantiate EventManager; registerEvents() retries safely if fileHashManager is not ready yet
+      this.eventManager = new EventManager(this)
+      void this.eventManager.registerEvents()
 
       // 7. 刷新运行时设置 (包含网络探测，不阻塞主流程)
-      void this.reloadServices()
+      this.reloadServices()
 
       // 8. 监听外观变更 (Listen for CSS/Theme changes)
       this.registerEvent(
@@ -631,32 +704,64 @@ export default class FastSync extends Plugin {
       // 应用移动端 toast 高度 CSS 变量 / Apply mobile toast top CSS variable on startup
       this.applyMobileToastTop()
 
-      // 从本地存储还原当前处于手动合并冲突锁定状态的文件路径
+      // 从本地存储还原当前处于手动合并冲突锁定状态的文件路径，并清理已不存在于本地的僵尸冲突记录
+      // Restore persisted manual-merge conflict paths and prune ghost conflicts whose files no longer exist
       this.syncState.conflictedPaths = this.localStorageManager.getConflictedPaths()
-    })
+      const prunedConflicts = this.syncState.pruneMissingConflicts(
+        (p) => this.app.vault.getAbstractFileByPath(p) !== null,
+        normalizePath
+      )
+      if (prunedConflicts.length > 0) {
+        this.localStorageManager.setConflictedPaths(this.syncState.conflictedPaths)
+        dump(`[Conflict] Pruned ${prunedConflicts.length} missing conflict path(s) on startup`)
+      }
+      this.statusBarManager?.updateConflictBadge()
   }
 
   onunload() {
-    // 取消当前正在进行的同步，重置运行时状态
-    cancelSync(this)
+    this.isUnloaded = true
+    if (this.syncTimer) {
+      window.clearTimeout(this.syncTimer)
+      this.syncTimer = null
+    }
+    if (this.activityTimer) {
+      window.clearTimeout(this.activityTimer)
+      this.activityTimer = null
+    }
+    // 静默取消当前正在进行的同步并清理全部运行时状态，不写伪造取消日志或挂新的 10s 定时器
+    // Silently cancel any active sync and release all runtime resources without spawning new timers
+    cancelSync(this, true)
     abortAllFileOperations()
+    resetFileDownloadSessions(this)
+    this.progressTracker.dispose()
+    this.eventManager?.stop()
     this.localStorageManager?.stopWatch()
     this.shareIndicatorManager?.unload()
     this.menuManager?.unload()
+    this.statusBarManager?.unload()
     // 清理配置重载模块级计时器，避免插件卸载后仍触发回调
     cleanupConfigReloadTimer()
     // 卸载前强制落盘防抖累积的哈希/快照写入，避免丢失
     this.fileHashManager?.flush()
     this.configHashManager?.flush()
-    this.folderSnapshotManager?.flush()
-    // 取消注册文件事件
-    void this.reloadServices(false)
-    this.updateStatusBar("")
+    this.folderSnapshotManager?.stop()
+    // 永久注销 WebSocket，阻断在途 preConnectProbe / 重连定时器复活连接
+    this.websocket?.unRegister(true)
+    this.clearIgnoredTracking()
+    this.lastSyncMtime.clear()
+    this.lastSyncPathDeleted.clear()
+    this.lastSyncPathRenamed.clear()
+    SyncLogManager.getInstance().dispose()
+    clearRegexCache()
+    delete (window as Window & { FastSyncDebug?: unknown }).FastSyncDebug
   }
 
   async loadSettings() {
     const data = await this.loadData() as LegacySettings | null
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, data)
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, data, {
+      sharedPaths: Array.isArray(data?.sharedPaths) ? [...data.sharedPaths] : [...DEFAULT_SETTINGS.sharedPaths],
+      largeFileNoticeShown: Array.isArray(data?.largeFileNoticeShown) ? [...data.largeFileNoticeShown] : [...DEFAULT_SETTINGS.largeFileNoticeShown],
+    })
 
     let hasMigration = false
 
@@ -670,8 +775,7 @@ export default class FastSync extends Plugin {
     // 2. 处理 API URL (LocalStorage 缓存 > data.json 兜底)
     const api = await loadApiUrl(this.app, this, data?.api);
     this.settings.api = api;
-    this.runApi = api;
-    this.runWsApi = api ? api.replace(/^http/, "ws") : "";
+    this.runtimeConfig.update(api || "");
 
     // 3. 处理 API Token (LocalStorage 缓存 > data.json 兜底；data.json 里为混淆形式)
     const apiToken = await loadApiToken(this.app, this, data?.apiToken);
@@ -710,7 +814,7 @@ export default class FastSync extends Plugin {
     // 迁移：如果 data.json 中包含插件目录规则，则移动到 LocalStorage
     if (data && data.syncExcludeFolders) {
       const rawRules = parseRules(data.syncExcludeFolders);
-      const toMove = rawRules.filter(r => isPathMatch(r.pattern, pluginSelfDir));
+      const toMove = rawRules.filter(r => isPathOrSubPathMatch(r.pattern, pluginSelfDir));
       if (toMove.length > 0) {
         toMove.forEach(rule => {
           if (!internalExcludes.some(ir => ir.pattern === rule.pattern)) {
@@ -752,7 +856,7 @@ export default class FastSync extends Plugin {
     }
 
     // 确保运行时始终包含内部排除规则，并计算最终规则字符串
-    const externalRules = folderRules.filter(r => !isPathMatch(r.pattern, pluginSelfDir));
+    const externalRules = folderRules.filter(r => !isPathOrSubPathMatch(r.pattern, pluginSelfDir));
     const mergedRules = [...externalRules, ...internalExcludes];
     const finalFolderRulesStr = stringifyRules(mergedRules);
 
@@ -815,9 +919,18 @@ export default class FastSync extends Plugin {
   }
 
   async onExternalSettingsChange() {
-    dump("onExternalSettingsChange")
-    await this.loadSettings()
-    await this.saveSettings()
+    if (this.applyingExternalSettings || this.isUnloaded) return
+    this.applyingExternalSettings = true
+    try {
+      dump("onExternalSettingsChange")
+      // 仅重载设置（若发生格式迁移 loadSettings 会按需落盘），不再无条件回写 data.json 避免死循环
+      // Reload only (loadSettings persists only when migration is needed); avoid unconditional rewrite loops
+      await this.loadSettings()
+      setLogEnabled(this.settings.logEnabled || "off")
+      this.applyMobileToastTop()
+    } finally {
+      this.applyingExternalSettings = false
+    }
   }
 
   async saveSettings() {
@@ -831,8 +944,8 @@ export default class FastSync extends Plugin {
     // 拆分规则：将匹配插件自身目录的规则存入 LocalStorage，其余存入 data.json
     const pluginSelfDir = getPluginDir(this);
     const allRules = parseRules(this.settings.syncExcludeFolders);
-    const internalRules = allRules.filter(r => isPathMatch(r.pattern, pluginSelfDir));
-    const externalRules = allRules.filter(r => !isPathMatch(r.pattern, pluginSelfDir));
+    const internalRules = allRules.filter(r => isPathOrSubPathMatch(r.pattern, pluginSelfDir));
+    const externalRules = allRules.filter(r => !isPathOrSubPathMatch(r.pattern, pluginSelfDir));
 
     this.localStorageManager.setInternalExcludes(internalRules);
 
@@ -885,35 +998,73 @@ export default class FastSync extends Plugin {
   }
 
   reloadServices(forceRegister: boolean = true, setItem: string = "") {
+    if (this.isUnloaded) return;
+
     if (setItem === "api" || !this.runApi) {
-      this.runApi = this.settings.api;
-      this.runWsApi = this.settings.api ? this.settings.api.replace(/^http/, "ws") : "";
+      this.runtimeConfig.update(this.settings.api || "");
+    }
+
+    // 运行期开启配置同步或修改自定义配置目录时，懒初始化哈希表、文件状态与隐藏目录监听
+    // Lazily initialize config hash/state and hidden-dir watchers when config sync is enabled at runtime
+    if (this.settings.configSyncEnabled && (setItem === "configSyncEnabled" || setItem === "configSyncOtherDirs")) {
+      this.eventManager?.watchCustomHiddenDirs();
+      void (async () => {
+        if (this.configHashManager && !this.configHashManager.isReady()) {
+          await this.configHashManager.initialize();
+        }
+        await this.configManager?.ensureInitialized();
+      })().catch(error => {
+        dumpError("Fast Note Sync: Failed to initialize config sync at runtime", error);
+      });
     }
 
     if (forceRegister && this.settings.api && this.settings.apiToken) {
+      const shouldResetConnection = this.wsSettingChange;
+      if (shouldResetConnection) {
+        this.clearIgnoredTracking();
+        this.lastSyncMtime.clear();
+        this.lastSyncPathDeleted.clear();
+        this.lastSyncPathRenamed.clear();
+        resetFileDownloadSessions(this);
+      }
+
       const runRegister = () => {
+        if (this.isUnloaded) return;
+
         if (this.wsSettingChange) {
-          this.websocket?.unRegister()
-          this.wsSettingChange = false
+          this.websocket?.unRegister();
+          this.wsSettingChange = false;
         }
 
         if (this.websocket?.isRegister) {
-          void this.websocket?.register()
+          void this.websocket?.register();
         }
 
         if (this.syncTimer) {
-          window.clearTimeout(this.syncTimer)
+          window.clearTimeout(this.syncTimer);
+          this.syncTimer = null;
         }
         // 用于首次同步测试
         if (this.isFirstSync && this.websocket?.isAuth) {
           this.syncTimer = window.setTimeout(() => {
+            this.syncTimer = null;
+            if (this.isUnloaded) return;
             if (setItem == "syncEnabled" && this.settings.syncEnabled) {
-              void handleSync(this, false, "note")
+              void handleSync(this, false, "note");
             } else if (setItem == "configSyncEnabled" && this.settings.configSyncEnabled) {
-              void handleSync(this, false, "config")
+              void (async () => {
+                if (this.configHashManager && !this.configHashManager.isReady()) {
+                  await this.configHashManager.initialize();
+                }
+                await this.configManager?.ensureInitialized();
+                if (!this.isUnloaded) {
+                  await handleSync(this, false, "config");
+                }
+              })().catch(error => {
+                dumpError("Fast Note Sync: Deferred config sync trigger failed", error);
+              });
             }
-            this.syncTimer = null
-          }, 2000)
+          }, 2000);
         }
       };
 
@@ -921,31 +1072,30 @@ export default class FastSync extends Plugin {
       if (needProbe) {
         // 1. 前置探测跳转，更新 runApi (后台异步执行)
         this.api?.probeApiRedirect().then(() => {
-          runRegister();
+          if (!this.isUnloaded) {
+            runRegister();
+          }
         }).catch(e => {
-          dumpError("Fast Note Sync: Background API probe failed", e)
-        })
+          dumpError("Fast Note Sync: Background API probe failed", e);
+        });
       } else {
         runRegister();
       }
-      this.ignoredFiles = new Set()
-      this.ignoredConfigFiles = new Set()
-      this.lastSyncMtime = new Map()
-      this.lastSyncPathDeleted = new Set()
-      this.lastSyncPathRenamed = new Set()
-      this.fileDownloadSessions = new Map()
     } else {
-      this.websocket?.unRegister()
-      this.ignoredFiles = new Set()
-      this.ignoredConfigFiles = new Set()
-      this.lastSyncMtime.clear()
-      this.lastSyncPathDeleted.clear()
-      this.lastSyncPathRenamed.clear()
-      this.fileDownloadSessions.clear()
-      this.updateStatusBar("")
+      if (this.syncTimer) {
+        window.clearTimeout(this.syncTimer);
+        this.syncTimer = null;
+      }
+      this.websocket?.unRegister();
+      this.clearIgnoredTracking();
+      this.lastSyncMtime.clear();
+      this.lastSyncPathDeleted.clear();
+      this.lastSyncPathRenamed.clear();
+      resetFileDownloadSessions(this);
+      this.updateStatusBar("");
     }
 
-    setLogEnabled(this.settings.logEnabled || "off")
+    setLogEnabled(this.settings.logEnabled || "off");
   }
 
   /**
@@ -990,14 +1140,11 @@ export default class FastSync extends Plugin {
    * @param newBaseUrl 新的基准地址（http/https）
    */
   updateRuntimeApi(newBaseUrl: string) {
-    const cleanUrl = newBaseUrl.replace(/\/+$/, "");
+    const cleanUrl = newBaseUrl.trim().replace(/\/+$/, "");
     if (this.runApi === cleanUrl) return;
 
     dump(`Updating runtime API due to redirect: ${this.runApi} -> ${cleanUrl}`);
-    this.runApi = cleanUrl;
-    // 同步更新 WS 地址
-    this.runWsApi = cleanUrl.replace(/^http/, "ws");
-
+    this.runtimeConfig.update(cleanUrl);
   }
 
   async activateLogView(onlyFailed?: boolean) {
@@ -1017,17 +1164,17 @@ export default class FastSync extends Plugin {
       const leaf = leaves[0];
       // 检查当前日志面板是否处于完全可见状态：1. 右侧边栏未折叠 2. 日志视图的容器元素在 DOM 中是显示状态
       // Check if the current log panel is fully visible: 1. Right sidebar is not collapsed 2. The log view's container element is shown in the DOM
-      const isVisible = !rightSplit.collapsed && leaf.view.containerEl.isShown();
+      const isVisible = !rightSplit?.collapsed && leaf.view.containerEl.isShown();
 
-      if (isVisible) {
+      if (isVisible && !onlyFailed) {
         // 如果已经显示且处于活动状态，则折叠右侧栏以“隐藏”它，避免销毁视图保留 React 状态
         // If already visible and active, collapse the right sidebar to "hide" it, keeping React state without destroying the view
-        rightSplit.collapse();
+        rightSplit?.collapse();
       } else {
         // 如果被遮挡或右侧栏已折叠，则重新激活并展开右侧栏
         // If hidden by other tabs or the right sidebar is collapsed, reveal it and expand right sidebar
         void workspace.revealLeaf(leaf);
-        rightSplit.expand();
+        rightSplit?.expand();
       }
     } else {
       // 否则创建新的叶子节点，设置视图状态，并展开右侧栏
@@ -1036,7 +1183,7 @@ export default class FastSync extends Plugin {
       await leaf?.setViewState({ type: SYNC_LOG_VIEW_TYPE, active: true });
       if (leaf) {
         void workspace.revealLeaf(leaf);
-        rightSplit.expand();
+        rightSplit?.expand();
       }
     }
   }

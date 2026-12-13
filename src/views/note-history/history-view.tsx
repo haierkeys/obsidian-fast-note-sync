@@ -26,56 +26,78 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ plugin, filePath }) =>
     const [totalRows, setTotalRows] = React.useState(0);
     const pageSize = 5;
     const service = React.useMemo(() => new HttpApiService(plugin), [plugin]);
+    const isMountedRef = React.useRef(true);
+    const listReqSeqRef = React.useRef(0);
+    const detailReqSeqRef = React.useRef(0);
+    const listAbortRef = React.useRef<AbortController | null>(null);
 
     React.useEffect(() => {
-        void loadHistory(1);
-    }, [filePath]);
+        isMountedRef.current = true;
+        return () => {
+            isMountedRef.current = false;
+            listAbortRef.current?.abort();
+            listAbortRef.current = null;
+        };
+    }, []);
 
-    React.useEffect(() => {
-    }, [error, loading, historyList]);
+    const loadHistory = React.useCallback(async (targetPage = 1) => {
+        listAbortRef.current?.abort();
+        const controller = new AbortController();
+        listAbortRef.current = controller;
+        const reqSeq = ++listReqSeqRef.current;
 
-    const loadHistory = async (targetPage = 1) => {
         try {
             setLoading(true);
             setError(null);
             const data = await service.getNoteHistoryList(filePath, targetPage, pageSize);
+            if (!isMountedRef.current || controller.signal.aborted || reqSeq !== listReqSeqRef.current) return;
             setHistoryList(data?.list || []);
             setTotalRows(data?.totalRows || 0);
             setPage(targetPage);
         } catch (e) {
+            if (!isMountedRef.current || controller.signal.aborted || reqSeq !== listReqSeqRef.current) return;
             dumpError("loadHistory error:", e);
             const errorMessage = e instanceof Error ? e.message : $("ui.history.load_failed");
             setError(errorMessage);
         } finally {
-            setLoading(false);
+            if (isMountedRef.current && reqSeq === listReqSeqRef.current) {
+                setLoading(false);
+            }
         }
-    };
+    }, [filePath, service]);
+
+    React.useEffect(() => {
+        void loadHistory(1);
+    }, [loadHistory]);
 
     const totalPages = Math.ceil(totalRows / pageSize) || 1;
 
     const handleView = async (id: number) => {
+        const reqSeq = ++detailReqSeqRef.current;
         try {
             const detail = await service.getNoteHistoryDetail(id);
+            if (!isMountedRef.current || reqSeq !== detailReqSeqRef.current) return;
             setSelectedHistory(detail);
         } catch (e) {
             dumpError(e);
         }
     };
 
-    const handleRestore = async (id: number) => {
+    const handleRestore = (id: number) => {
         new ConfirmModal(plugin.app, $("ui.history.restore"), $("ui.history.restore_confirm"), () => {
             void (async () => {
                 try {
-                    setLoading(true);
+                    if (isMountedRef.current) setLoading(true);
                     const success = await service.restoreNoteVersion(id);
+                    if (!isMountedRef.current) return;
                     if (success) {
                         showSyncNotice($("ui.history.restore_success"));
-                        void loadHistory(page);
+                        await loadHistory(page);
                     }
                 } catch (e) {
                     dumpError("handleRestore error:", e);
                 } finally {
-                    setLoading(false);
+                    if (isMountedRef.current) setLoading(false);
                 }
             })();
         }).open();
@@ -146,7 +168,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ plugin, filePath }) =>
                                                     <LucideIcon icon="eye" size={14} />
                                                     {$("ui.history.view")}
                                                 </button>
-                                                <button className="restore-btn" onClick={() => { void handleRestore(item.id); }}>
+                                                <button className="restore-btn" onClick={() => { handleRestore(item.id); }}>
                                                     <LucideIcon icon="rotate-ccw" size={14} />
                                                     {$("ui.history.restore")}
                                                 </button>

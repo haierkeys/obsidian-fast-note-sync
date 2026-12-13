@@ -55,6 +55,9 @@ export class RecycleBinModal extends Modal {
 
     private render() {
         const { contentEl } = this;
+        const prevList = contentEl.querySelector(".fns-recycle-list");
+        const savedScrollTop = prevList ? prevList.scrollTop : 0;
+
         contentEl.empty();
         contentEl.addClass("fns-recycle-bin-modal");
         // 加宽界面
@@ -68,6 +71,10 @@ export class RecycleBinModal extends Modal {
         // 确保列表容器始终存在
         const listContainer = contentEl.createDiv("fns-recycle-list");
         this.renderList(listContainer);
+
+        if (savedScrollTop > 0) {
+            listContainer.scrollTop = savedScrollTop;
+        }
     }
 
     private renderTabs(parent: HTMLElement) {
@@ -104,7 +111,8 @@ export class RecycleBinModal extends Modal {
         const selectAllContainer = leftActions.createDiv();
         selectAllContainer.addClass("fns-flex", "fns-items-center", "fns-gap-5");
 
-        const selectAllCb = selectAllContainer.createEl("input", { type: "checkbox" });
+        const selectAllId = "fns-recycle-select-all";
+        const selectAllCb = selectAllContainer.createEl("input", { type: "checkbox", attr: { id: selectAllId } });
         const items = this.items || [];
         selectAllCb.checked = items.length > 0 && this.selectedPaths.size === items.length;
         selectAllCb.addEventListener("change", () => {
@@ -120,8 +128,8 @@ export class RecycleBinModal extends Modal {
             this.render();
         });
 
-        const selectAllLabel = selectAllContainer.createEl("label");
-        selectAllLabel.innerText = $("ui.recycle_bin.select_all");
+        const selectAllLabel = selectAllContainer.createEl("label", { attr: { for: selectAllId } });
+        selectAllLabel.setText($("ui.recycle_bin.select_all"));
 
         if (this.selectedPaths.size > 0) {
             new ButtonComponent(leftActions)
@@ -353,6 +361,7 @@ export class RecycleBinModal extends Modal {
         }
         this.abortController = new AbortController();
         const signal = this.abortController.signal;
+        this.loading = true;
 
         this.render();
 
@@ -377,7 +386,7 @@ export class RecycleBinModal extends Modal {
                 this.totalRows = res?.pager?.totalRows || 0;
             }
         } catch (e) {
-            if (e instanceof Error && e.name === 'AbortError') {
+            if (signal.aborted || (e instanceof Error && e.name === 'AbortError')) {
                 return;
             }
             showSyncNotice($("ui.history.load_failed"));
@@ -400,7 +409,7 @@ export class RecycleBinModal extends Modal {
         }
 
         if (success) {
-            showSyncNotice($("ui.recycle_bin.restore_success"));
+            showSyncNotice($("ui.recycle_bin.restore_success").replace("{count}", "1"));
             this.items = this.items.filter(i => i.path !== item.path);
             this.totalRows--;
             this.selectedPaths.delete(item.path);
@@ -444,7 +453,7 @@ export class RecycleBinModal extends Modal {
         }
 
         if (successCount > 0) {
-            showSyncNotice(`成功恢复 ${successCount} 个项目`);
+            showSyncNotice($("ui.recycle_bin.restore_success").replace("{count}", String(successCount)));
             this.page = 1;
             this.selectedPaths.clear();
             this.selectedPathHashes.clear();

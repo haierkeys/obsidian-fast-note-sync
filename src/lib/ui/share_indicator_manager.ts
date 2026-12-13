@@ -13,8 +13,18 @@ export class ShareIndicatorManager {
     private isSyncing = false;
     // DOM 观察器 / DOM Observer
     private observer: MutationObserver | null = null;
+    // rAF 节流句柄 / rAF throttle handle
+    private updateRafId: number | null = null;
 
     constructor(private plugin: FastSync) {}
+
+    private getMainDocument(): Document {
+        return this.plugin.app.workspace.containerEl?.doc ?? activeDocument;
+    }
+
+    private getMainWindow(): Window {
+        return this.getMainDocument().defaultView ?? window;
+    }
 
     /**
      * 初始化
@@ -51,15 +61,64 @@ export class ShareIndicatorManager {
         }));
     }
 
+    private isRelevantMutation(mutation: MutationRecord): boolean {
+        if (mutation.type === "attributes") {
+            return mutation.attributeName === "data-path" || mutation.attributeName === "data-drag-path";
+        }
+        if (mutation.type === "childList") {
+            const target = mutation.target;
+            if (target.instanceOf(Element)) {
+                if (
+                    target.matches(".nav-files-container, .nav-folder-children, .nav-folder, .nav-file, [data-drag-path]") ||
+                    target.closest(".nav-files-container, .workspace-leaf-content[data-type='file-explorer']") !== null
+                ) {
+                    return true;
+                }
+            }
+            for (const node of Array.from(mutation.addedNodes)) {
+                if (node.instanceOf(Element)) {
+                    if (
+                        node.matches(".nav-file-title, .nav-folder-title, .nav-file, .nav-folder, [data-drag-path]") ||
+                        node.querySelector(".nav-file-title, .nav-folder-title, [data-drag-path]") !== null
+                    ) {
+                        return true;
+                    }
+                }
+            }
+            for (const node of Array.from(mutation.removedNodes)) {
+                if (node.instanceOf(Element)) {
+                    if (
+                        node.matches(".nav-file-title, .nav-folder-title, .nav-file, .nav-folder, [data-drag-path]") ||
+                        node.querySelector(".nav-file-title, .nav-folder-title, [data-drag-path]") !== null
+                    ) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private scheduleUpdateAllElements() {
+        if (this.updateRafId !== null) return;
+        const win = this.getMainWindow();
+        this.updateRafId = win.requestAnimationFrame(() => {
+            this.updateRafId = null;
+            this.updateAllElements();
+        });
+    }
+
     private startObserver() {
         if (this.observer) return;
 
-        this.observer = new MutationObserver(() => {
-            this.updateAllElements();
+        const doc = this.getMainDocument();
+        this.observer = new MutationObserver((mutations) => {
+            if (!mutations.some((m) => this.isRelevantMutation(m))) return;
+            this.scheduleUpdateAllElements();
         });
 
-        // 观察整个 body，因为文件浏览器可能会被销毁和重建
-        this.observer.observe(activeDocument.body, {
+        // 观察整个主工作区 body，因为文件浏览器可能会被销毁和重建
+        this.observer.observe(doc.body, {
             childList: true,
             subtree: true,
             attributes: true,
@@ -71,13 +130,17 @@ export class ShareIndicatorManager {
     }
 
     private updateAllElements() {
-        if (!this.plugin.settings.showShareIcon) return;
+        const doc = this.getMainDocument();
+        if (!this.plugin.settings.showShareIcon) {
+            doc.querySelectorAll('[data-fns-shared]').forEach(el => el.removeAttribute('data-fns-shared'));
+            return;
+        }
 
         const sharedPaths = this.sharedPaths;
         const ancestorFolders = this.getAllAncestorFolders();
 
         // 处理原生文件浏览器
-        activeDocument.querySelectorAll('.nav-file-title, .nav-folder-title').forEach(el => {
+        doc.querySelectorAll('.nav-file-title, .nav-folder-title').forEach(el => {
             const path = el.getAttribute('data-path');
             if (!path) return;
 
@@ -102,7 +165,7 @@ export class ShareIndicatorManager {
         });
 
         // 处理 Notebook Navigator 等第三方插件 (使用 data-drag-path)
-        activeDocument.querySelectorAll('[data-drag-path]').forEach(el => {
+        doc.querySelectorAll('[data-drag-path]').forEach(el => {
             const path = el.getAttribute('data-drag-path');
             if (!path) return;
 
@@ -120,8 +183,9 @@ export class ShareIndicatorManager {
     }
 
     updateSharedPaths(paths: string[]): void {
-        this.sharedPaths = new Set(paths);
-        this.plugin.settings.sharedPaths = paths;
+        const safePaths = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === "string") : [];
+        this.sharedPaths = new Set(safePaths);
+        this.plugin.settings.sharedPaths = safePaths;
         void this.plugin.saveSettings();
         this.updateAllElements();
     }
@@ -136,14 +200,14 @@ export class ShareIndicatorManager {
             if (!this.plugin.websocket.isAuth) return;
 
             const paths = await this.plugin.api.getSharePaths();
-            if (paths === null) return;
+            if (!Array.isArray(paths)) return;
 
             const newSet = new Set(paths);
             if (this.sharedPaths.size === newSet.size && paths.every(p => this.sharedPaths.has(p))) return;
 
             this.sharedPaths = newSet;
             this.plugin.settings.sharedPaths = paths;
-            await this.plugin.saveData(this.plugin.settings);
+            await this.plugin.saveSettings();
             this.updateAllElements();
         } finally {
             this.isSyncing = false;
@@ -153,7 +217,7 @@ export class ShareIndicatorManager {
     async addSharedPath(path: string): Promise<void> {
         this.sharedPaths.add(path);
         this.plugin.settings.sharedPaths = Array.from(this.sharedPaths);
-        await this.plugin.saveData(this.plugin.settings);
+        await this.plugin.saveSettings();
         this.updateAllElements();
         this.plugin.menuManager?.updateShareIconColor();
     }
@@ -161,13 +225,13 @@ export class ShareIndicatorManager {
     async removeSharedPath(path: string): Promise<void> {
         this.sharedPaths.delete(path);
         this.plugin.settings.sharedPaths = Array.from(this.sharedPaths);
-        await this.plugin.saveData(this.plugin.settings);
+        await this.plugin.saveSettings();
         this.updateAllElements();
         this.plugin.menuManager?.updateShareIconColor();
         
         if (this._isFilterActive && this.sharedPaths.size === 0) {
             this._isFilterActive = false;
-            activeDocument.body.removeClass('fns-filter-active');
+            this.getMainDocument().body.removeClass('fns-filter-active');
         }
     }
 
@@ -185,11 +249,12 @@ export class ShareIndicatorManager {
 
     toggleFilter(): void {
         this._isFilterActive = !this._isFilterActive;
+        const doc = this.getMainDocument();
         if (this._isFilterActive) {
-            activeDocument.body.addClass('fns-filter-active');
+            doc.body.addClass('fns-filter-active');
             this.expandSharedFolders();
         } else {
-            activeDocument.body.removeClass('fns-filter-active');
+            doc.body.removeClass('fns-filter-active');
         }
         this.plugin.app.workspace.requestSaveLayout();
     }
@@ -207,21 +272,24 @@ export class ShareIndicatorManager {
 
     private expandSharedFolders(): void {
         const ancestors = this.getAllAncestorFolders();
-        for (const folderPath of ancestors) {
-            const folderEl = activeDocument.querySelector(
-                `.nav-folder:has(> .nav-folder-title[data-path="${folderPath}"]).is-collapsed`
-            );
-            if (folderEl) {
-                const titleEl = folderEl.querySelector(".nav-folder-title");
-                (titleEl as HTMLElement)?.click();
+        if (ancestors.size === 0) return;
+        const doc = this.getMainDocument();
+        doc.querySelectorAll('.nav-folder.is-collapsed > .nav-folder-title').forEach((titleEl) => {
+            const dataPath = titleEl.getAttribute('data-path');
+            if (dataPath && ancestors.has(dataPath)) {
+                (titleEl as HTMLElement).click();
             }
-        }
+        });
     }
 
     unload(): void {
         if (this.startupTimer !== null) {
             window.clearTimeout(this.startupTimer);
             this.startupTimer = null;
+        }
+        if (this.updateRafId !== null) {
+            this.getMainWindow().cancelAnimationFrame(this.updateRafId);
+            this.updateRafId = null;
         }
         if (this.onlineHandler) {
             window.removeEventListener("online", this.onlineHandler);
@@ -231,9 +299,10 @@ export class ShareIndicatorManager {
             this.observer.disconnect();
             this.observer = null;
         }
-        activeDocument.body.removeClass('fns-filter-active');
+        const doc = this.getMainDocument();
+        doc.body.removeClass('fns-filter-active');
         // 清理所有标记
-        activeDocument.querySelectorAll('[data-fns-shared]').forEach(el => el.removeAttribute('data-fns-shared'));
+        doc.querySelectorAll('[data-fns-shared]').forEach(el => el.removeAttribute('data-fns-shared'));
     }
 
     public regenerateCss(): void {

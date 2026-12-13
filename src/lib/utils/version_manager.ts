@@ -127,7 +127,7 @@ export class VersionManager {
 
         // 针对服务端版本 (For server version)
         const serverCurrent = (plugin.localStorageManager.getMetadata("serverVersion") as string) || "";
-        const serverLatest = (data.versionNewName || data.version) as string;
+        const serverLatest = (data.versionNewName || data.version || plugin.localStorageManager.getMetadata("serverVersionNewName")) as string;
         const serverIsNew = (data.versionIsNew ?? plugin.localStorageManager.getMetadata("serverVersionIsNew")) && isVersionNew(serverCurrent, serverLatest);
         plugin.localStorageManager.setMetadata("serverVersionIsNew", serverIsNew);
         plugin.localStorageManager.setMetadata("serverVersionNewName", data.versionNewName ?? plugin.localStorageManager.getMetadata("serverVersionNewName"));
@@ -141,7 +141,7 @@ export class VersionManager {
 
         // 针对插件版本 (For plugin version)
         const pluginCurrent = plugin.manifest.version;
-        const pluginLatest = data.pluginVersionNewName as string;
+        const pluginLatest = (data.pluginVersionNewName ?? plugin.localStorageManager.getMetadata("pluginVersionNewName")) as string;
         const pluginIsNew = (data.pluginVersionIsNew ?? plugin.localStorageManager.getMetadata("pluginVersionIsNew")) && isVersionNew(pluginCurrent, pluginLatest);
         plugin.localStorageManager.setMetadata("pluginVersionIsNew", pluginIsNew);
         plugin.localStorageManager.setMetadata("pluginVersionNewName", data.pluginVersionNewName ?? plugin.localStorageManager.getMetadata("pluginVersionNewName"));
@@ -178,9 +178,9 @@ export class VersionManager {
         const source = plugin.settings.updateSource || 'github';
         const tag = latest;
 
-        // 提取版本号部分：1.20.12-alpha -> 1.20.12
-        const versionPart = latest.split('-')[0];
-        const zipFileName = `fast-note-sync-v${versionPart}.zip`;
+        // 提取版本号部分并去除前导 v/V：v1.20.12-alpha -> 1.20.12 (避免拼出 vv...)
+        const cleanVersion = latest.replace(/^v/i, "").split("-")[0];
+        const zipFileName = `fast-note-sync-v${cleanVersion}.zip`;
 
         const baseUrl = source === 'github'
             ? `https://github.com/haierkeys/obsidian-fast-note-sync/releases/download/${tag}`
@@ -235,9 +235,18 @@ export class VersionManager {
             const relativeFilename = realFilename.substring(rootPrefix.length);
             if (!relativeFilename) continue;
 
+            // Zip Slip 目录穿越安全校验：拒绝反斜杠、前导斜杠、盘符冒号及 ./.. 空段
+            if (
+                relativeFilename.includes("\\") ||
+                relativeFilename.startsWith("/") ||
+                relativeFilename.includes(":") ||
+                relativeFilename.split("/").some((segment) => segment === "" || segment === "." || segment === "..")
+            ) {
+                throw new Error(`Zip Slip path traversal attempt blocked: "${relativeFilename}"`);
+            }
+
             const path = `${pluginDir}/${relativeFilename}`;
-            
-            // Zip Slip 目录穿越安全校验
+
             const normalizedPluginDir = normalizePath(pluginDir);
             const normalizedTargetPath = normalizePath(path);
             if (!normalizedTargetPath.startsWith(normalizedPluginDir + "/")) {
@@ -259,8 +268,14 @@ export class VersionManager {
                 }
             }
 
-            const uint8ArrayContent = content as Uint8Array;
-            await plugin.app.vault.adapter.writeBinary(path, uint8ArrayContent.buffer as ArrayBuffer);
+            const uint8ArrayContent = content;
+            const exactBuffer = uint8ArrayContent.buffer instanceof ArrayBuffer
+                ? uint8ArrayContent.buffer.slice(
+                    uint8ArrayContent.byteOffset,
+                    uint8ArrayContent.byteOffset + uint8ArrayContent.byteLength
+                )
+                : new Uint8Array(uint8ArrayContent).buffer;
+            await plugin.app.vault.adapter.writeBinary(path, exactBuffer);
         }
 
         dump("Plugin upgrade completed successfully, starting hot reload...");
@@ -316,31 +331,40 @@ export class VersionManager {
             let pollTimeoutId: number | null = null;
             let pollStopped = false;
 
-            const stopPolling = () => {
+            const cleanup = () => {
                 pollStopped = true;
                 if (pollTimeoutId !== null) {
                     window.clearTimeout(pollTimeoutId);
                     pollTimeoutId = null;
                 }
+                window.clearTimeout(timeoutId);
+                if (signal) {
+                    signal.removeEventListener("abort", onAbort);
+                }
+            };
+
+            const onAbort = () => {
+                if (pollStopped) return;
+                cleanup();
+                void plugin.websocket.register();
+                reject(new Error("Upgrade aborted."));
             };
 
             // 超时保护 (2分钟)
             const timeoutId = window.setTimeout(() => {
                 if (pollStopped) return;
-                stopPolling();
+                cleanup();
                 void plugin.websocket.register();
                 reject(new Error("Upgrade timeout or failed to detect server restart."));
             }, 120000);
 
             // 在 AbortSignal 触发时取消
             if (signal) {
-                signal.addEventListener("abort", () => {
-                    if (pollStopped) return;
-                    stopPolling();
-                    window.clearTimeout(timeoutId);
-                    void plugin.websocket.register();
-                    reject(new Error("Upgrade aborted."));
-                });
+                if (signal.aborted) {
+                    onAbort();
+                    return;
+                }
+                signal.addEventListener("abort", onAbort, { once: true });
             }
 
             const scheduleNextPoll = () => {
@@ -350,10 +374,9 @@ export class VersionManager {
                         if (pollStopped || signal?.aborted) return;
                         try {
                             const isAlive = await plugin.api.checkHealth(signal);
-                            if (signal?.aborted) return;
+                            if (pollStopped || signal?.aborted) return;
                             if (isAlive) {
-                                stopPolling();
-                                window.clearTimeout(timeoutId);
+                                cleanup();
                                 // 4. 重连并完成
                                 void plugin.websocket.register();
                                 showSyncNotice($("ui.version.upgrade_success"));
@@ -362,6 +385,7 @@ export class VersionManager {
                                 scheduleNextPoll();
                             }
                         } catch {
+                            if (pollStopped || signal?.aborted) return;
                             scheduleNextPoll();
                         }
                     })();

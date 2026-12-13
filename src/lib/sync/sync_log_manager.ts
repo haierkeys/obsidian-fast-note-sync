@@ -125,6 +125,17 @@ export class SyncLogManager {
         this.plugin = plugin;
     }
 
+    public dispose(): void {
+        if (this.notifyTimer !== null) {
+            window.clearTimeout(this.notifyTimer);
+            this.notifyTimer = null;
+        }
+        this.notifyPending = false;
+        this.listeners.clear();
+        this.failedCountListeners.clear();
+        this.plugin = null;
+    }
+
     private getCategory(action: string): LogCategory {
         if (action === 'SyncSummary') return 'summary';
         if (action.startsWith('Note')) return 'note';
@@ -351,9 +362,9 @@ export class SyncLogManager {
         const sessionId = msgData.sessionId || msgData.data?.sessionId || msgData.data?.SessionID;
 
         if (sessionId) {
-            // 根据 code 判断状态
+            // 根据 code 判断状态（与 WebSocketManager 对齐：code <= 0 || code >= 300 视为错误）
             const hasCode = msgData.code !== undefined;
-            const isError = hasCode && (msgData.code === 0 || (msgData.code as number) > 200);
+            const isError = hasCode && ((msgData.code as number) <= 0 || (msgData.code as number) >= 300);
 
             let targetStatus: LogStatus = 'pending';
             if (isError) {
@@ -378,12 +389,14 @@ export class SyncLogManager {
                 status: targetStatus,
                 path: logPath,
                 vault: logVault,
-                message: msgData.message || (msgData.code !== undefined ? formatErrorCodeMessage(msgData.code) : undefined)
+                message: msgData.message || (isError && msgData.code !== undefined ? formatErrorCodeMessage(msgData.code) : undefined)
             }, { skipPersist });
         } else {
             // 没有 sessionId 的消息
-            const status = (msgData.code !== undefined && (msgData.code === 0 || (msgData.code) > 200)) ? 'error' : 'success';
-            const message = msgData.message || (msgData.code !== undefined ? formatErrorCodeMessage(msgData.code) : undefined);
+            const hasCode = msgData.code !== undefined;
+            const isError = hasCode && ((msgData.code as number) <= 0 || (msgData.code as number) >= 300);
+            const status: LogStatus = isError ? 'error' : 'success';
+            const message = msgData.message || (isError && msgData.code !== undefined ? formatErrorCodeMessage(msgData.code) : undefined);
             const skipPersist = HIGH_FREQUENCY_RECEIVE_ACTIONS.has(action) && status === 'success';
             this.addLog('receive', logAction, message, status, logPath, logVault, { skipPersist });
         }

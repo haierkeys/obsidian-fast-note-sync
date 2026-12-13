@@ -65,6 +65,10 @@ export class SyncProgressTracker {
   // Track if synchronization has been officially completed / 标记同步是否已正式完成
   private isForcedComplete = false;
 
+  // 最近一次同步活动时间戳，供活跃度看门狗判断同步是否仍在推进
+  // Last sync activity timestamp, used by inactivity watchdog to detect genuine stalls
+  private lastActivityTime = Date.now();
+
   // --- 多页在途：15s 无明细停滞重发最高已确认页 ack 的轻量 timer（设计稿 §4.5）---
   // 挂在 progressTracker 上而非按页单独起 timer，同步结束/取消（reset/forceComplete）时统一清理
   // Lightweight per-type timer: if 15s pass with no new detail arriving, resend the ack for the
@@ -119,23 +123,50 @@ export class SyncProgressTracker {
     }
   }
 
+  public touchActivity(): void {
+    this.lastActivityTime = Date.now();
+  }
+
+  public getLastActivityTime(): number {
+    return this.lastActivityTime;
+  }
+
+  private clearNotifyTimer(): void {
+    if (this.notifyTimer !== null) {
+      window.clearTimeout(this.notifyTimer);
+      this.notifyTimer = null;
+    }
+    this.notifyPending = false;
+  }
+
+  private clearStagnationTimer(type: SyncType): void {
+    const existing = this.stagnationTimers.get(type);
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+      this.stagnationTimers.delete(type);
+    }
+  }
+
+  private clearAllStagnationTimers(): void {
+    for (const timer of this.stagnationTimers.values()) {
+      window.clearTimeout(timer);
+    }
+    this.stagnationTimers.clear();
+  }
+
   /**
    * Reset the tracker for a new sync session.
    * 重置追踪器以开始新的同步会话。
    */
   reset(activeTypes: SyncType[]): void {
+    this.clearNotifyTimer();
+    this.clearAllStagnationTimers();
     this.activeTypes = new Set(activeTypes);
     this.progressMap.clear();
     this.lastReportedPct = 0;
     this.hashProgress = 0;
     this.isForcedComplete = false;
-
-    // 新一轮同步开始，清空上一轮遗留的停滞重发 timer（设计稿 §4.5：同步结束/取消时清理）
-    // New sync round starting; clear any stagnation-resend timers left from the previous round
-    for (const timer of this.stagnationTimers.values()) {
-      window.clearTimeout(timer);
-    }
-    this.stagnationTimers.clear();
+    this.lastActivityTime = Date.now();
     this.lastAckedPage.clear();
 
     for (const type of activeTypes) {
@@ -166,6 +197,7 @@ export class SyncProgressTracker {
    */
   recordHashProgress(progress: number): void {
     this.hashProgress = Math.min(100, Math.max(0, progress)) / 100;
+    this.lastActivityTime = Date.now();
     this.notify();
   }
 
@@ -183,6 +215,10 @@ export class SyncProgressTracker {
     if (prog.pageTaskTotal === 0) {
       prog.allPagesReceived = true;
     }
+    this.lastActivityTime = Date.now();
+    if (this.isTypeFullyDone(type)) {
+      this.clearStagnationTimer(type);
+    }
     this.notify();
   }
 
@@ -196,6 +232,10 @@ export class SyncProgressTracker {
     const prog = this.progressMap.get(type);
     if (!prog) return;
     prog.pageTaskCompleted++;
+    this.lastActivityTime = Date.now();
+    if (this.isTypeFullyDone(type)) {
+      this.clearStagnationTimer(type);
+    }
     this.notify();
   }
 
@@ -219,6 +259,8 @@ export class SyncProgressTracker {
     const prog = this.progressMap.get(type);
     if (!prog) return;
 
+    this.lastActivityTime = Date.now();
+
     if (pageIndex === undefined) {
       // --- 旧路径：单页全局计数，逐字保留 ---
       prog.pageTaskCompleted++;
@@ -241,6 +283,10 @@ export class SyncProgressTracker {
         }
       }
 
+      if (this.isTypeFullyDone(type)) {
+        this.clearStagnationTimer(type);
+      }
+
       this.notify();
       return;
     }
@@ -253,6 +299,9 @@ export class SyncProgressTracker {
       // counter only, without page attribution
       dump(`[SyncProgressTracker] [recordCompleted] page bucket missing for pageIndex ${pageIndex}, type: ${type} — counting globally only`);
       prog.pageTaskCompleted++;
+      if (this.isTypeFullyDone(type)) {
+        this.clearStagnationTimer(type);
+      }
       this.notify();
       return;
     }
@@ -268,11 +317,16 @@ export class SyncProgressTracker {
     bucket.completedCount++;
     prog.pageTaskCompleted++;
 
-    // 15s 无明细停滞重发 timer：每次真正入账一条明细就重置倒计时
-    // Stagnation-resend timer: reset the countdown on every genuine detail accounting
-    this.scheduleStagnationRecheck(type);
-
     this.tryAdvanceAckWatermark(type, prog);
+
+    if (this.isTypeFullyDone(type)) {
+      this.clearStagnationTimer(type);
+    } else {
+      // 15s 无明细停滞重发 timer：每次真正入账一条明细就重置倒计时
+      // Stagnation-resend timer: reset the countdown on every genuine detail accounting
+      this.scheduleStagnationRecheck(type);
+    }
+
     this.notify();
   }
 
@@ -336,7 +390,16 @@ export class SyncProgressTracker {
 
   private onStagnationTimeout(type: SyncType): void {
     this.stagnationTimers.delete(type);
-    if (this.isForcedComplete) return;
+    if (this.isForcedComplete || this.isTypeFullyDone(type)) return;
+    const prog = this.progressMap.get(type);
+    if (!prog) return;
+    // PR #287: 如果下一待确认页（ackWatermark）已到达且正在处理中，说明并未丢包，
+    // 跳过重发上一页 ACK 以避免触发服务端重复下发整页，仅顺延下一次停滞检查
+    if (prog.pages.has(prog.ackWatermark)) {
+      dump(`[SyncProgressTracker] [Stagnation] Page ${prog.ackWatermark} for type ${type} already received and still processing; skipping redundant ACK resend`);
+      this.scheduleStagnationRecheck(type);
+      return;
+    }
     const highest = this.lastAckedPage.get(type);
     if (highest === undefined) return;
     dump(`[SyncProgressTracker] [Stagnation] 15s with no new detail for type ${type}, resending ack for highest confirmed pageIndex ${highest}`);
@@ -355,6 +418,7 @@ export class SyncProgressTracker {
     if (!prog) return;
     prog.pageTaskTotal = total;
     prog.expectedPages = total === 0 ? 0 : Math.ceil(total / syncDownChunkNum);
+    this.lastActivityTime = Date.now();
     this.notify();
   }
 
@@ -365,6 +429,8 @@ export class SyncProgressTracker {
   recordPageProgress(type: SyncType, pageIndex: number, totalCount: number, isLast: boolean): void {
     const prog = this.progressMap.get(type);
     if (!prog) return;
+
+    this.lastActivityTime = Date.now();
 
     // 分页幂等：同一 pageIndex 重复到达（重传/乱序）时直接忽略，防止 receivedTaskTotal
     // 盲累加、allPagesReceived 被旧包覆盖，导致完成判定永远达不到，卡在 300s 超时分支
@@ -406,6 +472,10 @@ export class SyncProgressTracker {
       prog.pageTaskTotal = prog.receivedTaskTotal;
     }
 
+    if (this.isTypeFullyDone(type)) {
+      this.clearStagnationTimer(type);
+    }
+
     this.notify();
   }
 
@@ -415,19 +485,36 @@ export class SyncProgressTracker {
    */
   forceComplete(): void {
     this.isForcedComplete = true;
+    this.clearNotifyTimer();
     // 同步已结束（完成/取消/超时保底），清理所有停滞重发 timer（设计稿 §4.5）
     // Sync has ended (completed/cancelled/timeout fallback); clear all stagnation-resend timers
-    for (const timer of this.stagnationTimers.values()) {
-      window.clearTimeout(timer);
-    }
-    this.stagnationTimers.clear();
+    this.clearAllStagnationTimers();
     this.lastReportedPct = 100;
+    const detail = this.getDetailText();
     if (this.onChange) {
-      this.onChange(100, this.getDetailText(), 'idle');
+      this.onChange(100, detail, 'idle');
     }
     if (this.onProgressChange) {
-      this.onProgressChange(100, this.getDetailText(), 'idle');
+      this.onProgressChange(100, detail, 'idle');
     }
+  }
+
+  /**
+   * 销毁追踪器，清理所有定时器和内部状态（插件卸载时调用）
+   * Dispose the tracker, clearing all timers and internal state (called on plugin unload).
+   */
+  dispose(): void {
+    this.clearNotifyTimer();
+    this.clearAllStagnationTimers();
+    this.activeTypes.clear();
+    this.progressMap.clear();
+    this.lastAckedPage.clear();
+    this.isForcedComplete = true;
+    this.lastReportedPct = 0;
+    this.hashProgress = 0;
+    this.onPageComplete = undefined;
+    this.onChange = undefined;
+    this.onProgressChange = undefined;
   }
 
   /**
@@ -447,7 +534,7 @@ export class SyncProgressTracker {
    * 判定当前活跃阶段 (哈希/上传/推送/空闲)。
    */
   getPhase(): SyncPhase {
-    if (this.activeTypes.size === 0) return 'idle';
+    if (this.isForcedComplete || this.activeTypes.size === 0) return 'idle';
 
     if (this.hashProgress < 1) {
       return 'hash';
@@ -518,10 +605,11 @@ export class SyncProgressTracker {
 
     // If no download pages are active yet, the ratio should be 0 instead of 1 to prevent progress jump to 99%.
     // 如果尚未激活任何下载分页，比例应为 0 而非 1，以防进度条直接跳跃到 99%。
-    const avgDownloadRatio = activeDownloadCount > 0 ? (downloadSum / activeDownloadCount) : 0;
+    const avgDownloadRatio = activeDownloadCount > 0 ? Math.min(1, downloadSum / activeDownloadCount) : 0;
     const downloadPct = avgDownloadRatio * downloadTotalWeight;
 
-    return Math.min(100, Math.round(5 + uploadTotalWeight + downloadPct));
+    // 任务未全部完成时封顶 99%，仅在 forceComplete 时显示 100%
+    return Math.min(99, Math.round(5 + uploadTotalWeight + downloadPct));
   }
 
   /**

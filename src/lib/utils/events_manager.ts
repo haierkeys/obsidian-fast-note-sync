@@ -1,33 +1,98 @@
-import { TAbstractFile, Platform, TFile, TFolder, Menu, MenuItem, normalizePath } from "obsidian";
+import { TAbstractFile, Platform, TFile, TFolder, Menu, MenuItem, normalizePath, EventRef } from "obsidian";
 
 import { noteModify, noteDelete, noteRename, noteDeleteByPath } from "../sync/operator_note";
 import { fileModify, fileDelete, fileRename, fileDeleteByPath } from "../sync/operator_file";
 import { folderModify, folderDelete, folderRename } from "../sync/operator_folder";
 import { NoteHistoryModal } from "../../views/note-history/history-modal";
-import { dump, isPathInConfigSyncDirs } from "./helpers";
+import { dump, getConfigSyncCustomDirs, isPathInConfigSyncDirs } from "./helpers";
 import { ShareModal } from "../../views/share-modal";
 import type FastSync from "../../main";
 import { $ } from "../../i18n/lang";
 
+interface VaultWithRawEvent {
+  on(name: "raw", callback: (path: string) => void): EventRef;
+}
+
+interface AdapterWithHiddenWatch {
+  watchHiddenRecursive: (path: string) => Promise<void> | void;
+}
+
+function hasWatchHiddenRecursive(adapter: unknown): adapter is AdapterWithHiddenWatch {
+  return (
+    adapter !== null &&
+    typeof adapter === "object" &&
+    "watchHiddenRecursive" in adapter &&
+    typeof (adapter as { watchHiddenRecursive?: unknown }).watchHiddenRecursive === "function"
+  );
+}
 
 export class EventManager {
+  private static readonly REGISTER_RETRY_INTERVAL_MS = 1000
+  private static readonly MAX_REGISTER_RETRIES = 1800
+  private static readonly AUTH_RETRY_INTERVAL_MS = 1500
+  private static readonly MAX_AUTH_RETRIES = 40
+
   private plugin: FastSync
   private rawEventTimers: Map<string, number> = new Map()
-  //保存待处理的重命名文件的路径，用于跳过同时触发的 modify 事件
+  private authRetryTimers: Map<string, number> = new Map()
+  // 保存待处理的重命名文件的路径，用于跳过同时触发的 modify 事件
   private pendingRenamePaths: Set<string> = new Set()
+  // 追踪链式重命名的原始路径映射 (newPath -> originalOldPath)，用于 A -> B -> C 折叠为 A -> C
+  private pendingRenameOrigin: Map<string, string> = new Map()
   private blurTimer: number | null = null
   private resumeTimer: number | null = null
+  private registerRetryTimer: number | null = null
+  private registerRetryCount: number = 0
+  private isRegistered: boolean = false
+  private cleanupRegistered: boolean = false
+  private windowListenersAttached: boolean = false
 
   constructor(plugin: FastSync) {
     this.plugin = plugin
   }
 
   public registerEvents() {
-    // 添加哈希表就绪检查
+    if (this.isRegistered) return
+
+    if (!this.cleanupRegistered) {
+      this.cleanupRegistered = true
+      this.plugin.register(() => {
+        dump("EventManager: cleaning up")
+        this.stop()
+        if (this.windowListenersAttached) {
+          window.removeEventListener("focus", this.onWindowFocus)
+          window.removeEventListener("blur", this.onWindowBlur)
+          document.removeEventListener("visibilitychange", this.onVisibilityChange)
+          window.removeEventListener("online", this.onOnline)
+          window.removeEventListener("offline", this.onOffline)
+          this.windowListenersAttached = false
+        }
+      })
+    }
+
+    // 哈希表未就绪时定时重试，而非永久放弃事件注册
     if (!this.plugin.fileHashManager || !this.plugin.fileHashManager.isReady()) {
-      dump("EventManager: 文件哈希管理器未就绪,跳过事件注册")
+      if (this.registerRetryCount >= EventManager.MAX_REGISTER_RETRIES) {
+        dump("EventManager: 文件哈希管理器等待超时，停止重试事件注册")
+        return
+      }
+      if (this.registerRetryTimer === null) {
+        this.registerRetryCount++
+        dump(`EventManager: 文件哈希管理器未就绪, 安排第 ${this.registerRetryCount} 次重试注册`)
+        this.registerRetryTimer = window.setTimeout(() => {
+          this.registerRetryTimer = null
+          this.registerEvents()
+        }, EventManager.REGISTER_RETRY_INTERVAL_MS)
+      }
       return
     }
+
+    if (this.registerRetryTimer !== null) {
+      window.clearTimeout(this.registerRetryTimer)
+      this.registerRetryTimer = null
+    }
+    this.registerRetryCount = 0
+    this.isRegistered = true
 
     const { app } = this.plugin
 
@@ -36,29 +101,48 @@ export class EventManager {
     this.plugin.registerEvent(app.vault.on("modify", this.watchModify))
     this.plugin.registerEvent(app.vault.on("delete", this.watchDelete))
     this.plugin.registerEvent(app.vault.on("rename", this.watchRename))
-    //@ts-ignore Internal RAW API
-    this.plugin.registerEvent(app.vault.on("raw", this.watchRaw))
+    this.plugin.registerEvent((app.vault as unknown as VaultWithRawEvent).on("raw", this.watchRaw))
 
     // --- Workspace Events ---
     this.plugin.registerEvent(app.workspace.on("file-menu", this.watchFileMenu))
 
-    // --- Window Events ---
+    // --- Window / Document Events ---
     window.addEventListener("focus", this.onWindowFocus)
     window.addEventListener("blur", this.onWindowBlur)
-    window.addEventListener("visibilitychange", this.onVisibilityChange)
+    document.addEventListener("visibilitychange", this.onVisibilityChange)
     window.addEventListener("online", this.onOnline)
     window.addEventListener("offline", this.onOffline)
+    this.windowListenersAttached = true
 
-    // 注册插件卸载时的清理逻辑
-    this.plugin.register(() => {
-      dump("EventManager: cleaning up")
-      this.stop() // 清除所有待处理任务定时器 (Clear all pending task timers)
-      window.removeEventListener("focus", this.onWindowFocus)
-      window.removeEventListener("blur", this.onWindowBlur)
-      window.removeEventListener("visibilitychange", this.onVisibilityChange)
-      window.removeEventListener("online", this.onOnline)
-      window.removeEventListener("offline", this.onOffline)
-    })
+    // --- Custom Hidden Config Sync Dirs (Issue #288) ---
+    this.watchCustomHiddenDirs()
+  }
+
+  /**
+   * 为自定义配置同步中的隐藏目录 (如 .agents) 启用递归文件监听 (桌面端 adapter 支持时)
+   */
+  public watchCustomHiddenDirs(): void {
+    if (!this.plugin.settings.configSyncEnabled) return
+    const adapter = this.plugin.app.vault.adapter
+    if (!hasWatchHiddenRecursive(adapter)) return
+
+    const customDirs = getConfigSyncCustomDirs(this.plugin)
+    for (const dir of customDirs) {
+      const normalizedDir = normalizePath(dir)
+      const hasHiddenSegment = normalizedDir.split("/").some((segment) => segment.startsWith("."))
+      if (!hasHiddenSegment) continue
+
+      void (async () => {
+        try {
+          if (await adapter.exists(normalizedDir)) {
+            await adapter.watchHiddenRecursive(normalizedDir)
+            dump(`EventManager: watching hidden config sync dir: ${normalizedDir}`)
+          }
+        } catch (error) {
+          dump(`EventManager: failed to watch hidden config dir ${normalizedDir}`, error)
+        }
+      })()
+    }
   }
 
   /**
@@ -68,12 +152,19 @@ export class EventManager {
   public stop() {
     this.rawEventTimers.forEach((timer) => window.clearTimeout(timer))
     this.rawEventTimers.clear()
+    this.authRetryTimers.forEach((timer) => window.clearTimeout(timer))
+    this.authRetryTimers.clear()
     this.pendingRenamePaths.clear()
-    if (this.blurTimer) {
+    this.pendingRenameOrigin.clear()
+    if (this.registerRetryTimer !== null) {
+      window.clearTimeout(this.registerRetryTimer)
+      this.registerRetryTimer = null
+    }
+    if (this.blurTimer !== null) {
       window.clearTimeout(this.blurTimer)
       this.blurTimer = null
     }
-    if (this.resumeTimer) {
+    if (this.resumeTimer !== null) {
       window.clearTimeout(this.resumeTimer)
       this.resumeTimer = null
     }
@@ -86,7 +177,11 @@ export class EventManager {
    * for 1s and only reconnect when the socket is actually down — one resume, one sync.
    */
   private scheduleResumeReconnect(source: string) {
-    if (this.resumeTimer) window.clearTimeout(this.resumeTimer)
+    if (this.blurTimer !== null) {
+      window.clearTimeout(this.blurTimer)
+      this.blurTimer = null
+    }
+    if (this.resumeTimer !== null) window.clearTimeout(this.resumeTimer)
     this.resumeTimer = window.setTimeout(() => {
       this.resumeTimer = null
       if (this.plugin.websocket?.isConnected()) {
@@ -114,7 +209,7 @@ export class EventManager {
   private onWindowFocus = () => {
     if (Platform.isMobile) {
       dump("Obsidian Mobile Focus")
-      if (this.blurTimer) {
+      if (this.blurTimer !== null) {
         window.clearTimeout(this.blurTimer)
         this.blurTimer = null
         dump("Obsidian Mobile Focus (Timer cancelled)")
@@ -131,7 +226,7 @@ export class EventManager {
     if (Platform.isMobile) {
       if (this.plugin.settings.mobileBlurPauseEnabled) {
         dump("Obsidian Mobile Plugin Blur (Waiting 30s)")
-        if (this.blurTimer) window.clearTimeout(this.blurTimer)
+        if (this.blurTimer !== null) window.clearTimeout(this.blurTimer)
         this.blurTimer = window.setTimeout(() => {
           dump("Obsidian Mobile Blur (Executing)")
           this.plugin.websocket?.unRegister()
@@ -142,12 +237,16 @@ export class EventManager {
   }
 
   private onVisibilityChange = () => {
-    if (activeDocument.visibilityState === "hidden") {
+    if (document.visibilityState === "hidden") {
       if (this.plugin.settings.autoPauseMinimized) {
         dump("Obsidian 已最小化，自动暂停同步")
         this.plugin.websocket?.unRegister()
       }
     } else {
+      if (this.blurTimer !== null) {
+        window.clearTimeout(this.blurTimer)
+        this.blurTimer = null
+      }
       // 恢复可见时重置退避计数器并重连（与 focus 合并去抖）
       // Reset backoff counter and reconnect when visible again (debounced with focus)
       this.scheduleResumeReconnect("visibilitychange")
@@ -157,12 +256,58 @@ export class EventManager {
     }
   }
 
-  private watchModify = (file: TAbstractFile, ctx?: unknown) => {
-    // 检查 WebSocket 认证状态
-    if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
+  private clearAuthRetryTimer(key: string) {
+    const existing = this.authRetryTimers.get(key)
+    if (existing !== undefined) {
+      window.clearTimeout(existing)
+      this.authRetryTimers.delete(key)
+    }
+  }
+
+  private scheduleAuthRetry(key: string, action: () => void, attempt: number = 0) {
+    this.clearAuthRetryTimer(key)
+    if (attempt >= EventManager.MAX_AUTH_RETRIES) {
+      dump(`EventManager: auth retry limit reached, dropping queued event for ${key}`)
+      this.pendingRenameOrigin.delete(key)
       return
     }
+    const timer = window.setTimeout(() => {
+      this.authRetryTimers.delete(key)
+      // 重试时重新校验同步模式设置
+      if (this.plugin.settings.manualSyncEnabled || this.plugin.settings.readonlySyncEnabled) {
+        this.pendingRenameOrigin.delete(key)
+        return
+      }
+      if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
+        this.scheduleAuthRetry(key, action, attempt + 1)
+        return
+      }
+      action()
+    }, EventManager.AUTH_RETRY_INTERVAL_MS)
+    this.authRetryTimers.set(key, timer)
+  }
+
+  private isMarkdownPath(path: string): boolean {
+    return path.toLowerCase().endsWith(".md")
+  }
+
+  private extractExtension(path: string): string {
+    const baseName = path.split(/[\\/]/).pop() ?? ""
+    const dotIndex = baseName.lastIndexOf(".")
+    if (dotIndex <= 0 || dotIndex === baseName.length - 1) return ""
+    return baseName.substring(dotIndex + 1).toLowerCase()
+  }
+
+  private watchModify = (file: TAbstractFile, ctx?: unknown) => {
     if (this.plugin.settings.manualSyncEnabled || this.plugin.settings.readonlySyncEnabled) return
+
+    // 检查 WebSocket 认证状态：未认证时排队重试，避免断连/重连瞬间静默丢事件
+    if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
+      dump(`EventManager: WebSocket not authenticated, queuing modify retry for ${file.path}`)
+      this.scheduleAuthRetry(file.path, () => this.watchModify(file, ctx))
+      return
+    }
+    this.clearAuthRetryTimer(file.path)
 
     // 重命名会同时触发 rename 和 modify 事件，但只需要发送 rename 消息即可完成处理，因此跳过 modify 事件
     if (this.pendingRenamePaths.has(file.path)) {
@@ -170,105 +315,138 @@ export class EventManager {
       return
     }
 
-    this.runWithDelay(file.path, () => {
+    this.runWithDelay(file.path, async () => {
       if (file instanceof TFile) {
-        if (file.path.endsWith(".md")) {
-          void noteModify(file, this.plugin, true)
+        if (this.isMarkdownPath(file.path)) {
+          await noteModify(file, this.plugin, true)
         } else {
-          void fileModify(file, this.plugin, true)
+          await fileModify(file, this.plugin, true)
         }
       } else if (file instanceof TFolder) {
-        void folderModify(file, this.plugin, true)
+        await folderModify(file, this.plugin, true)
       }
     })
   }
 
   private watchDelete = (file: TAbstractFile, ctx?: unknown) => {
-    // 检查 WebSocket 认证状态
-    if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
-      return
-    }
     if (this.plugin.settings.manualSyncEnabled || this.plugin.settings.readonlySyncEnabled) return
 
-    this.runWithDelay(file.path, () => {
+    // 检查 WebSocket 认证状态：未认证时排队重试，避免断连/重连瞬间静默丢事件
+    if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
+      dump(`EventManager: WebSocket not authenticated, queuing delete retry for ${file.path}`)
+      this.scheduleAuthRetry(file.path, () => this.watchDelete(file, ctx))
+      return
+    }
+    this.clearAuthRetryTimer(file.path)
+
+    this.runWithDelay(file.path, async () => {
       if (file instanceof TFile) {
-        if (file.path.endsWith(".md")) {
-          void noteDelete(file, this.plugin, true)
+        if (this.isMarkdownPath(file.path)) {
+          await noteDelete(file, this.plugin, true)
         } else {
-          void fileDelete(file, this.plugin, true)
+          await fileDelete(file, this.plugin, true)
         }
       } else if (file instanceof TFolder) {
-        void folderDelete(file, this.plugin, true)
+        await folderDelete(file, this.plugin, true)
       }
     })
   }
 
   private watchRename = (file: TAbstractFile, oldFile: string, ctx?: unknown) => {
-    // 检查 WebSocket 认证状态
-    if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
-      return
-    }
     if (this.plugin.settings.manualSyncEnabled || this.plugin.settings.readonlySyncEnabled) return
 
-    // 清除旧路径上可能存在的 modify/delete 定时器
-    // 因为旧路径已经被重命名，这些操作已无意义
-    this.clearTimer(oldFile)
+    // 解析链式重命名起点 (A -> B -> C 折叠为 A -> C)
+    const effectiveOldPath = this.pendingRenameOrigin.get(oldFile) ?? oldFile
 
-    // 将新路径加入待处理的重命名任务，用于跳过同时触发的 modify 事件
+    // 检查 WebSocket 认证状态：未认证时排队重试，并保留链式重命名起点
+    if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
+      this.clearAuthRetryTimer(oldFile)
+      this.pendingRenameOrigin.delete(oldFile)
+      if (effectiveOldPath === file.path) {
+        this.clearAuthRetryTimer(file.path)
+        return
+      }
+      this.pendingRenameOrigin.set(file.path, effectiveOldPath)
+      dump(`EventManager: WebSocket not authenticated, queuing rename retry for ${effectiveOldPath} -> ${file.path}`)
+      this.scheduleAuthRetry(file.path, () => {
+        const origin = this.pendingRenameOrigin.get(file.path) ?? effectiveOldPath
+        this.pendingRenameOrigin.delete(file.path)
+        this.watchRename(file, origin, ctx)
+      })
+      return
+    }
+
+    this.clearAuthRetryTimer(oldFile)
+    this.clearAuthRetryTimer(file.path)
+
+    // 清除旧路径和新路径上可能存在的定时器，并释放旧目标路径的 pendingRenamePaths
+    this.clearTimer(oldFile)
+    this.clearTimer(file.path)
+
+    // A -> B -> A 改回原路径，无需发送重命名
+    if (effectiveOldPath === file.path) {
+      return
+    }
+
+    // 记录待处理重命名起点与路径，用于跳过同时触发的 modify 事件及折叠后续链式重命名
+    this.pendingRenameOrigin.set(file.path, effectiveOldPath)
     this.pendingRenamePaths.add(file.path)
 
-    // 直接使用延迟执行，不走 runWithDelay 的加锁逻辑
-    // 因为 noteRename/fileRename 内部已经有锁机制，避免嵌套锁导致死锁
-    let delay = this.plugin.settings.syncUpdateDelay || 0
+    const delay = this.plugin.settings.syncUpdateDelay || 0
 
     const executeRename = async () => {
       try {
         if (file instanceof TFile) {
-          //对比新文件名和旧文件名后缀是否一致，如果不一致，则认为是文件类型变更，需要发送文件删除和文件创建消息
-          const oldExt = oldFile.match(/\.([^.]+)$/)?.[1] ?? ""
-          let isDiffFileType = file.extension !== oldExt
+          // 对比新文件名和旧文件名后缀是否一致（基于 basename，忽略目录中的点），不一致时按删除 + 新建处理
+          const oldExt = this.extractExtension(effectiveOldPath)
+          const newExt = (file.extension || "").toLowerCase()
+          const isDiffFileType = newExt !== oldExt
           if (isDiffFileType) {
             // 修复：rename 完成后旧路径的 TFile 已不存在，直接使用路径字符串避免空指针崩溃
-            // Fix: TFile of old path no longer exists after rename completes, use path string to avoid null pointer crash
             this.runWithDelay(
-              oldFile,
-              () => {
-                if (oldFile.endsWith(".md")) void noteDeleteByPath(oldFile, this.plugin)
-                else void fileDeleteByPath(oldFile, this.plugin)
+              effectiveOldPath,
+              async () => {
+                if (this.isMarkdownPath(effectiveOldPath)) await noteDeleteByPath(effectiveOldPath, this.plugin)
+                else await fileDeleteByPath(effectiveOldPath, this.plugin)
               },
               0,
             )
 
             this.runWithDelay(
               file.path,
-              () => {
-                //如果新文件是markdown文件，则发送笔记创建消息，否则发送文件创建消息
-                if (file.path.endsWith(".md")) void noteModify(file, this.plugin, true)
-                else void fileModify(file, this.plugin, true)
+              async () => {
+                // 如果新文件是 markdown 文件，则发送笔记创建消息，否则发送文件创建消息
+                if (this.isMarkdownPath(file.path)) await noteModify(file, this.plugin, true)
+                else await fileModify(file, this.plugin, true)
               },
               0,
             )
           } else {
-            if (file.path.endsWith(".md")) {
-              await noteRename(file, oldFile, this.plugin, true)
+            if (this.isMarkdownPath(file.path)) {
+              await noteRename(file, effectiveOldPath, this.plugin, true)
             } else {
-              await fileRename(file, oldFile, this.plugin, true)
+              await fileRename(file, effectiveOldPath, this.plugin, true)
             }
           }
         } else if (file instanceof TFolder) {
-          await folderRename(file, oldFile, this.plugin, true)
+          await folderRename(file, effectiveOldPath, this.plugin, true)
         }
       } finally {
         // 重命名任务完成后，移除待处理标志
         this.pendingRenamePaths.delete(file.path)
+        if (this.pendingRenameOrigin.get(file.path) === effectiveOldPath) {
+          this.pendingRenameOrigin.delete(file.path)
+        }
       }
     }
 
     if (delay <= 0) {
+      this.pendingRenameOrigin.delete(file.path)
       void executeRename()
     } else {
       const timer = window.setTimeout(() => {
         this.rawEventTimers.delete(file.path)
+        this.pendingRenameOrigin.delete(file.path)
         void executeRename()
       }, delay)
       this.rawEventTimers.set(file.path, timer)
@@ -288,9 +466,9 @@ export class EventManager {
 
     this.runWithDelay(
       path,
-      () => {
+      async () => {
         if (this.plugin.configManager) {
-          void this.plugin.configManager.handleRawEvent(normalizePath(path), true)
+          await this.plugin.configManager.handleRawEvent(normalizePath(path), true)
         }
       },
       300,
@@ -298,66 +476,50 @@ export class EventManager {
   }
 
   /**
-   * 清除指定 key 的定时器
+   * 清除指定 key 的定时器及关联的待处理重命名标记
    * @param key 定时器的 key（文件路径）
    */
   private clearTimer(key: string) {
-    if (this.rawEventTimers.has(key)) {
-      window.clearTimeout(this.rawEventTimers.get(key))
+    const existing = this.rawEventTimers.get(key)
+    if (existing !== undefined) {
+      window.clearTimeout(existing)
       this.rawEventTimers.delete(key)
     }
+    this.pendingRenamePaths.delete(key)
+    this.pendingRenameOrigin.delete(key)
   }
 
   /**
-   * 延迟执行同步任务，引入 Atomics 保证原子性
+   * 延迟执行同步任务（由各 operator 内部管理文件锁，避免外层重复加锁造成自竞争）
    * @param key 任务唯一标识（通常是文件路径）
    * @param task 待执行的任务（支持 async）
    * @param delayset 额外延迟时间
    */
   private runWithDelay(key: string, task: () => void | Promise<void>, delayset: number = 0) {
     // 如果已有相同 key 的定时器，先清除
-    if (this.rawEventTimers.has(key)) {
-      window.clearTimeout(this.rawEventTimers.get(key))
-      this.rawEventTimers.delete(key)
-    }
+    this.clearTimer(key)
 
-    let delay = this.plugin.settings.syncUpdateDelay || 0
-    delay = delay + delayset
+    const delay = (this.plugin.settings.syncUpdateDelay || 0) + delayset
 
     if (delay <= 0) {
-      // 立即执行也需要加锁，以防与其他异步任务冲突
-      // 如果获取锁失败，尝试重试 3 次，每次 50ms
-      void this.plugin.lockManager.withLock(
-        key,
-        async () => {
-          await task()
-        },
-        { maxRetries: 3, retryInterval: 50 },
-      )
+      void Promise.resolve(task()).catch((error) => {
+        dump(`EventManager: task failed for ${key}`, error)
+      })
       return
     }
 
     const timer = window.setTimeout(() => {
-      void (async () => {
-        this.rawEventTimers.delete(key)
-
-        // 执行任务时加锁，并带重试逻辑
-        // 这里的重试是为了应对可能正好有远程同步在写该文件的情况
-        await this.plugin.lockManager.withLock(
-          key,
-          async () => {
-            await task()
-          },
-          { maxRetries: 5, retryInterval: 100 },
-        )
-      })()
+      this.rawEventTimers.delete(key)
+      void Promise.resolve(task()).catch((error) => {
+        dump(`EventManager: delayed task failed for ${key}`, error)
+      })
     }, delay)
 
     this.rawEventTimers.set(key, timer)
   }
 
   private watchFileMenu = (menu: Menu, file: TAbstractFile) => {
-    if (!(file instanceof TFile) || !file.path.endsWith(".md")) return
+    if (!(file instanceof TFile) || !this.isMarkdownPath(file.path)) return
 
     menu.addItem((item: MenuItem) => {
       item

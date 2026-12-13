@@ -1,7 +1,7 @@
-import { MarkdownPostProcessorContext, parseLinktext, loadPdfJs, MarkdownView, requestUrl, setIcon, Platform } from "obsidian";
+import { MarkdownPostProcessorContext, MarkdownRenderChild, parseLinktext, loadPdfJs, MarkdownView, requestUrl, setIcon, Platform, normalizePath, editorInfoField } from "obsidian";
 import { ViewPlugin, ViewUpdate, EditorView } from "@codemirror/view";
 
-import { hashContent, showSyncNotice, dumpError } from "../utils/helpers";
+import { hashContent, showSyncNotice, dumpError, getDirName } from "../utils/helpers";
 import { CLIENT_TYPE } from "../utils/types";
 import type FastSync from "../../main";
 
@@ -21,16 +21,14 @@ class SimpleEventBus {
 
   off(eventName: string, listener: (data?: unknown) => void) {
     if (!this.listeners[eventName]) return;
-    this.listeners[eventName].forEach((l, i) => {
-      if (l === listener) {
-        this.listeners[eventName].splice(i, 1);
-      }
-    });
+    this.listeners[eventName] = this.listeners[eventName].filter((l) => l !== listener);
   }
 
   dispatch(eventName: string, data?: unknown) {
     if (!this.listeners[eventName]) return;
-    this.listeners[eventName].forEach(listener => listener(data));
+    for (const listener of [...this.listeners[eventName]]) {
+      listener(data);
+    }
   }
 
   // Internal method for compatibility if needed
@@ -39,23 +37,42 @@ class SimpleEventBus {
   }
 }
 
+class PdfPreviewCleanupChild extends MarkdownRenderChild {
+  private onCleanup: () => void;
+
+  constructor(containerEl: HTMLElement, onCleanup: () => void) {
+    super(containerEl);
+    this.onCleanup = onCleanup;
+  }
+
+  onunload(): void {
+    this.onCleanup();
+  }
+}
+
 /**
  * 嵌入元素预览处理器
  * 处理本地不存在但云端存在的附件预览
  */
+interface PDFRenderTask {
+  promise: Promise<void>;
+  cancel?: () => void;
+}
+
 interface PDFPageProxy {
-  getViewport(options: { scale: number }): { width: number, height: number };
-  render(options: { canvasContext: CanvasRenderingContext2D | null, viewport: unknown }): { promise: Promise<void> };
+  getViewport(options: { scale: number }): { width: number; height: number };
+  render(options: { canvasContext: CanvasRenderingContext2D | null; viewport: unknown }): PDFRenderTask;
 }
 
 interface PDFDocumentProxy {
   numPages: number;
   getPage(pageNumber: number): Promise<PDFPageProxy>;
+  destroy?: () => Promise<void> | void;
 }
 
 export class FileCloudPreview {
   public static IMAGE_EXTS = [".jpg", ".jpeg", ".png", ".gif", ".bmp", ".svg", ".webp", ".wximage"];
-  public static VIDEO_EXTS = [".mp4", ".webm", ".ogg", ".mov", ".avi"];
+  public static VIDEO_EXTS = [".mp4", ".webm", ".mov", ".avi"];
   public static AUDIO_EXTS = [".mp3", ".wav", ".ogg", ".m4a", ".flac"];
   public static PDF_EXTS = [".pdf"];
 
@@ -84,9 +101,9 @@ export class FileCloudPreview {
    * 注册 Markdown 后处理器 (阅读模式)
    */
   private registerMarkdownPostProcessor() {
-    if (!this.plugin.settings.cloudPreviewEnabled) return;
     this.plugin.registerMarkdownPostProcessor(
       async (element: HTMLElement, context: MarkdownPostProcessorContext) => {
+        if (!this.plugin.settings.cloudPreviewEnabled) return;
         const embeds = element.querySelectorAll(".internal-embed");
         for (const embed of Array.from(embeds)) {
           await this.processEmbed(embed as HTMLElement, context);
@@ -100,19 +117,47 @@ export class FileCloudPreview {
    * 注册 Live Preview 处理器 (编辑模式)
    */
   private registerLivePreviewProcessor() {
-    if (!this.plugin.settings.cloudPreviewEnabled) return;
-    const handleUpdate = (view: EditorView) => this.handleLivePreviewUpdate(view);
+    const isEnabled = () => this.plugin.settings.cloudPreviewEnabled;
+    const scanView = (view: EditorView, registerCleanup: (fn: () => void) => void) =>
+      this.handleLivePreviewUpdate(view, registerCleanup);
+
     this.plugin.registerEditorExtension([
       ViewPlugin.fromClass(class {
+        private scanTimer: number | null = null;
+        private cleanups: Set<() => void> = new Set();
+
         constructor(view: EditorView) {
           // 初始加载时也尝试处理一次，解决单行笔记或初次打开不触发 update 的问题
-          handleUpdate(view);
+          this.scheduleScan(view);
         }
+
         update(update: ViewUpdate) {
           // 只要文档变化、视口变化或插件状态变化，都尝试更新
           if (update.docChanged || update.viewportChanged || update.geometryChanged) {
-            handleUpdate(update.view);
+            this.scheduleScan(update.view);
           }
+        }
+
+        private scheduleScan(view: EditorView) {
+          if (!isEnabled()) return;
+          if (this.scanTimer !== null) {
+            window.clearTimeout(this.scanTimer);
+          }
+          this.scanTimer = window.setTimeout(() => {
+            this.scanTimer = null;
+            scanView(view, (fn) => this.cleanups.add(fn));
+          }, 50);
+        }
+
+        destroy() {
+          if (this.scanTimer !== null) {
+            window.clearTimeout(this.scanTimer);
+            this.scanTimer = null;
+          }
+          for (const cleanup of this.cleanups) {
+            cleanup();
+          }
+          this.cleanups.clear();
         }
       })
     ]);
@@ -121,23 +166,25 @@ export class FileCloudPreview {
   /**
    * 处理实时预览更新
    */
-  private handleLivePreviewUpdate(view: EditorView) {
+  private handleLivePreviewUpdate(view: EditorView, registerCleanup: (fn: () => void) => void) {
     if (!this.plugin.settings.cloudPreviewEnabled) return;
-    // 使用 requestAnimationFrame 或 setTimeout 避免频繁触发时的冲突
-    window.setTimeout(() => {
-      const embeds = view.dom.querySelectorAll(".mod-empty-attachment");
-      if (embeds.length === 0) return;
+    const embeds = view.dom.querySelectorAll(".mod-empty-attachment");
+    if (embeds.length === 0) return;
 
-      const activeView = this.plugin.app.workspace.getActiveViewOfType(MarkdownView);
-      const sourcePath = activeView?.file?.path || "";
+    const editorFile = view.state.field(editorInfoField, false)?.file;
+    const activeView = this.plugin.app.workspace.getActiveViewOfType(MarkdownView);
+    const sourcePath = editorFile?.path || activeView?.file?.path || "";
 
-      for (const embed of Array.from(embeds)) {
-        void this.processEmbed(embed as HTMLElement, {
+    for (const embed of Array.from(embeds)) {
+      void this.processEmbed(
+        embed as HTMLElement,
+        {
           sourcePath,
           frontmatter: {}
-        } as MarkdownPostProcessorContext);
-      }
-    }, 50);
+        } as MarkdownPostProcessorContext,
+        registerCleanup,
+      );
+    }
   }
 
   /**
@@ -146,11 +193,12 @@ export class FileCloudPreview {
   private async processEmbed(
     embed: HTMLElement,
     context: MarkdownPostProcessorContext,
+    registerCleanup?: (fn: () => void) => void,
   ) {
-
+    if (!this.plugin.settings.cloudPreviewEnabled) return;
 
     const src = embed.getAttribute("src");
-    if (!src || embed.dataset.cloudProcessed === "true") return;
+    if (!src || embed.dataset.cloudProcessed === "true" || embed.dataset.cloudProcessed === "pending") return;
 
     const { path: filePath, subpath } = parseLinktext(src);
 
@@ -161,35 +209,45 @@ export class FileCloudPreview {
     );
     if (file) return;
 
-    // 尝试获取云端 URL
-    const cloudUrl = await this.getCloudUrl(filePath, context.sourcePath, subpath);
-    if (!cloudUrl) return;
+    // 同步标记 pending，防止并发重复渲染
+    embed.dataset.cloudProcessed = "pending";
 
-    // 标记已处理，防止循环
-    embed.dataset.cloudProcessed = "true";
-
-    const ext = this.getFileExtension(filePath);
-    const previewElement = await this.createPreviewElement(filePath, cloudUrl, ext, subpath);
-
-    if (previewElement) {
-      embed.empty();
-
-      // 增加动态类名处理
-      const classNames = this.getEmbedClass(ext);
-      if (classNames) {
-        // 先移除可能冲突的旧类名
-        embed.removeClass("file-embed", "mod-empty-attachment");
-        // 支持多个类名，以空格分隔
-        classNames.split(" ").forEach(cls => {
-          if (cls) embed.addClass(cls);
-        });
+    try {
+      // 尝试获取云端 URL
+      const cloudUrl = await this.getCloudUrl(filePath, context.sourcePath, subpath);
+      if (!cloudUrl) {
+        delete embed.dataset.cloudProcessed;
+        return;
       }
 
-      // 修复双滚动条问题：确保 embed 容器本身不滚动，并消除底部空白
-      embed.addClass("fns-overflow-hidden", "fns-v-align-middle");
+      const ext = this.getFileExtension(filePath);
+      const previewElement = await this.createPreviewElement(filePath, cloudUrl, ext, subpath, context, registerCleanup);
 
-      embed.appendChild(previewElement);
+      if (previewElement) {
+        embed.dataset.cloudProcessed = "true";
+        embed.empty();
 
+        // 增加动态类名处理
+        const classNames = this.getEmbedClass(ext);
+        if (classNames) {
+          // 先移除可能冲突的旧类名
+          embed.removeClass("file-embed", "mod-empty-attachment");
+          // 支持多个类名，以空格分隔
+          classNames.split(" ").forEach(cls => {
+            if (cls) embed.addClass(cls);
+          });
+        }
+
+        // 修复双滚动条问题：确保 embed 容器本身不滚动，并消除底部空白
+        embed.addClass("fns-overflow-hidden", "fns-v-align-middle");
+
+        embed.appendChild(previewElement);
+      } else {
+        delete embed.dataset.cloudProcessed;
+      }
+    } catch (error) {
+      delete embed.dataset.cloudProcessed;
+      dumpError("FileCloudPreview processEmbed error:", error);
     }
   }
 
@@ -212,13 +270,12 @@ export class FileCloudPreview {
     cloudUrl: string,
     ext: string,
     subpath?: string,
+    context?: MarkdownPostProcessorContext,
+    registerCleanup?: (fn: () => void) => void,
   ): Promise<HTMLElement | null> {
-
-
     if (FileCloudPreview.IMAGE_EXTS.includes(ext)) {
       return this.createImagePreview(cloudUrl, filePath);
     }
-
 
     if (FileCloudPreview.VIDEO_EXTS.includes(ext)) {
       return this.createVideoPreview(cloudUrl, subpath);
@@ -229,7 +286,7 @@ export class FileCloudPreview {
     }
 
     if (FileCloudPreview.PDF_EXTS.includes(ext)) {
-      return this.createPdfPreview(filePath, cloudUrl, subpath);
+      return this.createPdfPreview(filePath, cloudUrl, subpath, context, registerCleanup);
     }
 
     return this.createGenericPreview(filePath, cloudUrl);
@@ -249,7 +306,11 @@ export class FileCloudPreview {
     video.preload = "metadata";
 
     const time = this.parseTimeSubpath(subpath);
-    if (time !== null) video.currentTime = time;
+    if (time !== null) {
+      video.addEventListener("loadedmetadata", () => {
+        video.currentTime = time;
+      }, { once: true });
+    }
 
     return video;
   }
@@ -258,18 +319,29 @@ export class FileCloudPreview {
     const audio = createEl("audio");
     audio.src = cloudUrl;
     audio.controls = true;
-    // @ts-ignore
-    //audio.concontrolstrolsList.add("nodownload");
+    audio.preload = "metadata";
 
     const time = this.parseTimeSubpath(subpath);
-    if (time !== null) audio.currentTime = time;
+    if (time !== null) {
+      audio.addEventListener("loadedmetadata", () => {
+        audio.currentTime = time;
+      }, { once: true });
+    }
     return audio;
   }
 
-  private async createPdfPreview(filePath: string, cloudUrl: string, subpath?: string): Promise<HTMLElement> {
-    // Parse height from subpath if available (default to 600px for desktop-like feel, or rely on CSS)
-    const params = new URLSearchParams(subpath || "");
-    const height = params.get("height") || "800";
+  private async createPdfPreview(
+    filePath: string,
+    cloudUrl: string,
+    subpath?: string,
+    context?: MarkdownPostProcessorContext,
+    registerCleanup?: (fn: () => void) => void,
+  ): Promise<HTMLElement> {
+    // Parse height from subpath if available (strip leading '#' before URLSearchParams)
+    const cleanSubpath = (subpath || "").replace(/^#/, "");
+    const params = new URLSearchParams(cleanSubpath);
+    const parsedHeight = parseInt(params.get("height") || "", 10);
+    const height = Number.isFinite(parsedHeight) && parsedHeight > 0 ? String(parsedHeight) : "800";
 
     // use electron's native pdf viewer for desktop app
     if (Platform.isDesktopApp) {
@@ -295,7 +367,7 @@ export class FileCloudPreview {
       pdfContainer.addClass("mod-themed");
     }
 
-    // Create Content Container1
+    // Create Content Container
     const contentEl = pdfContainer.createDiv("pdf-content-container fns-pdf-content-container");
 
     // Create Sidebar Container
@@ -354,7 +426,7 @@ export class FileCloudPreview {
     pageCountEl.setText(" / --");
 
     pageInput.onchange = () => {
-      const page = parseInt(pageInput.value);
+      const page = parseInt(pageInput.value, 10);
       if (page > 0) eventBus.dispatch("pagechange", { pageNumber: page });
     };
 
@@ -364,25 +436,56 @@ export class FileCloudPreview {
     setIcon(moreOptions, "external-link");
     moreOptions.onclick = () => window.open(cloudUrl, "_blank");
 
-
     // --- 3. Viewer Logic (PDF.js) ---
     // State
     let pdfDoc: PDFDocumentProxy | null = null;
     let currentScale = 1.0;
     let isRendering = false;
+    let isDestroyed = false;
+    let renderGeneration = 0;
+    let needsRerender = false;
+    let currentRenderTask: PDFRenderTask | null = null;
+    let isRenderingThumbnails = false;
+    let thumbnailsRendered = false;
+
+    const cleanupPdf = () => {
+      if (isDestroyed) return;
+      isDestroyed = true;
+      renderGeneration++;
+      try {
+        currentRenderTask?.cancel?.();
+      } catch {
+        // Ignore render cancellation errors during teardown
+      }
+      currentRenderTask = null;
+      if (pdfDoc && typeof pdfDoc.destroy === "function") {
+        void Promise.resolve(pdfDoc.destroy()).catch(() => undefined);
+      }
+      pdfDoc = null;
+    };
+
+    if (context && typeof context.addChild === "function") {
+      context.addChild(new PdfPreviewCleanupChild(loadingContainer, cleanupPdf));
+    } else if (registerCleanup) {
+      registerCleanup(cleanupPdf);
+    }
 
     // Loading Indicator
     const loadingText = viewerContainer.createDiv({ cls: "pdf-loading fns-pdf-loading" });
     loadingText.setText("Loading PDF...");
 
     const renderPages = async () => {
-      if (!pdfDoc || isRendering) return;
+      if (isDestroyed || !pdfDoc || isRendering) return;
       isRendering = true;
+      needsRerender = false;
+      const myGen = renderGeneration;
       viewerEl.empty(); // Clear existing
 
       try {
         for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
+          if (isDestroyed || !pdfDoc || myGen !== renderGeneration) return;
           const page = await pdfDoc.getPage(pageNum);
+          if (isDestroyed || !pdfDoc || myGen !== renderGeneration) return;
           const viewport = page.getViewport({ scale: currentScale });
 
           const pageContainer = viewerEl.createDiv({ cls: "pdf-page-wrapper fns-pdf-page-wrapper" });
@@ -392,40 +495,65 @@ export class FileCloudPreview {
           pageContainer.setCssProps({ width: `${viewport.width}px`, height: `${viewport.height}px` });
 
           const canvas = pageContainer.createEl("canvas");
-          const context = canvas.getContext("2d");
+          const context2d = canvas.getContext("2d");
           canvas.height = viewport.height;
           canvas.width = viewport.width;
           // Use setCssProps instead of direct style assignment for theme compatibility
           // 使用 setCssProps 替代直接内联样式赋值，以提升主题兼容性
           canvas.setCssProps({ width: "100%", height: "100%" });
 
-          const renderContext = {
-            canvasContext: context,
+          const renderTask = page.render({
+            canvasContext: context2d,
             viewport: viewport,
-          };
-          await page.render(renderContext).promise;
+          });
+          currentRenderTask = renderTask;
+          await renderTask.promise;
+          currentRenderTask = null;
         }
       } catch (e) {
+        if (isDestroyed || myGen !== renderGeneration) return;
+        const errName = e instanceof Error ? e.name : "";
+        if (errName === "RenderingCancelledException") return;
         dumpError("PDF Render Error", e);
         const errorMsg = e instanceof Error ? e.message : String(e);
         showSyncNotice(`Error rendering PDF: ${errorMsg}`);
       } finally {
+        currentRenderTask = null;
         isRendering = false;
+        if (!isDestroyed && pdfDoc && (needsRerender || myGen !== renderGeneration)) {
+          needsRerender = false;
+          void renderPages();
+        }
       }
+    };
+
+    const requestRenderPages = () => {
+      if (isDestroyed || !pdfDoc) return;
+      renderGeneration++;
+      if (isRendering) {
+        needsRerender = true;
+        try {
+          currentRenderTask?.cancel?.();
+        } catch {
+          // Ignore cancellation errors when restarting zoom render
+        }
+        return;
+      }
+      void renderPages();
     };
 
     // Event Listeners for Logic
     eventBus.on("zoomin", () => {
       if (currentScale < 5.0) {
-        currentScale += 0.25;
-        void renderPages();
+        currentScale = Math.min(5.0, currentScale + 0.25);
+        requestRenderPages();
       }
     });
 
     eventBus.on("zoomout", () => {
       if (currentScale > 0.5) {
-        currentScale -= 0.25;
-        void renderPages();
+        currentScale = Math.max(0.5, currentScale - 0.25);
+        requestRenderPages();
       }
     });
 
@@ -439,7 +567,7 @@ export class FileCloudPreview {
 
     // Update Page Number on Scroll
     viewerContainer.onscroll = () => {
-      if (!pdfDoc) return;
+      if (!pdfDoc || isDestroyed) return;
       const wrappers = viewerEl.querySelectorAll(".pdf-page-wrapper");
       const containerTop = viewerContainer.scrollTop;
       const containerHeight = viewerContainer.clientHeight;
@@ -458,44 +586,66 @@ export class FileCloudPreview {
       pageInput.value = currentPage.toString();
     };
 
-
     // --- 4. Initialization ---
     void (async () => {
       try {
         const pdfjs = (await loadPdfJs()) as { getDocument(data: ArrayBuffer): { promise: Promise<PDFDocumentProxy> } };
+        if (isDestroyed) return;
         const response = await requestUrl({
           url: cloudUrl,
           headers: {
-            "x-client": "obsidian",
+            "x-client": CLIENT_TYPE,
             "x-client-name": encodeURIComponent(this.plugin.getClientName()),
             "x-client-version": this.plugin.manifest.version || ""
           }
         });
+        if (isDestroyed) return;
         const data = response.arrayBuffer;
 
         const loadingTask = pdfjs.getDocument(data);
-        pdfDoc = await loadingTask.promise;
+        const loadedDoc = await loadingTask.promise;
+        if (isDestroyed) {
+          if (typeof loadedDoc.destroy === "function") {
+            void Promise.resolve(loadedDoc.destroy()).catch(() => undefined);
+          }
+          return;
+        }
+        pdfDoc = loadedDoc;
 
         loadingText.remove();
         pageCountEl.setText(` / ${pdfDoc.numPages}`);
         pageInput.max = pdfDoc.numPages.toString();
 
         const firstPage = await pdfDoc.getPage(1);
+        if (isDestroyed || !pdfDoc) return;
         const viewport = firstPage.getViewport({ scale: 1 });
 
-        const containerWidth = viewerContainer.clientWidth - 40; // padding
-        currentScale = containerWidth / viewport.width;
+        const rawContainerWidth = viewerContainer.clientWidth - 40; // padding
+        currentScale = (rawContainerWidth > 40 && viewport.width > 0)
+          ? rawContainerWidth / viewport.width
+          : 1.0;
 
         await renderPages();
 
-        // Render Thumbnails (Lazy or simple)
-        // For now, simple implementation if sidebar is opened
+        // Render Thumbnails (Lazy with in-flight guard)
         eventBus.on("sidebarviewchanged", () => {
           void (async () => {
-            if (!sidebarContainer.hasClass("fns-hidden") && thumbnailViewEl.children.length === 0) {
-              // Render thumbnails
-              for (let i = 1; i <= pdfDoc!.numPages; i++) {
-                const page = await pdfDoc!.getPage(i);
+            if (
+              isDestroyed ||
+              !pdfDoc ||
+              isRenderingThumbnails ||
+              thumbnailsRendered ||
+              sidebarContainer.hasClass("fns-hidden")
+            ) {
+              return;
+            }
+            isRenderingThumbnails = true;
+            try {
+              thumbnailViewEl.empty();
+              for (let i = 1; i <= pdfDoc.numPages; i++) {
+                if (isDestroyed || !pdfDoc) return;
+                const page = await pdfDoc.getPage(i);
+                if (isDestroyed || !pdfDoc) return;
                 const thumbViewport = page.getViewport({ scale: 0.2 });
 
                 const thumbContainer = thumbnailViewEl.createDiv("pdf-thumbnail fns-pdf-thumbnail");
@@ -507,11 +657,19 @@ export class FileCloudPreview {
 
                 await page.render({ canvasContext: canvas.getContext("2d"), viewport: thumbViewport }).promise;
               }
+              thumbnailsRendered = true;
+            } catch (thumbErr) {
+              if (!isDestroyed) {
+                dumpError("PDF Thumbnail Render Error", thumbErr);
+              }
+            } finally {
+              isRenderingThumbnails = false;
             }
           })();
         });
 
       } catch (e) {
+        if (isDestroyed) return;
         const errorMsg = e instanceof Error ? e.message : String(e);
         dumpError("PDF Load Error", errorMsg);
         loadingText.setText(`Failed to load PDF: ${errorMsg}`);
@@ -545,36 +703,73 @@ export class FileCloudPreview {
     return null;
   }
 
+  /**
+   * 将相对路径 (./ 或 ../) 基于当前笔记所在目录解析为 Vault 规范路径
+   */
+  private resolveRelativeVaultPath(noteDir: string, relativeLinkPath: string): string {
+    const stack = noteDir ? noteDir.split("/").filter(Boolean) : [];
+    const segments = relativeLinkPath.replace(/\\/g, "/").split("/");
+    for (const seg of segments) {
+      if (!seg || seg === ".") continue;
+      if (seg === "..") {
+        if (stack.length > 0) stack.pop();
+      } else {
+        stack.push(seg);
+      }
+    }
+    return normalizePath(stack.join("/"));
+  }
+
   private async getCloudUrl(filePath: string, sourcePath: string, subpath: string): Promise<string | null> {
     const { api, vault, apiToken, cloudPreviewEnabled, cloudPreviewTypeRestricted, cloudPreviewRemoteUrl } = this.plugin.settings;
-    if (!cloudPreviewEnabled || !api || !apiToken) return null;
+    const effectiveApi = (this.plugin.runApi || api || "").replace(/\/+$/, "");
+    if (!cloudPreviewEnabled || !effectiveApi || !apiToken) return null;
 
-    // Use the link path as written in the markdown. processEmbed() has already
-    // verified that getFirstLinkpathDest(filePath, sourcePath) returns null
-    // (i.e. the file is not present locally — typically because
-    // cloudPreviewAutoDeleteLocal removed it after upload), so the only
-    // authoritative location of the file is the path the user wrote in the
-    // link. getAvailablePathForAttachment() must NOT be used here: it returns
-    // the *destination path for a NEW attachment* based on the user's
-    // attachment-folder configuration, not the actual storage path of an
-    // existing file. For embeds like ![[attachment/yuque/X.mp3]] it would
-    // typically discard the directory and return just "X.mp3" (or worse,
-    // produce a path under the note's folder), causing the resulting cloud
-    // URL to 404 on the server.
-    let vaultPath = filePath;
+    const noteDir = getDirName(sourcePath || "");
+    const normalizedLink = filePath.replace(/\\/g, "/");
+    const isExplicitRelative = normalizedLink.startsWith("./") || normalizedLink.startsWith("../");
+    const isExplicitRoot = normalizedLink.startsWith("/");
+
+    let vaultPath: string;
+    if (isExplicitRelative) {
+      vaultPath = this.resolveRelativeVaultPath(noteDir, normalizedLink);
+    } else if (isExplicitRoot) {
+      vaultPath = normalizePath(normalizedLink.replace(/^\/+/, ""));
+    } else {
+      vaultPath = normalizePath(normalizedLink);
+    }
+
     interface VaultWithConfig {
       // Define getConfig method to avoid 'any' // 定义 getConfig 方法以避免 any
       getConfig?(key: string): unknown;
     }
     const rawConfig = ((this.plugin.app.vault as unknown) as VaultWithConfig).getConfig?.("attachmentFolderPath");
     const attachmentFolderPath = typeof rawConfig === "string" ? rawConfig : "";
-    if (this.plugin.settings.cloudPreviewDynamicAttachment) {
-      if (attachmentFolderPath) {
-        const prefix = attachmentFolderPath.endsWith("/") ? attachmentFolderPath : attachmentFolderPath + "/";
-        const suffix = vaultPath.startsWith("/") ? vaultPath.substring(1) : vaultPath;
-        vaultPath = prefix + suffix;
+
+    // 解析 Obsidian 的 attachmentFolderPath 各种约定格式 ("/", "./", "./subdir", "folder")
+    let resolvedAttachmentDir = "";
+    const trimmedAttachmentDir = attachmentFolderPath.trim().replace(/\\/g, "/");
+    if (trimmedAttachmentDir === "" || trimmedAttachmentDir === "/") {
+      resolvedAttachmentDir = "";
+    } else if (trimmedAttachmentDir === "." || trimmedAttachmentDir === "./") {
+      resolvedAttachmentDir = noteDir;
+    } else if (trimmedAttachmentDir.startsWith("./")) {
+      const subDir = trimmedAttachmentDir.substring(2).replace(/^\/+|\/+$/g, "");
+      resolvedAttachmentDir = noteDir ? (subDir ? `${noteDir}/${subDir}` : noteDir) : subDir;
+    } else {
+      resolvedAttachmentDir = trimmedAttachmentDir.replace(/^\/+|\/+$/g, "");
+    }
+    resolvedAttachmentDir = resolvedAttachmentDir ? normalizePath(resolvedAttachmentDir) : "";
+
+    if (this.plugin.settings.cloudPreviewDynamicAttachment && !isExplicitRelative && !isExplicitRoot && resolvedAttachmentDir) {
+      const alreadyPrefixed =
+        vaultPath === resolvedAttachmentDir ||
+        vaultPath.startsWith(resolvedAttachmentDir + "/");
+      if (!alreadyPrefixed) {
+        vaultPath = normalizePath(`${resolvedAttachmentDir}/${vaultPath}`);
       }
     }
+
     const ext = this.getFileExtension(vaultPath);
     if (!ext) return null;
 
@@ -608,10 +803,10 @@ export class FileCloudPreview {
         let prefix = "";
         let extsPart = rulePart;
 
-        if (rulePart.includes("@")) {
-          const parts = rulePart.split("@");
-          prefix = parts[0].trim().toLowerCase();
-          extsPart = parts[1].trim();
+        const atIndex = rulePart.lastIndexOf("@");
+        if (atIndex !== -1) {
+          prefix = rulePart.substring(0, atIndex).trim().toLowerCase();
+          extsPart = rulePart.substring(atIndex + 1).trim();
         }
 
         const exts = extsPart.split("$").map(e => e.trim().toLowerCase());
@@ -629,14 +824,21 @@ export class FileCloudPreview {
       }
     }
     if (matchedUrl) {
-      return matchedUrl
-        .replace(/{path}/g, filePath)
-        .replace(/{vaultPath}/g, vaultPath)
-        .replace(/{subpath}/g, subpath)
-        .replace(/{vault}/g, vault)
-        .replace(/{type}/g, type)
-        .replace(/{notePath}/g, sourcePath)
-        .replace(/{attachmentFolderPath}/g, attachmentFolderPath);
+      const encodePathSegments = (p: string): string =>
+        p.split("/").map((seg) => encodeURIComponent(seg)).join("/");
+      const templateVars: Record<string, string> = {
+        "{path}": encodePathSegments(filePath),
+        "{vaultPath}": encodePathSegments(vaultPath),
+        "{subpath}": subpath ? encodeURI(subpath) : "",
+        "{vault}": encodeURIComponent(vault),
+        "{type}": encodeURIComponent(type),
+        "{notePath}": encodePathSegments(sourcePath),
+        "{attachmentFolderPath}": encodePathSegments(resolvedAttachmentDir),
+      };
+      return matchedUrl.replace(
+        /\{(?:path|vaultPath|subpath|vault|type|notePath|attachmentFolderPath)\}/g,
+        (token) => templateVars[token] ?? token
+      );
     }
 
     const params = new URLSearchParams({
@@ -647,14 +849,18 @@ export class FileCloudPreview {
       client: CLIENT_TYPE
     });
 
-    return `${api}/api/file?${params.toString()}`;
+    return `${effectiveApi}/api/file?${params.toString()}`;
   }
 
   /**
-   * 获取文件扩展名 (包含点)
+   * 获取文件扩展名 (包含点，仅匹配最后一个路径分隔符之后的文件名)
    */
   private getFileExtension(filePath: string): string {
-    const lastDot = filePath.lastIndexOf(".");
-    return lastDot === -1 ? "" : filePath.substring(lastDot).toLowerCase();
+    const normalized = filePath.replace(/\\/g, "/");
+    const lastSlash = normalized.lastIndexOf("/");
+    const baseName = lastSlash === -1 ? normalized : normalized.substring(lastSlash + 1);
+    const lastDot = baseName.lastIndexOf(".");
+    if (lastDot <= 0 || lastDot === baseName.length - 1) return "";
+    return baseName.substring(lastDot).toLowerCase();
   }
 }

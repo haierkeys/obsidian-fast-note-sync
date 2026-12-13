@@ -25,7 +25,7 @@ export class FileHashManager {
   // 脏标记 + 防抖落盘：高频单条写入（下载/Ack 路径）不再逐条同步整表 JSON.stringify，
   // 避免高频写 localStorage 阻塞主线程导致界面白屏
   private isDirty: boolean = false;
-  private debouncedFlush: () => void;
+  private debouncedFlush: (() => void) & { cancel: () => void };
   // 文件镜像：localStorage 被移动端系统清除后的兜底恢复
   private mirror: LocalStateFileMirror;
   private syncMirror: LocalStateFileMirror;
@@ -53,6 +53,7 @@ export class FileHashManager {
    * 立即将脏数据落盘（用于同步结束、插件卸载等需要保证持久化的时机）
    */
   flush(): void {
+    this.debouncedFlush.cancel();
     if (this.isDirty) {
       this.isDirty = false;
       this.saveToStorage();
@@ -70,18 +71,46 @@ export class FileHashManager {
   async initialize(): Promise<void> {
     dump("FileHashManager: 开始初始化");
 
-    // 1. 尝试加载本地最新计算哈希缓存表 (hashMap)
-    const loaded = this.loadFromStorage();
-    let hasRestoredMap = false;
+    // 1. 先恢复云端确认同步基准表 (syncHashMap)，防止后续保存 hashMap 时把空的 syncHashMap 写覆盖掉
+    const loadedSync = this.loadSyncFromStorage();
+    let hasRestoredSync = loadedSync;
 
-    if (loaded) {
+    if (loadedSync && this.syncHashMap.size > 0) {
+      dump(`FileHashManager: 从 localStorage 加载同步基准成功,共 ${this.syncHashMap.size} 个文件`);
+    } else {
+      const mirroredSync = await this.syncMirror.read();
+      if (mirroredSync) {
+        const parsedMirrorSync = this.parseSyncData(mirroredSync);
+        if (parsedMirrorSync && (!loadedSync || parsedMirrorSync.size > 0)) {
+          this.syncHashMap = parsedMirrorSync;
+          dump(`FileHashManager: 从文件镜像恢复同步基准成功,共 ${this.syncHashMap.size} 个文件`);
+          this.saveSyncToStorage();
+          hasRestoredSync = true;
+        }
+      }
+      if (loadedSync && !hasRestoredSync) {
+        hasRestoredSync = true;
+      }
+    }
+
+    // 2. 尝试加载本地最新计算哈希缓存表 (hashMap)
+    const loaded = this.loadFromStorage();
+    let hasRestoredMap = loaded;
+
+    if (loaded && this.hashMap.size > 0) {
       dump(`FileHashManager: 从 localStorage 加载本地哈希缓存成功,共 ${this.hashMap.size} 个文件`);
-      hasRestoredMap = true;
     } else {
       const mirrored = await this.mirror.read();
-      if (mirrored && this.parseAndLoad(mirrored)) {
-        dump("FileHashManager: 从文件镜像恢复本地哈希缓存成功");
-        this.saveToStorage();
+      if (mirrored) {
+        const parsedMirror = this.parseHashMapData(mirrored);
+        if (parsedMirror && (!loaded || parsedMirror.map.size > 0)) {
+          this.hashMap = parsedMirror.map;
+          dump(`FileHashManager: 从文件镜像恢复本地哈希缓存成功,共 ${this.hashMap.size} 个文件`);
+          this.saveHashMapOnlyToStorage();
+          hasRestoredMap = true;
+        }
+      }
+      if (loaded && !hasRestoredMap) {
         hasRestoredMap = true;
       }
     }
@@ -89,22 +118,6 @@ export class FileHashManager {
     if (!hasRestoredMap) {
       dump("FileHashManager: localStorage 与文件镜像均无本地缓存,开始构建哈希映射");
       await this.buildFileHashMap();
-    }
-
-    // 2. 尝试加载云端确认同步基准表 (syncHashMap)
-    const loadedSync = this.loadSyncFromStorage();
-    let hasRestoredSync = false;
-
-    if (loadedSync) {
-      dump(`FileHashManager: 从 localStorage 加载同步基准成功,共 ${this.syncHashMap.size} 个文件`);
-      hasRestoredSync = true;
-    } else {
-      const mirroredSync = await this.syncMirror.read();
-      if (mirroredSync && this.parseAndLoadSync(mirroredSync)) {
-        dump("FileHashManager: 从文件镜像恢复同步基准成功");
-        this.saveSyncToStorage();
-        hasRestoredSync = true;
-      }
     }
 
     // 3. 数据平滑迁移：全新用户或旧版插件升级用户 (syncHashMap 尚未创建但 hashMap 已有历史数据)
@@ -130,15 +143,33 @@ export class FileHashManager {
     }
   }
 
-  private parseAndLoadSync(data: string): boolean {
+  private parseSyncData(data: string): Map<string, string> | null {
     try {
-      const parsed = JSON.parse(data) as Record<string, string>;
-      this.syncHashMap = new Map(Object.entries(parsed));
-      return true;
+      const parsed: unknown = JSON.parse(data);
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        dump("FileHashManager: 同步基准哈希数据格式非法（非对象）");
+        return null;
+      }
+      const nextMap = new Map<string, string>();
+      for (const [path, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof value !== "string") {
+          dump("FileHashManager: 同步基准哈希条目格式非法", path);
+          return null;
+        }
+        nextMap.set(path, value);
+      }
+      return nextMap;
     } catch (error) {
       dump("FileHashManager: 解析同步基准哈希数据失败", error);
-      return false;
+      return null;
     }
+  }
+
+  private parseAndLoadSync(data: string): boolean {
+    const parsedMap = this.parseSyncData(data);
+    if (!parsedMap) return false;
+    this.syncHashMap = parsedMap;
+    return true;
   }
 
   /**
@@ -148,8 +179,9 @@ export class FileHashManager {
     return this.isInitialized;
   }
 
-  private async buildFileHashMap(): Promise<void> {
+  private async buildFileHashMap(targetMap?: Map<string, HashCache>, persist: boolean = true): Promise<Map<string, HashCache>> {
     const notice = showSyncNotice("正在初始化文件哈希映射...", 0);
+    const buildTarget = targetMap ?? new Map<string, HashCache>();
 
     try {
       const files = this.plugin.app.vault.getFiles();
@@ -200,7 +232,7 @@ export class FileHashManager {
               logMemorySnapshot(`after hash ${file.path}`);
             }
 
-            this.hashMap.set(file.path, {
+            buildTarget.set(file.path, {
               hash: contentHash,
               mtime: file.stat.mtime,
               size: file.stat.size
@@ -228,13 +260,17 @@ export class FileHashManager {
         await Promise.all(Array.from(hashInFlight));
       }
 
-      // 保存到 localStorage
-      this.saveToStorage();
+      if (persist) {
+        this.hashMap = buildTarget;
+        // 仅保存本地缓存表，避免覆盖 syncHashMap
+        this.saveHashMapOnlyToStorage();
+      }
 
       notice.setMessage(`文件哈希映射初始化完成! 共处理 ${totalFiles} 个文件`);
       window.setTimeout(() => notice.hide(), 3000);
 
       dump(`FileHashManager: 构建完成,共 ${totalFiles} 个文件`);
+      return buildTarget;
     } catch (error) {
       notice.hide();
       const msg = error instanceof Error ? error.message : String(error);
@@ -280,6 +316,15 @@ export class FileHashManager {
   }
 
   /**
+   * 仅更新本地哈希缓存表 (不触碰同步基准表 syncHashMap)
+   * Update only the local hash cache (hashMap) without touching syncHashMap
+   */
+  setLocalHashCache(path: string, hash: string, mtime: number, size: number): void {
+    this.hashMap.set(path, { hash, mtime, size });
+    this.scheduleSave();
+  }
+
+  /**
    * SyncEnd 兜底补偿写入 (仅更新本地缓存, 绝不更新同步基准表)
    * SyncEnd fallback cannot prove server confirmed the write; only Ack path may update syncHashMap
    */
@@ -290,7 +335,7 @@ export class FileHashManager {
       this.hashMap.set(path, { hash, mtime: stat?.mtime || 0, size: stat?.size || 0 });
       changed = true;
     }
-    if (changed) this.saveToStorage();
+    if (changed) this.saveHashMapOnlyToStorage();
   }
 
   /**
@@ -319,6 +364,7 @@ export class FileHashManager {
   private loadFromStorage(): boolean {
     try {
       let data = this.plugin.app.loadLocalStorage(this.storageKey) as string | null;
+      let migratedFromLegacy = false;
 
       // 迁移逻辑：如果新键无数据，按由新到旧依次回溯历史键格式
       if (!data) {
@@ -336,16 +382,65 @@ export class FileHashManager {
 
         if (data) {
           dump("FileHashManager: 发现旧版哈希表数据，执行迁移");
-          this.plugin.app.saveLocalStorage(this.storageKey, data);
+          migratedFromLegacy = true;
         } else {
           return false;
         }
       }
 
-      return this.parseAndLoad(data);
+      const ok = this.parseAndLoad(data);
+      if (ok && migratedFromLegacy) {
+        this.saveHashMapOnlyToStorage();
+      }
+      return ok;
     } catch (error) {
       dump("FileHashManager: 从 localStorage 加载失败", error);
       return false;
+    }
+  }
+
+  private parseHashMapData(data: string): { map: Map<string, HashCache>; needsSave: boolean } | null {
+    try {
+      const parsed: unknown = JSON.parse(data);
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        dump("FileHashManager: 哈希表数据格式非法（非对象）");
+        return null;
+      }
+      // 数据迁移逻辑：如果值是字符串，说明是旧版数据，需要重新构建或设为默认值
+      // Data migration: if value is string, it's old version data; need to migrate or default
+      const migratedMap = new Map<string, HashCache>();
+      let needsSave = false;
+
+      for (const [path, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof value === "string") {
+          // 旧版数据：只有哈希。由于缺失 mtime/size，我们将它们设为 0，
+          // 这样下次同步时会重新触发计算并更新为新格式。
+          // Old data: hash only. Set mtime/size to 0 so next sync triggers recalculation and updates to new format.
+          migratedMap.set(path, { hash: value, mtime: 0, size: 0 });
+          needsSave = true;
+        } else if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+          const entry = value as Record<string, unknown>;
+          if (
+            typeof entry.hash !== "string" ||
+            typeof entry.mtime !== "number" ||
+            !Number.isFinite(entry.mtime) ||
+            typeof entry.size !== "number" ||
+            !Number.isFinite(entry.size)
+          ) {
+            dump("FileHashManager: 哈希表条目格式非法", path);
+            return null;
+          }
+          migratedMap.set(path, { hash: entry.hash, mtime: entry.mtime, size: entry.size });
+        } else {
+          dump("FileHashManager: 哈希表条目值类型非法", path);
+          return null;
+        }
+      }
+
+      return { map: migratedMap, needsSave };
+    } catch (error) {
+      dump("FileHashManager: 解析哈希表数据失败", error);
+      return null;
     }
   }
 
@@ -354,39 +449,17 @@ export class FileHashManager {
    * Parse hash map data and load it into this.hashMap, compatible with the old hash-only string format
    */
   private parseAndLoad(data: string): boolean {
-    try {
-      const parsed = JSON.parse(data) as Record<string, unknown>;
-      // 数据迁移逻辑：如果值是字符串，说明是旧版数据，需要重新构建或设为默认值
-      // Data migration: if value is string, it's old version data; need to migrate or default
-      const migratedMap = new Map<string, HashCache>();
-      let needsSave = false;
-
-      for (const [path, value] of Object.entries(parsed)) {
-        if (typeof value === "string") {
-          // 旧版数据：只有哈希。由于缺失 mtime/size，我们将它们设为 0，
-          // 这样下次同步时会重新触发计算并更新为新格式。
-          // Old data: hash only. Set mtime/size to 0 so next sync triggers recalculation and updates to new format.
-          migratedMap.set(path, { hash: value, mtime: 0, size: 0 });
-          needsSave = true;
-        } else {
-          migratedMap.set(path, value as HashCache);
-        }
-      }
-
-      this.hashMap = migratedMap;
-      if (needsSave) this.saveToStorage();
-
-      return true;
-    } catch (error) {
-      dump("FileHashManager: 解析哈希表数据失败", error);
-      return false;
-    }
+    const result = this.parseHashMapData(data);
+    if (!result) return false;
+    this.hashMap = result.map;
+    if (result.needsSave) this.saveHashMapOnlyToStorage();
+    return true;
   }
 
   /**
-   * 保存哈希映射到 localStorage，同时镜像写入文件 (兜底移动端 localStorage 被清除)
+   * 仅保存本地哈希缓存表 (hashMap) 到 localStorage 与文件镜像，绝不触碰 syncHashMap
    */
-  private saveToStorage(): void {
+  private saveHashMapOnlyToStorage(): void {
     let data: string;
     try {
       const obj = Object.fromEntries(this.hashMap);
@@ -406,8 +479,15 @@ export class FileHashManager {
 
     // 即使 localStorage 写入失败 (如配额)，镜像写入也照常进行
     this.mirror.scheduleWrite(data);
+  }
 
-    // 同步保存基准哈希表
+  /**
+   * 保存本地哈希映射及同步基准表到 localStorage，同时镜像写入文件 (兜底移动端 localStorage 被清除)
+   */
+  private saveToStorage(): void {
+    this.isDirty = false;
+    this.debouncedFlush.cancel();
+    this.saveHashMapOnlyToStorage();
     this.saveSyncToStorage();
   }
 
@@ -431,22 +511,20 @@ export class FileHashManager {
   }
 
   /**
-   * 手动重建哈希表
-   * 用于命令面板
-   */
-  /**
-   * 手动重建哈希表
+   * 手动重建哈希表 (先构建临时表，完成后原子替换并持久化，避免中途失败清空已有数据)
    * 用于命令面板
    */
   async rebuildHashMap(): Promise<void> {
     dump("FileHashManager: 手动重建哈希映射");
-    this.clearAll();
-    await this.buildFileHashMap();
-    // 重新扫描完成后，将本地最新计算的哈希复制写入同步基准，作为当前最新的同步对齐基准
-    for (const [path, cache] of this.hashMap.entries()) {
-      this.syncHashMap.set(path, cache.hash);
+    const nextHashMap = new Map<string, HashCache>();
+    await this.buildFileHashMap(nextHashMap, false);
+    const nextSyncMap = new Map<string, string>();
+    for (const [path, cache] of nextHashMap.entries()) {
+      nextSyncMap.set(path, cache.hash);
     }
-    this.saveSyncToStorage();
+    this.hashMap = nextHashMap;
+    this.syncHashMap = nextSyncMap;
+    this.saveToStorage();
   }
 
   /**
@@ -458,11 +536,6 @@ export class FileHashManager {
     this.saveToStorage();
   }
 
-  /**
-   * Bulk-set hashes from a scanned hash map and persist once.
-   * Used to eagerly commit computed hashes during scan, breaking the
-   * Catch-22 where hashes are never persisted because SyncEnd is never received.
-   */
   /**
    * 批量更新扫描得出的哈希值 (仅写入本地缓存以优化性能，绝不更新同步基准表)
    */
@@ -477,34 +550,24 @@ export class FileHashManager {
       }
     }
     if (changed) {
-      // 仅触发本地缓存表的 localStorage 和文件镜像保存
-      let data: string;
-      try {
-        const obj = Object.fromEntries(this.hashMap);
-        data = JSON.stringify(obj);
-      } catch {
-        return;
-      }
-      try {
-        this.plugin.app.saveLocalStorage(this.storageKey, data);
-      } catch {
-        // Ignore storage saving error // 忽略本地存储保存错误
-      }
-      this.mirror.scheduleWrite(data);
+      this.saveHashMapOnlyToStorage();
     }
   }
 
   /**
-   * 清清理已排除文件的哈希
+   * 清理已排除文件的哈希
    * 当同步排除设置变更时调用
    */
   cleanupExcludedHashes(): void {
     let deletedCount = 0;
-    for (const path of this.hashMap.keys()) {
+    const allPaths = new Set<string>([...this.hashMap.keys(), ...this.syncHashMap.keys()]);
+    for (const path of allPaths) {
       if (isPathExcluded(path, this.plugin)) {
-        this.hashMap.delete(path);
-        this.syncHashMap.delete(path);
-        deletedCount++;
+        const removedLocal = this.hashMap.delete(path);
+        const removedSync = this.syncHashMap.delete(path);
+        if (removedLocal || removedSync) {
+          deletedCount++;
+        }
       }
     }
 

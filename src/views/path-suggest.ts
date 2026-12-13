@@ -11,9 +11,10 @@ export interface PathSuggestOptions {
 export class PathSuggest extends AbstractInputSuggest<string> {
   private onSelectCb: (value: string) => void;
   private inputEl: HTMLInputElement | HTMLTextAreaElement;
-  // @ts-ignore
-  public suggestEl: HTMLElement;
   private options: PathSuggestOptions;
+  private cachedScannedPaths: string[] | null = null;
+  private cacheTimestamp = 0;
+  private readonly cacheTtlMs = 5000;
 
   constructor(app: App, inputEl: HTMLInputElement | HTMLTextAreaElement, onSelectCb: (value: string) => void, options: PathSuggestOptions = {}) {
     super(app, inputEl as HTMLInputElement);
@@ -22,10 +23,21 @@ export class PathSuggest extends AbstractInputSuggest<string> {
     this.options = options;
   }
 
-  async getSuggestions(query: string): Promise<string[]> {
+  private getSuggestEl(): HTMLElement | undefined {
+    return (this as unknown as { suggestEl?: HTMLElement }).suggestEl;
+  }
+
+  private isExcludedConfigPath(rawPath: string, normalizedConfigDir: string): boolean {
+    if (!this.options.excludeConfigDir) return false;
+    const normalizedPath = rawPath.replace(/\/$/, "");
+    return normalizedPath === normalizedConfigDir || normalizedPath.startsWith(normalizedConfigDir + "/");
+  }
+
+  async getSuggestions(_query: string): Promise<string[]> {
     // 注入关闭按钮 (主要针对移动端没有 Esc 键的情况)
-    if (this.suggestEl && !this.suggestEl.querySelector(".fns-suggest-close")) {
-      const closeBtn = this.suggestEl.createDiv("fns-suggest-close");
+    const suggestEl = this.getSuggestEl();
+    if (suggestEl && !suggestEl.querySelector(".fns-suggest-close")) {
+      const closeBtn = suggestEl.createDiv("fns-suggest-close");
       setIcon(closeBtn, "x");
       closeBtn.onclick = (e) => {
         e.preventDefault();
@@ -41,7 +53,7 @@ export class PathSuggest extends AbstractInputSuggest<string> {
 
     // 1. 获取常规已加载文件
     const loadedFiles = this.app.vault.getAllLoadedFiles();
-    const configDir = this.app.vault.configDir;
+    const normalizedConfigDir = this.app.vault.configDir.replace(/\/$/, "");
 
     for (const file of loadedFiles) {
       if (file.path === "/" || file.path === "") continue;
@@ -51,11 +63,9 @@ export class PathSuggest extends AbstractInputSuggest<string> {
 
       let displayPath = file.path;
       const folderName = file.name;
-      const normalizedPath = displayPath.replace(/\/$/, "");
-      const normalizedConfigDir = configDir.replace(/\/$/, "");
 
       if (this.options.onlyHidden && !folderName.startsWith(".")) continue;
-      if (this.options.excludeConfigDir && (normalizedPath === normalizedConfigDir || normalizedPath.startsWith(normalizedConfigDir + "/"))) continue;
+      if (this.isExcludedConfigPath(displayPath, normalizedConfigDir)) continue;
 
       if (file instanceof TFolder && !displayPath.endsWith("/")) {
         displayPath += "/";
@@ -66,9 +76,15 @@ export class PathSuggest extends AbstractInputSuggest<string> {
       }
     }
 
-    // 2. 扫描隐藏文件 (以 . 开头的)
+    // 2. 扫描隐藏文件及目录 (使用 5s 内存缓存，避免每次按键递归扫盘)
     try {
-      await this.scanDirectory("", lowerQuery, suggestions);
+      const scannedPaths = await this.getScannedPaths(normalizedConfigDir);
+      for (const candidate of scannedPaths) {
+        if (candidate.toLowerCase().startsWith(lowerQuery)) {
+          suggestions.add(candidate);
+          if (suggestions.size >= 100) break;
+        }
+      }
     } catch (e) {
       dumpError("FNS: PathSuggest scan error", e);
     }
@@ -84,49 +100,53 @@ export class PathSuggest extends AbstractInputSuggest<string> {
       .slice(0, 50);
   }
 
-  private async scanDirectory(path: string, query: string, suggestions: Set<string>, depth: number = 0) {
-    if (depth > 5) return;
+  private async getScannedPaths(normalizedConfigDir: string): Promise<string[]> {
+    const now = Date.now();
+    if (this.cachedScannedPaths !== null && now - this.cacheTimestamp < this.cacheTtlMs) {
+      return this.cachedScannedPaths;
+    }
+
+    const collected: Set<string> = new Set();
+    await this.scanDirectory("", normalizedConfigDir, collected, 0);
+    this.cachedScannedPaths = Array.from(collected);
+    this.cacheTimestamp = Date.now();
+    return this.cachedScannedPaths;
+  }
+
+  private async scanDirectory(path: string, normalizedConfigDir: string, collected: Set<string>, depth: number = 0) {
+    if (depth > 5 || collected.size >= 500) return;
 
     const result = await this.app.vault.adapter.list(path);
-    const configDir = this.app.vault.configDir;
 
     // 处理文件
     if (!this.options.onlyFolders) {
       for (const filePath of result.files) {
         const fileName = filePath.split("/").pop() || "";
         if (this.options.onlyHidden && !fileName.startsWith(".")) continue;
-        if (this.options.excludeConfigDir && filePath === configDir) continue;
+        if (this.isExcludedConfigPath(filePath, normalizedConfigDir)) continue;
 
-        if (filePath.toLowerCase().startsWith(query)) {
-          suggestions.add(filePath);
-        }
-        if (suggestions.size >= 100) return;
+        collected.add(filePath);
+        if (collected.size >= 500) return;
       }
     }
 
     // 处理并递归目录
     for (const dirPath of result.folders) {
-      const folderName = dirPath.split("/").pop() || "";
+      if (this.isExcludedConfigPath(dirPath, normalizedConfigDir)) continue;
 
+      const folderName = dirPath.split("/").pop() || "";
       let displayPath = dirPath;
       if (!displayPath.endsWith("/")) {
         displayPath += "/";
       }
 
-      let shouldAdd = true;
-      const normalizedDirPath = dirPath.replace(/\/$/, "");
-      const normalizedConfigDir = configDir.replace(/\/$/, "");
-
-      if (this.options.onlyHidden && !folderName.startsWith(".")) shouldAdd = false;
-      if (this.options.excludeConfigDir && (normalizedDirPath === normalizedConfigDir || normalizedDirPath.startsWith(normalizedConfigDir + "/"))) shouldAdd = false;
-
-      if (shouldAdd && displayPath.toLowerCase().startsWith(query)) {
-        suggestions.add(displayPath);
+      if (!this.options.onlyHidden || folderName.startsWith(".")) {
+        collected.add(displayPath);
       }
-      if (suggestions.size >= 100) return;
+      if (collected.size >= 500) return;
 
-      if (folderName.startsWith(".") || dirPath.toLowerCase().includes(query) || depth < 2) {
-          await this.scanDirectory(dirPath, query, suggestions, depth + 1);
+      if (folderName.startsWith(".") || depth < 2) {
+        await this.scanDirectory(dirPath, normalizedConfigDir, collected, depth + 1);
       }
     }
   }
@@ -145,12 +165,7 @@ export class PathSuggest extends AbstractInputSuggest<string> {
   selectSuggestion(value: string): void {
     this.inputEl.value = value;
     this.onSelectCb(value);
-    this.inputEl.dispatchEvent(new Event("input", { bubbles: true }));
-    this.inputEl.dispatchEvent(new Event("change", { bubbles: true }));
-    this.inputEl.focus();
-    window.setTimeout(() => {
-      this.close();
-    }, 50);
+    this.close();
   }
 
   public onKeyDown(event: KeyboardEvent) {
@@ -160,11 +175,15 @@ export class PathSuggest extends AbstractInputSuggest<string> {
       return;
     }
 
-    (Object.getPrototypeOf(PathSuggest.prototype) as { onKeyDown: (e: KeyboardEvent) => void }).onKeyDown.call(this, event);
+    const parentProto = Object.getPrototypeOf(PathSuggest.prototype) as { onKeyDown?: (e: KeyboardEvent) => void } | null;
+    if (parentProto && typeof parentProto.onKeyDown === "function") {
+      parentProto.onKeyDown.call(this, event);
+    }
 
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       window.setTimeout(() => {
-        const activeItem = activeDocument.querySelector(".suggestion-item.mod-active");
+        const container = this.getSuggestEl() ?? activeDocument;
+        const activeItem = container.querySelector(".suggestion-item.is-selected");
         if (activeItem) {
           const val = activeItem.textContent;
           if (val) {

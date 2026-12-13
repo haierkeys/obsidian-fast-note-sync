@@ -2,7 +2,7 @@
 
 import { setIcon } from 'obsidian';
 import type FastSync from '../../main';
-import { $ } from '../../i18n/lang';
+import { $, getLocale } from '../../i18n/lang';
 
 /**
  * Manages the status bar progress indicator.
@@ -80,8 +80,30 @@ export class StatusBarManager {
   unload(): void {
     if (this.statusBarItem) {
       this.statusBarItem.remove();
-      this.statusBarItem = null;
     }
+    this.statusBarItem = null;
+    this.statusBarPhaseLabel = null;
+    this.statusBarProgressBar = null;
+    this.statusBarFill = null;
+    this.statusBarPct = null;
+    this.statusBarCheck = null;
+    this.statusBarFailedBadge = null;
+  }
+
+  private localizeProgressDetail(detail: string): string {
+    if (!detail) return "";
+    const locale = (getLocale() || "en").toLowerCase().replace(/_/g, "-");
+    if (locale === "zh" || locale === "zh-cn" || locale === "zh-sg") {
+      return detail;
+    }
+    return detail
+      .replace(/哈希计算:/g, `${$("ui.status.syncing")}:`)
+      .replace(/文件夹/g, $("ui.log.category_folder"))
+      .replace(/笔记/g, $("ui.log.category_note"))
+      .replace(/文件/g, $("ui.log.category_attachment"))
+      .replace(/配置/g, $("ui.log.category_config"))
+      .replace(/发送中/g, $("ui.log.type_send"))
+      .replace(/页码/g, "#");
   }
 
   /**
@@ -110,6 +132,9 @@ export class StatusBarManager {
       this.statusBarFailedBadge.removeAttribute("title");
       if (this.statusBarItem) {
         this.statusBarItem.removeAttribute("aria-label");
+        if (!this.statusBarItem.hasClass("fns-status-bar-progress")) {
+          this.statusBarItem.addClass("fns-hidden");
+        }
       }
     }
   }
@@ -156,7 +181,8 @@ export class StatusBarManager {
       this.statusBarPct.setText(`${pct}%`);
     }
 
-    this.statusBarItem.setAttribute("aria-label", detail || `Syncing ${pct}%`);
+    const localizedDetail = this.localizeProgressDetail(detail);
+    this.statusBarItem.setAttribute("aria-label", localizedDetail || `${$("ui.status.syncing")} ${pct}%`);
 
     if (pct === 100) {
       this.showCompleted();
@@ -209,7 +235,11 @@ export class StatusBarManager {
         if (this.statusBarProgressBar) this.statusBarProgressBar.addClass("fns-hidden");
         if (this.statusBarPhaseLabel) this.statusBarPhaseLabel.addClass("fns-hidden");
 
-        const isCompleted = text.includes("完成") || text.toLowerCase().includes("complete");
+        const isCompleted = text === $("ui.status.completed")
+          || text.includes("完成")
+          || text.includes("完了")
+          || text.includes("완료")
+          || text.toLowerCase().includes("complete");
         if (isCompleted) {
           if (this.statusBarCheck) this.statusBarCheck.removeClass("fns-hidden");
         } else {
@@ -269,6 +299,6 @@ export class StatusBarManager {
   showFailed(): void {
     if (this.statusBarProgressBar) this.statusBarProgressBar.addClass("fns-hidden");
     if (this.statusBarCheck) this.statusBarCheck.addClass("fns-hidden");
-    if (this.statusBarPct) this.statusBarPct.setText("同步失败");
+    if (this.statusBarPct) this.statusBarPct.setText($("ui.status.failed"));
   }
 }

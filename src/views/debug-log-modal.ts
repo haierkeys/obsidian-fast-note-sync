@@ -35,9 +35,11 @@ export class DebugLogModal extends Modal {
         new Setting(contentEl)
             .addButton(btn => btn
                 .setButtonText($("ui.log.copy_all"))
-                .onClick(async () => {
+                .onClick(() => {
                     const logs = DebugLogManager.getInstance().getLogs().join("\n");
-                    await navigator.clipboard.writeText(logs);
+                    void navigator.clipboard.writeText(logs).catch((err) => {
+                        console.error("Failed to copy debug logs:", err);
+                    });
                 })
             )
             .addButton(btn => btn

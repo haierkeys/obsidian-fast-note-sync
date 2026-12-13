@@ -18,6 +18,9 @@ export class RuleEditor {
   private pathSuggestOptions: PathSuggestOptions;
   private saveTimer: number | null = null;
   private lastSavedJson: string = "";
+  private suggests: PathSuggest[] = [];
+  private hasRenderedOnce: boolean = false;
+  private preventFocusTimers: number[] = [];
 
   constructor(
     containerEl: HTMLElement,
@@ -36,7 +39,7 @@ export class RuleEditor {
     this.app = app;
     this.title = title;
     this.description = description;
-    this.rules = [...rules];
+    this.rules = rules.map((r) => ({ ...r }));
     this.onSave = onSave;
     this.showCaseSensitive = showCaseSensitive;
     this.addButtonText = addButtonText || $("ui.button.add_rule") || "Add Rule";
@@ -56,14 +59,34 @@ export class RuleEditor {
       .map((r: SyncRule) => ({ ...r }));
   }
 
+  private closeSuggests(): void {
+    for (const suggest of this.suggests) {
+      try {
+        suggest.close();
+      } catch {
+        // Ignore close error on detached suggest
+      }
+    }
+    this.suggests = [];
+  }
+
+  private clearPreventFocusTimers(): void {
+    for (const id of this.preventFocusTimers) {
+      window.clearTimeout(id);
+    }
+    this.preventFocusTimers = [];
+  }
+
   render() {
+    this.closeSuggests();
     const { containerEl } = this;
     containerEl.empty();
     containerEl.addClass("fns-rule-editor");
 
     if (this.description) {
       const descEl = containerEl.createDiv("fns-rule-editor-desc");
-      void MarkdownRenderer.render(this.app, this.description, descEl, "", this.component);
+      const finalDesc = this.description.replace(/\$\{configDir\}/g, this.app.vault.configDir);
+      void MarkdownRenderer.render(this.app, finalDesc, descEl, "", this.component);
     }
 
     if (this.rules.length > 0) {
@@ -123,7 +146,7 @@ export class RuleEditor {
           if (e.key === "Enter") {
             // 如果建议菜单没打开，才执行失去焦点逻辑 / Only execute blur logic if the suggestion menu is not open
             const suggestContainer = activeDocument.querySelector(".suggestion-container");
-            const isSuggestVisible = suggestContainer && (suggestContainer as HTMLElement).style.display !== "none";
+            const isSuggestVisible = suggestContainer instanceof HTMLElement && getComputedStyle(suggestContainer).display !== "none";
             
             if (!isSuggestVisible) {
               e.preventDefault();
@@ -136,11 +159,12 @@ export class RuleEditor {
         window.setTimeout(() => updateHeight(inputEl, false), 50);
 
         if (this.usePathSuggest) {
-          new PathSuggest(this.app, inputEl, (val) => {
+          const suggest = new PathSuggest(this.app, inputEl, (val) => {
             this.rules[index].pattern = val;
             updateHeight(inputEl, true);
             this.save(true); // 补全选择后立即保存比较好 / Better to save immediately after completion selection
           }, this.pathSuggestOptions);
+          this.suggests.push(suggest);
         }
 
         // 大小写敏感开关 (Aa) / Case sensitive toggle (Aa)
@@ -182,18 +206,21 @@ export class RuleEditor {
       this.render();
     };
 
-    // 确保打开时不自动聚焦输入框，防止移动端键盘弹出 / Ensure no auto-focus on opening to prevent mobile keyboard from popping up
-    const preventAutoFocus = () => {
-      const activeEl = activeDocument.activeElement;
-      if ((activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement) && containerEl.contains(activeEl)) {
-        (activeEl as HTMLElement).blur();
-      }
-    };
-    
-    preventAutoFocus();
-    // 延迟执行一次，捕获某些组件初始化后的自动聚焦行为 / Execute once with delay to catch auto-focus behavior after some components initialize
-    window.setTimeout(preventAutoFocus, 50);
-    window.setTimeout(preventAutoFocus, 150);
+    // 仅在首次打开渲染时阻止自动聚焦，防止移动端键盘弹出；后续点击添加/删除规则不抢焦点
+    // Only prevent auto-focus on initial render (not after Add Rule / Delete)
+    if (!this.hasRenderedOnce) {
+      this.hasRenderedOnce = true;
+      const preventAutoFocus = () => {
+        const activeEl = activeDocument.activeElement;
+        if ((activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement) && containerEl.contains(activeEl)) {
+          activeEl.blur();
+        }
+      };
+
+      preventAutoFocus();
+      this.preventFocusTimers.push(window.setTimeout(preventAutoFocus, 50));
+      this.preventFocusTimers.push(window.setTimeout(preventAutoFocus, 150));
+    }
   }
 
   private save(immediate: boolean = false) {
@@ -228,6 +255,13 @@ export class RuleEditor {
   }
   
   unload() {
+    if (this.saveTimer !== null) {
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+      this.save(true);
+    }
+    this.clearPreventFocusTimers();
+    this.closeSuggests();
     this.component.unload();
   }
 }

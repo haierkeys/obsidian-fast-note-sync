@@ -3,10 +3,6 @@ import { TFolder } from "obsidian";
 import { dump, isFolderSyncPathExcluded, debounce, LocalStateFileMirror } from "../utils/helpers";
 import type FastSync from "../../main";
 
-// 对账延迟：初始化后等待若干秒再比对，避开插件刚加载时的启动开销高峰
-// Reconciliation delay: wait a few seconds after init to avoid the plugin's startup load spike
-const RECONCILE_DELAY_MS = 5000;
-
 
 /**
  * 文件夹快照管理器
@@ -21,7 +17,7 @@ export class FolderSnapshotManager {
     // 脏标记 + 防抖落盘：高频单条写入（下载/Ack 路径）不再逐条同步整表 JSON.stringify，
     // 避免高频写 localStorage 阻塞主线程导致界面白屏
     private isDirty: boolean = false;
-    private debouncedFlush: () => void;
+    private debouncedFlush: (() => void) & { cancel: () => void };
     // 文件镜像：localStorage 被移动端系统清除后的兜底恢复
     private mirror: LocalStateFileMirror;
 
@@ -46,6 +42,7 @@ export class FolderSnapshotManager {
      * 立即将脏数据落盘（用于同步结束、插件卸载等需要保证持久化的时机）
      */
     flush(): void {
+        this.debouncedFlush.cancel();
         if (this.isDirty) {
             this.isDirty = false;
             this.saveToStorage();
@@ -55,20 +52,20 @@ export class FolderSnapshotManager {
     }
 
     /**
+     * 停止所有待执行定时器并强制落盘（用于插件卸载）
+     */
+    stop(): void {
+        this.debouncedFlush.cancel();
+        this.flush();
+    }
+
+    /**
      * 初始化快照表
      */
     async initialize(): Promise<void> {
         const loaded = this.loadFromStorage();
         if (loaded) {
             this.isInitialized = true;
-            // 采用了持久化快照，其内容可能因外部工具改动目录而漂移（新增/删除文件夹后从未与
-            // 真实 vault 对账过）。安排一次轻量后台对账去修正，buildSnapshot 分支是刚从 vault
-            // 现状构建的，天然一致，无需对账。
-            // Adopted a persisted snapshot, which may have drifted if external tools changed
-            // folders (it's never been reconciled against the real vault). Schedule a lightweight
-            // background reconciliation to fix it; the buildSnapshot branch is freshly built from
-            // vault state and is inherently consistent, so it doesn't need reconciliation.
-            this.scheduleReconciliation();
             return;
         }
 
@@ -78,8 +75,6 @@ export class FolderSnapshotManager {
             dump("FolderSnapshotManager: 从文件镜像恢复快照");
             this.saveToStorage();
             this.isInitialized = true;
-            // 镜像恢复的数据同样可能漂移，与 localStorage 命中分支一样安排对账
-            this.scheduleReconciliation();
             return;
         }
 
@@ -88,24 +83,11 @@ export class FolderSnapshotManager {
     }
 
     /**
-     * 安排一次轻量后台对账 / Schedule a lightweight background reconciliation
-     */
-    private scheduleReconciliation(): void {
-        window.setTimeout(() => {
-            this.reconcileWithVault();
-        }, RECONCILE_DELAY_MS);
-    }
-
-    /**
      * 比对当前 vault 的文件夹集合与快照 key 集合的差集，修正漂移：
      * 本地新增但快照缺失的文件夹补进去，快照里有但本地已消失的文件夹删掉。
-     * 批量更新内存 Map 后走一次 flush 落盘，不逐条触发防抖写入。
-     * Diff the current vault's folder set against the snapshot's key set and correct drift:
-     * add folders present locally but missing from the snapshot, remove snapshot entries whose
-     * local folder is gone. Batches the in-memory Map update then flushes once, instead of
-     * triggering the debounced write per item.
+     * 仅在同步完成后由外部显式调用，避免在首次同步前提前清除离线删除的文件夹记录。
      */
-    private reconcileWithVault(): void {
+    reconcileWithVault(): void {
         try {
             const files = this.plugin.app.vault.getAllLoadedFiles();
             const vaultFolderPaths = new Set<string>();
@@ -228,11 +210,20 @@ export class FolderSnapshotManager {
     }
 
     /**
+     * 清理所有快照内容
+     */
+    clearAll(): void {
+        this.snapshotMap.clear();
+        this.saveToStorage();
+    }
+
+    /**
      * 从 localStorage 加载快照
      */
     private loadFromStorage(): boolean {
         try {
             let data = this.plugin.app.loadLocalStorage(this.storageKey) as string | null;
+            let migratedFromLegacy = false;
 
             // 迁移逻辑：如果新键无数据，按由新到旧依次回溯历史键格式
             if (!data) {
@@ -250,12 +241,16 @@ export class FolderSnapshotManager {
 
                 if (data) {
                     dump("FolderSnapshotManager: 发现旧版快照数据，执行迁移");
-                    this.plugin.app.saveLocalStorage(this.storageKey, data);
+                    migratedFromLegacy = true;
                 } else {
                     return false;
                 }
             }
-            return this.parseAndLoad(data);
+            const ok = this.parseAndLoad(data);
+            if (ok && migratedFromLegacy) {
+                this.saveToStorage();
+            }
+            return ok;
         } catch (error) {
             dump("FolderSnapshotManager: 加载快照失败", error);
             return false;
@@ -267,10 +262,23 @@ export class FolderSnapshotManager {
      */
     private parseAndLoad(data: string): boolean {
         try {
-            const parsed = JSON.parse(data) as Record<string, number>;
-            this.snapshotMap = new Map(
-                Object.entries(parsed).map(([key, value]) => [key, Number(value)])
-            );
+            const parsed: unknown = JSON.parse(data);
+            if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+                dump("FolderSnapshotManager: 快照数据格式非法（非对象）");
+                return false;
+            }
+            const nextMap = new Map<string, number>();
+            for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+                const num = typeof value === "number"
+                    ? value
+                    : (typeof value === "string" && value.trim() !== "" ? Number(value) : NaN);
+                if (!Number.isFinite(num)) {
+                    dump("FolderSnapshotManager: 快照条目格式非法", key);
+                    return false;
+                }
+                nextMap.set(key, num);
+            }
+            this.snapshotMap = nextMap;
             return true;
         } catch (error) {
             dump("FolderSnapshotManager: 解析快照数据失败", error);
@@ -282,6 +290,8 @@ export class FolderSnapshotManager {
      * 保存快照到 localStorage，同时镜像写入文件 (兜底移动端 localStorage 被清除)
      */
     private saveToStorage(): void {
+        this.isDirty = false;
+        this.debouncedFlush.cancel();
         let data: string;
         try {
             const obj = Object.fromEntries(this.snapshotMap);

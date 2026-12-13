@@ -1,4 +1,6 @@
-import { hashContent, dump, SyncRule } from "../utils/helpers";
+import { EventRef } from "obsidian";
+
+import { hashContent, dump, dumpError, SyncRule } from "../utils/helpers";
 import { configModify } from "../sync/operator_config";
 import type FastSync from "../../main";
 
@@ -17,6 +19,7 @@ export class LocalStorageManager {
     private lastMtimes: Map<string, number> = new Map();
     private watchTimer: number | null = null;
     private storageHandler: ((event: StorageEvent) => void) | null = null;
+    private leafChangeRef: EventRef | null = null;
 
     /**
      * 底层读原子操作
@@ -24,51 +27,54 @@ export class LocalStorageManager {
     private read(key: string): string | null {
         return this.plugin.app.loadLocalStorage(key) as string | null;
     }
-    
 
     private write(key: string, value: string | null): void {
-        this.plugin.app.saveLocalStorage(key, value);
+        try {
+            this.plugin.app.saveLocalStorage(key, value);
+        } catch (error) {
+            dumpError(`[LocalStorageManager] Failed to save localStorage key "${key}":`, error);
+        }
     }
 
     private getInternalKey(field: string): string {
         // Obsidian 的 loadLocalStorage/saveLocalStorage 已按 vault(appId) 隔离，无需再叠加 vault 显示名做前缀。
         // 旧实现用 `fns-${vaultName}-${field}`：vault 一旦被改名（iCloud 手机端同步冲突会把库文件夹改成 "Vault 1" 等，
         // 非常常见），新 key 读不到旧值 → api/token/vault 被判为空 → 又被回存覆盖，同步配置永久丢失。
-        // 改用与 vault 名无关的稳定 key，配合 getMetadata 的历史键迁移逻辑找回旧数据。
+        // 改用与 vault 名无关的稳定 key，配合 readWithLegacyFallback 的历史键迁移逻辑找回旧数据。
         return `fns-${field}`;
     }
 
-    getMetadata(field: 'lastNoteSyncTime' | 'lastFileSyncTime' | 'lastConfigSyncTime' | 'lastFolderSyncTime' | 'lastSyncSuccessTime' | 'clientName' | 'isInitSync' | 'serverVersion' | 'serverChangelog' | 'serverVersionIsNew' | 'serverVersionNewName' | 'serverVersionNewLink' | 'serverVersionNewChangelogContent' | 'serverVersionChangelogContent' | 'pluginVersionIsNew' | 'pluginVersionNewName' | 'pluginVersionNewLink' | 'pluginVersionNewChangelogContent' | 'pluginVersionChangelogContent' | 'internalExcludes' | 'apiToken' | 'apiUrl' | 'vault' | 'autoRedirectEnabled' | 'wsPreProbeEnabled' | 'serverVersionHistory' | 'pluginVersionHistory'): unknown {
+    /**
+     * 读取内部键；新键不存在时依次回溯绑定库名的历史键并自动迁移到新键
+     */
+    private readWithLegacyFallback(field: string): string | null {
         const newKey = this.getInternalKey(field);
-        let value = this.read(newKey);
+        const value = this.read(newKey);
+        if (value !== null) return value;
 
-        // 迁移逻辑：新 key 读不到时，依次回溯历史格式的键，命中即迁移到新的稳定 key
-        if (value === null) {
-            const vaultName = this.plugin.app.vault.getName();
-            const remoteVault = this.plugin.settings.vault;
-            // 按由新到旧的顺序尝试历史键格式
-            const legacyKeys = [
-                `fns-${vaultName}-${field}`,                // 上一版：绑定本地库名
-                `fast-note-sync-${vaultName}-${field}`,     // 更早版：绑定本地库名
-            ];
-            // 若设置里存有与当前不同的远端库名，再补上远端库名格式（应对早期改名场景）
-            if (remoteVault && remoteVault !== vaultName) {
-                legacyKeys.push(`fns-${remoteVault}-${field}`);
-                legacyKeys.push(`fast-note-sync-${remoteVault}-${field}`);
-            }
+        const vaultName = this.plugin.app.vault.getName();
+        const remoteVault = this.plugin.settings?.vault;
+        const legacyKeys = [
+            `fns-${vaultName}-${field}`,
+            `fast-note-sync-${vaultName}-${field}`,
+        ];
+        if (remoteVault && remoteVault !== vaultName) {
+            legacyKeys.push(`fns-${remoteVault}-${field}`);
+            legacyKeys.push(`fast-note-sync-${remoteVault}-${field}`);
+        }
 
-            let oldValue: string | null = null;
-            for (const legacyKey of legacyKeys) {
-                oldValue = this.read(legacyKey);
-                if (oldValue !== null) break;
-            }
-
+        for (const legacyKey of legacyKeys) {
+            const oldValue = this.read(legacyKey);
             if (oldValue !== null) {
-                value = oldValue;
-                // 自动同步到新键
-                this.write(newKey, value);
+                this.write(newKey, oldValue);
+                return oldValue;
             }
         }
+        return null;
+    }
+
+    getMetadata(field: 'lastNoteSyncTime' | 'lastFileSyncTime' | 'lastConfigSyncTime' | 'lastFolderSyncTime' | 'lastSyncSuccessTime' | 'clientName' | 'isInitSync' | 'serverVersion' | 'serverChangelog' | 'serverVersionIsNew' | 'serverVersionNewName' | 'serverVersionNewLink' | 'serverVersionNewChangelogContent' | 'serverVersionChangelogContent' | 'pluginVersionIsNew' | 'pluginVersionNewName' | 'pluginVersionNewLink' | 'pluginVersionNewChangelogContent' | 'pluginVersionChangelogContent' | 'internalExcludes' | 'apiToken' | 'apiUrl' | 'vault' | 'autoRedirectEnabled' | 'wsPreProbeEnabled' | 'serverVersionHistory' | 'pluginVersionHistory'): unknown {
+        const value = this.readWithLegacyFallback(field);
         if (field.endsWith('Time')) {
             return value ? Number(value) : 0;
         }
@@ -127,10 +133,19 @@ export class LocalStorageManager {
      */
     loadPending(field: 'pendingNoteModifies' | 'pendingUploadHashes' | 'pendingConfigModifies'): Map<string, string> {
         try {
-            const raw = this.read(this.getInternalKey(field));
+            const raw = this.readWithLegacyFallback(field);
             if (!raw) return new Map();
-            const obj = JSON.parse(raw) as Record<string, string>;
-            return new Map(Object.entries(obj));
+            const parsed: unknown = JSON.parse(raw);
+            if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+                return new Map();
+            }
+            const result = new Map<string, string>();
+            for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+                if (typeof v === "string") {
+                    result.set(k, v);
+                }
+            }
+            return result;
         } catch (e) {
             dump(`[LocalStorageManager] Failed to load pending ${field}:`, e);
             return new Map();
@@ -143,7 +158,7 @@ export class LocalStorageManager {
      */
     clearPending(field: 'pendingNoteModifies' | 'pendingUploadHashes' | 'pendingConfigModifies'): void {
         const key = this.getInternalKey(field);
-        this.plugin.app.saveLocalStorage(key, null);
+        this.write(key, null);
     }
 
     /**
@@ -183,18 +198,32 @@ export class LocalStorageManager {
         });
 
         // 2. 注册活动笔记切换事件 (Check when switching notes)
-        this.plugin.registerEvent(
-            this.plugin.app.workspace.on("active-leaf-change", () => {
-                void this.checkChanges();
-            })
-        );
+        if (this.leafChangeRef) {
+            this.plugin.app.workspace.offref(this.leafChangeRef);
+            this.leafChangeRef = null;
+        }
+        this.leafChangeRef = this.plugin.app.workspace.on("active-leaf-change", () => {
+            void this.checkChanges();
+        });
+        this.plugin.registerEvent(this.leafChangeRef);
 
         // 3. 监听跨窗口/标签页的 localStorage 变更 (Listen for cross-tab changes)
         if (this.storageHandler) {
             window.removeEventListener("storage", this.storageHandler);
         }
+        const appWithId = this.plugin.app as { appId?: string };
         this.storageHandler = (e) => {
-            if (e.key && this.getKeys().includes(e.key)) {
+            if (!e.key) return;
+            const watchedKeys = this.getKeys();
+            const appId = appWithId.appId;
+            const eventKey = e.key;
+            const matched = watchedKeys.some(
+                (key) =>
+                    eventKey === key ||
+                    (appId ? eventKey === `${appId}-${key}` : false) ||
+                    eventKey.endsWith(`-${key}`)
+            );
+            if (matched) {
                 void this.checkChanges();
             }
         };
@@ -205,9 +234,13 @@ export class LocalStorageManager {
     }
 
     /**
-     * 停止定时检查 (Cleanup handled by plugin.registerEvent)
+     * 停止定时检查
      */
     stopWatch() {
+        if (this.leafChangeRef) {
+            this.plugin.app.workspace.offref(this.leafChangeRef);
+            this.leafChangeRef = null;
+        }
         if (this.storageHandler) {
             window.removeEventListener("storage", this.storageHandler);
             this.storageHandler = null;
@@ -281,18 +314,28 @@ export class LocalStorageManager {
      */
     private loadState() {
         try {
-            const stored = this.read(this.getInternalKey("local-storage-state"));
+            const stored = this.readWithLegacyFallback("local-storage-state");
             if (stored) {
-                const state = JSON.parse(stored) as { hashes?: Record<string, string>; mtimes?: Record<string, number> };
-                if (state.hashes) this.lastHashes = new Map(Object.entries(state.hashes));
-                if (state.mtimes) this.lastMtimes = new Map(Object.entries(state.mtimes));
-                dump("[LocalStorageManager] State loaded from storage.");
+                const parsed: unknown = JSON.parse(stored);
+                if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+                    const state = parsed as { hashes?: Record<string, string>; mtimes?: Record<string, number> };
+                    if (state.hashes && typeof state.hashes === "object" && !Array.isArray(state.hashes)) {
+                        this.lastHashes = new Map(Object.entries(state.hashes));
+                    }
+                    if (state.mtimes && typeof state.mtimes === "object" && !Array.isArray(state.mtimes)) {
+                        this.lastMtimes = new Map(Object.entries(state.mtimes));
+                    }
+                    dump("[LocalStorageManager] State loaded from storage.");
+                }
             } else {
                 // 兼容旧版
-                const oldHashes = this.read(this.getInternalKey("local-storage-hashes"));
+                const oldHashes = this.readWithLegacyFallback("local-storage-hashes");
                 if (oldHashes) {
-                    this.lastHashes = new Map(Object.entries(JSON.parse(oldHashes) as Record<string, string>));
-                    dump("[LocalStorageManager] Old hashes loaded.");
+                    const parsed: unknown = JSON.parse(oldHashes);
+                    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+                        this.lastHashes = new Map(Object.entries(parsed as Record<string, string>));
+                        dump("[LocalStorageManager] Old hashes loaded.");
+                    }
                 } else {
                     dump("[LocalStorageManager] No stored state found.");
                 }

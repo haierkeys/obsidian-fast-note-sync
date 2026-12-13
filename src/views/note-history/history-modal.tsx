@@ -24,6 +24,10 @@ export class NoteHistoryModal extends Modal {
         iconSpan.createSpan({ text: ` ${$("ui.history.title")}：` });
         titleEl.createSpan({ text: this.filePath, cls: "title-path" });
 
+        if (this.root) {
+            this.root.unmount();
+            this.root = null;
+        }
         this.root = createRoot(contentEl);
         this.root.render(
             <HistoryView plugin={this.plugin} filePath={this.filePath} />
@@ -33,6 +37,7 @@ export class NoteHistoryModal extends Modal {
     onClose() {
         if (this.root) {
             this.root.unmount();
+            this.root = null;
         }
         this.contentEl.empty();
     }

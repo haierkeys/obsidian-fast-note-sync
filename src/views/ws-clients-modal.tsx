@@ -41,6 +41,7 @@ export class WSClientsModal extends Modal {
 const WSClientsView = ({ plugin }: { plugin: FastSync }) => {
     const [clients, setClients] = React.useState<WSClient[]>([]);
     const [isLoading, setIsLoading] = React.useState(true);
+    const [isAuth, setIsAuth] = React.useState<boolean>(!!plugin.websocket?.isAuth);
     const isMounted = React.useRef(true);
 
     React.useEffect(() => {
@@ -50,10 +51,21 @@ const WSClientsView = ({ plugin }: { plugin: FastSync }) => {
         };
     }, []);
 
-    const isAuth = plugin.websocket?.isAuth;
+    React.useEffect(() => {
+        const listener = () => {
+            if (isMounted.current) {
+                setIsAuth(!!plugin.websocket?.isAuth);
+            }
+        };
+        plugin.websocket?.addStatusListener(listener);
+        return () => {
+            plugin.websocket?.removeStatusListener(listener);
+        };
+    }, [plugin.websocket]);
 
-    const loadClients = async () => {
+    const loadClients = React.useCallback(async () => {
         if (!isAuth) {
+            setClients([]);
             setIsLoading(false);
             return;
         }
@@ -69,11 +81,11 @@ const WSClientsView = ({ plugin }: { plugin: FastSync }) => {
                 setIsLoading(false);
             }
         }
-    };
+    }, [isAuth, plugin.api]);
 
     React.useEffect(() => {
         void loadClients();
-    }, []);
+    }, [loadClients]);
 
     return (
         <div className="fns-ws-clients-view">
@@ -121,8 +133,8 @@ const WSClientsView = ({ plugin }: { plugin: FastSync }) => {
                         )}
                     </div>
                 ) : (
-                    clients.map((client) => (
-                        <div key={client.traceId} className="fns-ws-clients-item">
+                    clients.map((client, idx) => (
+                        <div key={`${client.traceId || client.uid || "c"}-${client.remoteAddr || ""}-${idx}`} className="fns-ws-clients-item">
                             <div className="fns-ws-clients-item-top">
                                 <div className="fns-ws-clients-item-main">
                                     <div className="fns-ws-clients-item-icon-wrapper">

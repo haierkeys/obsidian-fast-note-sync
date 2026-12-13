@@ -21,6 +21,7 @@ export class SsoImportModal extends Modal {
     private onConfirm: () => void;
     private isHighRisk: boolean;
     private isTokenVisible: boolean = false;
+    private decided: boolean = false;
 
     constructor(app: App, data: SsoImportData, onConfirm: () => void, isHighRisk = true) {
         super(app);
@@ -29,7 +30,26 @@ export class SsoImportModal extends Modal {
         this.isHighRisk = isHighRisk;
     }
 
+    private confirmOnce(): void {
+        if (this.decided) return;
+        this.decided = true;
+        this.close();
+        this.onConfirm();
+    }
+
     onOpen() {
+        // Esc 关闭；高危不绑 Enter（防误按）/ Esc closes; high-risk ignores Enter to prevent accidents
+        this.scope.register([], "Escape", () => {
+            this.close();
+            return false;
+        });
+        if (!this.isHighRisk) {
+            this.scope.register([], "Enter", (evt) => {
+                evt.preventDefault();
+                this.confirmOnce();
+                return false;
+            });
+        }
         this.render();
     }
 
@@ -161,24 +181,13 @@ export class SsoImportModal extends Modal {
         const confirmBtn = new ButtonComponent(actions)
             .setButtonText($("ui.button.confirm") || "确认")
             .onClick(() => {
-                this.close();
-                this.onConfirm();
+                this.confirmOnce();
             });
         confirmBtn.buttonEl.addClass("fns-sso-btn");
         if (this.isHighRisk) {
             confirmBtn.buttonEl.addClass("fns-sso-btn-confirm--warning");
         } else {
             confirmBtn.buttonEl.addClass("fns-sso-btn-confirm--safe");
-        }
-
-        // Esc 关闭；高危不绑 Enter（防误按）/ Esc closes; high-risk ignores Enter to prevent accidents
-        this.scope.register([], "Escape", () => this.close());
-        if (!this.isHighRisk) {
-            this.scope.register([], "Enter", (evt) => {
-                evt.preventDefault();
-                this.close();
-                this.onConfirm();
-            });
         }
     }
 

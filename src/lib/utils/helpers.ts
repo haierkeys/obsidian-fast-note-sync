@@ -73,13 +73,13 @@ export const getFileName = function (path: string, includeExt: boolean = true): 
 export const getDirName = function (path: string): string {
   // 1. 统一将 Windows 分隔符 \ 替换为 /，方便统一处理
   // 2. 找到最后一个斜杠的位置
-  const lastSlashIndex = path.replace(/\\/g, "/").lastIndexOf("/")
+  const normalized = path.replace(/\\/g, "/")
+  const lastSlashIndex = normalized.lastIndexOf("/")
 
   // 如果找不到斜杠，说明路径只包含文件名（在当前目录下），返回空字符串
   if (lastSlashIndex === -1) return ""
 
-  const parts = path.split("/")
-  return parts[0] || ""
+  return normalized.substring(0, lastSlashIndex)
 }
 
 /**
@@ -115,10 +115,56 @@ export const sanitizePath = function (path: string): string {
 }
 
 /**
- * 正则表达式缓存，避免重复编译
- * Regex cache to avoid redundant compilation
+ * 正则表达式缓存，避免重复编译 (带容量上限防止内存无限增长)
+ * Regex cache to avoid redundant compilation (bounded to prevent unbounded memory growth)
  */
+const REGEX_CACHE_MAX_SIZE = 500
 const regexCache = new Map<string, RegExp>()
+
+/**
+ * 清空正则表达式缓存
+ * Clear the module-level regex cache
+ */
+export const clearRegexCache = function (): void {
+  regexCache.clear()
+}
+
+/**
+ * 字面路径或子路径边界匹配 (不使用正则)
+ * Literal normalized path or directory-boundary subpath check (no RegExp)
+ */
+export const isPathOrSubPathMatch = function (path: string, target: string, caseSensitive: boolean = false): boolean {
+  const normalizedPath = path.replace(/\\/g, "/").replace(/\/+$/, "")
+  const normalizedTarget = target.replace(/\\/g, "/").replace(/\/+$/, "")
+  if (!normalizedTarget) return false
+
+  const p1 = caseSensitive ? normalizedPath : normalizedPath.toLowerCase()
+  const p2 = caseSensitive ? normalizedTarget : normalizedTarget.toLowerCase()
+
+  return p1 === p2 || p1.startsWith(p2 + "/")
+}
+
+/**
+ * 惰性确保文件的父目录存在，忽略并发创建导致的已存在竞态错误
+ * Lazily ensure a normalized file path's parent folder exists, ignoring concurrent creation races
+ */
+export const ensureParentFolder = async function (plugin: FastSync, normalizedFilePath: string): Promise<void> {
+  const folder = getDirName(normalizedFilePath)
+  if (!folder) return
+  if (plugin.app.vault.getFolderByPath(folder) != null) return
+  try {
+    await plugin.app.vault.createFolder(folder)
+  } catch (error) {
+    if (plugin.app.vault.getFolderByPath(folder) != null) return
+    try {
+      const stat = await plugin.app.vault.adapter.stat(folder)
+      if (stat?.type === "folder") return
+    } catch {
+      // Fall through and rethrow original createFolder error
+    }
+    throw error
+  }
+}
 
 /**
  * 检查路径是否命中模式
@@ -129,6 +175,8 @@ const regexCache = new Map<string, RegExp>()
  * 3. path 以 pattern + "/" 开头 (子目录或文件)
  */
 export const isPathMatch = function (path: string, pattern: string, caseSensitive: boolean = false): boolean {
+  const normalizedPath = path.replace(/\\/g, "/")
+
   // 1. 尝试正则匹配
   try {
     // 根据规则决定是否忽略大小写
@@ -137,31 +185,24 @@ export const isPathMatch = function (path: string, pattern: string, caseSensitiv
     let regex = regexCache.get(cacheKey)
 
     if (!regex) {
-      // 检查 pattern 是否已经包含前后斜杠 (如果是纯正则模式)
-      // 这里保持原逻辑：强制从头匹配 ^
-      regex = new RegExp("^" + pattern, flags)
+      // 使用非捕获分组包裹 pattern，避免 foo|bar 导致 bar 在任意位置匹配
+      regex = new RegExp(`^(?:${pattern})`, flags)
+      if (regexCache.size >= REGEX_CACHE_MAX_SIZE) {
+        const firstEntry = regexCache.keys().next()
+        if (!firstEntry.done) {
+          regexCache.delete(firstEntry.value)
+        }
+      }
       regexCache.set(cacheKey, regex)
     }
 
-    if (regex.test(path)) return true
+    if (regex.test(normalizedPath)) return true
   } catch {
     // 如果正则非法，则忽略错误，继续后续的路径匹配逻辑
   }
 
   // 2. 传统路径前缀匹配 (支持 Windows 分隔符兼容)
-  const normalizedPath = path.replace(/\\/g, "/")
-  const normalizedPattern = pattern.replace(/\\/g, "/")
-
-  // 如果不区分大小写，统一转小写进行匹配
-  const p1 = caseSensitive ? normalizedPath : normalizedPath.toLowerCase()
-  const p2 = caseSensitive ? normalizedPattern : normalizedPattern.toLowerCase()
-
-  const p = p2.endsWith("/") ? p2.slice(0, -1) : p2
-
-  if (p1 === p) return true
-  if (p1.startsWith(p + "/")) return true
-
-  return false
+  return isPathOrSubPathMatch(normalizedPath, pattern, caseSensitive)
 }
 
 /**
@@ -177,9 +218,9 @@ const parsedRulesCache = new Map<string, SyncRule[]>()
 export const parseRules = function (setting: string): SyncRule[] {
   if (!setting || setting.trim() === "") return []
 
-  // 尝试从缓存获取
+  // 尝试从缓存获取 (返回浅拷贝副本，防止调用方修改缓存对象)
   const cached = parsedRulesCache.get(setting)
-  if (cached) return cached
+  if (cached) return cached.map((r) => ({ ...r }))
 
   const trimmed = setting.trim()
   let rules: SyncRule[] = []
@@ -215,9 +256,9 @@ export const parseRules = function (setting: string): SyncRule[] {
       .map((line) => ({ pattern: line, caseSensitive: false }))
   }
 
-  // 存入缓存
+  // 存入缓存并返回副本
   parsedRulesCache.set(setting, rules)
-  return rules
+  return rules.map((r) => ({ ...r }))
 }
 
 /**
@@ -318,6 +359,7 @@ export const configIsPathExcluded = function (relativePath: string, plugin: Fast
   // Hard exclude the plugin's own database and cache files; do not sync them under any circumstances
   const pluginSelfDir = getPluginDir(plugin)
   if (
+    normalizedPath === `${pluginSelfDir}/data.json` ||
     normalizedPath === `${pluginSelfDir}/configHashMap.json` ||
     normalizedPath === `${pluginSelfDir}/fileHashMap.json` ||
     normalizedPath === `${pluginSelfDir}/syncHashMap.json` ||
@@ -360,7 +402,7 @@ export const getConfigSyncCustomDirs = function (plugin: FastSync): string[] {
   // 支持 JSON 格式（UI 保存格式）和旧版换行分隔格式
   const rules = parseRules(setting)
   return rules
-    .map((r) => r.pattern.trim().replace(/\/+$/, "")) // 提取 pattern 并移除尾部斜杠
+    .map((r) => r.pattern.trim().replace(/\\/g, "/").replace(/\/+$/, "")) // Normalize Windows paths and remove trailing slashes / 统一路径
     .filter((p) => p !== "")
 }
 
@@ -370,10 +412,10 @@ export const getConfigSyncCustomDirs = function (plugin: FastSync): string[] {
  */
 export const isPathInConfigSyncDirs = function (path: string, plugin: FastSync): boolean {
   const normalizedPath = path.replace(/\\/g, "/")
-  const configDir = plugin.app.vault.configDir
+  const configDir = plugin.app.vault.configDir.replace(/\\/g, "/")
 
   // 1. 检查是否为标准配置目录
-  if (normalizedPath.startsWith(configDir + "/")) return true
+  if (normalizedPath === configDir || normalizedPath.startsWith(configDir + "/")) return true
 
   // 2. 检查是否为 localStorage 虚拟目录
   const storagePrefix = plugin.localStorageManager.syncPathPrefix
@@ -500,16 +542,16 @@ async function readRange(app: App, path: string, offset: number, length: number)
       signal: controller.signal
     })
 
-    if (response.status === 206 || response.status === 200) {
-      let buffer = await response.arrayBuffer()
-      // 如果服务器不支持 206 返回了 200 (全量)，或返回数据量超过预期，则进行截取以保持一致性
-      // If server doesn't support 206 (returns 200) or returns more data than expected, slice to maintain consistency
+    if (response.status === 206) {
+      const buffer = await response.arrayBuffer()
+      // 若返回的字节数超出预期长度，截取到预期长度以保持一致性
       if (buffer.byteLength > length) {
         return buffer.slice(0, length)
       }
       return buffer
     }
-    throw new Error(`Failed to read file range via fetch: ${response.status}`)
+    // 200 表示服务端/WebView 忽略了 Range 请求并返回了全量文件；主动抛错让调用方回退单次 readBinary，避免 3 倍全量读取导致 OOM 与哈希错误
+    throw new Error(`Range request not supported (HTTP ${response.status})`)
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
       throw new Error(`Read file range timeout (5s) for: ${path}`)
@@ -558,16 +600,21 @@ export const hashFileAsync = async function (app: App, path: string): Promise<st
       // 兜底方案：加载完整文件内容 (Fallback: read full file)
       const buffer = await app.vault.adapter.readBinary(path)
       const fullView = new Uint8Array(buffer)
-      view = new Uint8Array(FILE_HASH_SLICE_SIZE * 3)
+      const actualSize = fullView.length
+      if (actualSize <= FILE_HASH_THRESHOLD) {
+        view = fullView
+      } else {
+        view = new Uint8Array(FILE_HASH_SLICE_SIZE * 3)
+        const actualMidOffset = computeMidSliceStart(actualSize)
+        const headLen = Math.min(actualSize, FILE_HASH_SLICE_SIZE)
+        const tailLen = Math.min(actualSize, FILE_HASH_SLICE_SIZE)
+        const tailStart = Math.max(0, actualSize - tailLen)
+        const midLen = Math.min(FILE_HASH_SLICE_SIZE, actualSize - actualMidOffset)
 
-      const headLen = Math.min(size, FILE_HASH_SLICE_SIZE)
-      const tailLen = Math.min(size, FILE_HASH_SLICE_SIZE)
-      const tailStart = Math.max(0, size - tailLen)
-      const midLen = Math.min(FILE_HASH_SLICE_SIZE, size - midOffset)
-
-      view.set(fullView.subarray(0, headLen), 0)
-      view.set(fullView.subarray(midOffset, midOffset + midLen), FILE_HASH_SLICE_SIZE)
-      view.set(fullView.subarray(tailStart, size), FILE_HASH_SLICE_SIZE * 2)
+        view.set(fullView.subarray(0, headLen), 0)
+        view.set(fullView.subarray(actualMidOffset, actualMidOffset + midLen), FILE_HASH_SLICE_SIZE)
+        view.set(fullView.subarray(tailStart, actualSize), FILE_HASH_SLICE_SIZE * 2)
+      }
     }
   }
 
@@ -664,16 +711,27 @@ export const yieldToMain = (): Promise<void> => {
 }
 
 /**
- * 防抖函数
+ * 防抖函数 (支持 cancel 取消待执行定时)
  */
-export function debounce<T extends (...args: unknown[]) => unknown>(func: T, wait: number): (...args: Parameters<T>) => void {
+export function debounce<T extends (...args: never[]) => void>(
+  func: T,
+  wait: number
+): ((...args: Parameters<T>) => void) & { cancel: () => void } {
   let timeout: number | null = null
-  return function (this: unknown, ...args: Parameters<T>) {
-    if (timeout) window.clearTimeout(timeout)
+  const debounced = function (this: unknown, ...args: Parameters<T>) {
+    if (timeout !== null) window.clearTimeout(timeout)
     timeout = window.setTimeout(() => {
+      timeout = null
       func.apply(this, args)
     }, wait)
+  } as ((...args: Parameters<T>) => void) & { cancel: () => void }
+  debounced.cancel = () => {
+    if (timeout !== null) {
+      window.clearTimeout(timeout)
+      timeout = null
+    }
   }
+  return debounced
 }
 
 /**
@@ -761,6 +819,9 @@ export class LocalStateFileMirror {
           this.rerunAfterWrite = false;
           this.pendingWrite = true;
           this.doWrite();
+        } else if (!this.pendingWrite) {
+          // 落盘完成且无后续待写数据时释放大 JSON 字符串引用，避免长期驻留内存
+          this.latestData = null;
         }
       });
   }
@@ -868,27 +929,56 @@ export const showErrorDialog = function (message: string): void {
  * 格式化文件大小
  */
 export const formatFileSize = function (bytes: number): string {
-  if (typeof bytes !== "number" || isNaN(bytes)) return "0 B"
-  if (bytes === 0) return "0 B"
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return "0 B"
   const k = 1024
   const sizes = ["B", "KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"]
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
+  const rawIndex = Math.floor(Math.log(bytes) / Math.log(k))
+  const i = Math.min(Math.max(0, rawIndex), sizes.length - 1)
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i]
 }
 /**
- * 检查版本是否有更新 (忽略后缀如 -alpha)
- * Check if version is new (ignore suffixes like -alpha)
+ * 检查版本是否有更新 (支持前导 v/V 及预发布版本比较，如 1.20.12 > 1.20.12-alpha)
+ * Check if version is new (handles leading v/V and prerelease vs stable, e.g. 1.20.12 > 1.20.12-alpha)
  */
 export const isVersionNew = function (current: string, latest: string): boolean {
   if (!current || !latest) return false
-  const cleanCurrent = current.split("-")[0].split(".").map(Number)
-  const cleanLatest = latest.split("-")[0].split(".").map(Number)
+  const normCurrent = current.trim().replace(/^v/i, "")
+  const normLatest = latest.trim().replace(/^v/i, "")
+
+  const [currentMain, ...currentPreParts] = normCurrent.split("-")
+  const [latestMain, ...latestPreParts] = normLatest.split("-")
+  const currentPre = currentPreParts.join("-")
+  const latestPre = latestPreParts.join("-")
+
+  const cleanCurrent = currentMain.split(".").map(Number)
+  const cleanLatest = latestMain.split(".").map(Number)
 
   for (let i = 0; i < Math.max(cleanCurrent.length, cleanLatest.length); i++) {
-    const v1 = cleanCurrent[i] || 0
-    const v2 = cleanLatest[i] || 0
+    const v1 = Number.isFinite(cleanCurrent[i]) ? cleanCurrent[i] : 0
+    const v2 = Number.isFinite(cleanLatest[i]) ? cleanLatest[i] : 0
     if (v2 > v1) return true
     if (v2 < v1) return false
+  }
+
+  // 主版本号相同时，正式版高于预发布版 (e.g. 1.20.12 > 1.20.12-alpha)
+  if (currentPre && !latestPre) return true
+  if (!currentPre && latestPre) return false
+  if (currentPre && latestPre) {
+    const p1 = currentPre.split(".")
+    const p2 = latestPre.split(".")
+    for (let i = 0; i < Math.max(p1.length, p2.length); i++) {
+      if (i >= p1.length) return true
+      if (i >= p2.length) return false
+      const a = p1[i]
+      const b = p2[i]
+      if (a === b) continue
+      const aNum = /^\d+$/.test(a) ? Number(a) : null
+      const bNum = /^\d+$/.test(b) ? Number(b) : null
+      if (aNum !== null && bNum !== null) return bNum > aNum
+      if (aNum !== null) return true
+      if (bNum !== null) return false
+      return b > a
+    }
   }
   return false
 }
@@ -922,12 +1012,27 @@ export function showSyncNotice(message: string, duration: number = 2500): SyncNo
   toast.className = "fns-mobile-toast"
   toast.textContent = message
 
-  let hideTimeout: number | null = null;
+  let hideTimeout: number | null = null
+  let isHiding = false
 
   const startHide = () => {
+    if (isHiding) return
+    isHiding = true
+    if (hideTimeout !== null) {
+      window.clearTimeout(hideTimeout)
+      hideTimeout = null
+    }
     if (toast.parentElement) {
+      let removed = false
+      const removeToast = () => {
+        if (removed) return
+        removed = true
+        window.clearTimeout(fallbackTimer)
+        toast.remove()
+      }
+      const fallbackTimer = window.setTimeout(removeToast, 400)
       toast.classList.add("fns-mobile-toast-hiding")
-      toast.addEventListener("animationend", () => toast.remove(), { once: true })
+      toast.addEventListener("animationend", removeToast, { once: true })
     }
   }
 
@@ -940,7 +1045,6 @@ export function showSyncNotice(message: string, duration: number = 2500): SyncNo
       toast.textContent = msg
     },
     hide: () => {
-      if (hideTimeout) window.clearTimeout(hideTimeout)
       startHide()
     },
   }
@@ -1117,17 +1221,31 @@ export function matchDomainWildcard(domain: string, pattern: string): boolean {
  */
 export function isAllowedRedirect(originalUrl: string, targetUrl: string, whitelistString: string): boolean {
   try {
-    const originalHost = new URL(originalUrl).hostname;
-    const targetHost = new URL(targetUrl).hostname;
+    const original = new URL(originalUrl);
+    const target = new URL(targetUrl);
+
+    // 仅允许 http:/https: 协议，拒绝其他协议及 https -> http 降级
+    if (
+      (original.protocol !== "http:" && original.protocol !== "https:") ||
+      (target.protocol !== "http:" && target.protocol !== "https:")
+    ) {
+      return false;
+    }
+    if (original.protocol === "https:" && target.protocol === "http:") {
+      return false;
+    }
+
+    const originalHost = original.hostname.toLowerCase();
+    const targetHost = target.hostname.toLowerCase();
     if (originalHost === targetHost) return true; // 相同域名始终允许
-    
+
     if (!whitelistString) return false;
-    
+
     const patterns = whitelistString
       .split(/[\n,;]+/)
       .map(p => p.trim())
       .filter(Boolean);
-      
+
     return patterns.some(pattern => matchDomainWildcard(targetHost, pattern));
   } catch {
     return false;
@@ -1197,14 +1315,34 @@ export async function loadApiToken(app: App, plugin: FastSync, dataJsonToken?: s
 export function safeStringify(value: unknown): string {
   if (value === null) return "null"
   if (value === undefined) return "undefined"
-  if (typeof value === 'object' || typeof value === 'function') {
+  const isErrorLike =
+    value instanceof Error ||
+    (typeof value === "object" &&
+      (Object.prototype.toString.call(value) === "[object Error]" ||
+        (typeof (value as { message?: unknown }).message === "string" &&
+          typeof (value as { stack?: unknown }).stack === "string")))
+  if (isErrorLike) {
+    const errObj = value as { name?: unknown; message?: unknown; stack?: unknown }
+    const name = typeof errObj.name === "string" ? errObj.name : "Error"
+    const message = typeof errObj.message === "string" ? errObj.message : ""
+    const stack = typeof errObj.stack === "string" ? errObj.stack : undefined
+    try {
+      return JSON.stringify({ name, message, stack })
+    } catch {
+      return `${name}: ${message}`
+    }
+  }
+  if (typeof value === "function") {
+    return String(value)
+  }
+  if (typeof value === "object") {
     try {
       return JSON.stringify(value)
     } catch {
       return "[Unserializable]"
     }
   }
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || typeof value === 'symbol' || typeof value === 'bigint') {
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || typeof value === "symbol" || typeof value === "bigint") {
     return String(value)
   }
   return ""
