@@ -3,7 +3,7 @@ import { moment, Platform, normalizePath } from "obsidian";
 import { handleFileChunkDownload, BINARY_PREFIX_FILE_SYNC, clearUploadQueue, receiveFileUploadSessionNotFound, resetFileDownloadSessions } from "./operator_file";
 import { dump, addRandomParam, showSyncNotice, safeStringify, getPluginDir, hashContent } from "../utils/helpers";
 import { enSendDTOToProtobuf, deReceivePacket } from "../../pb/protobuf_mapper";
-import { handleSync, receiveOperators, startupSync, startupFullSync, startupIncrementalSync, settleAllBatchSendSessionsOnClose } from "./operator";
+import { handleSync, receiveOperators, startupSync, startupFullSync, startupInventorySync, settleAllBatchSendSessionsOnClose } from "./operator";
 import { SyncLogManager } from "./sync_log_manager";
 import * as WSAction from "./websocket_action";
 import { WebSocketClient } from "./websocket_client";
@@ -807,10 +807,10 @@ export class WebSocketManager {
     const pendingType = this.plugin.syncState.pendingSyncType;
     this.plugin.syncState.pendingSyncType = null;
 
-    if (pendingType === "default") void startupSync(this.plugin);
+    if (pendingType === "inventory") void startupInventorySync(this.plugin);
     else if (pendingType === "full") void startupFullSync(this.plugin);
-    else if (pendingType === "incremental" || !this.plugin.settings.manualSyncEnabled)
-      void startupIncrementalSync(this.plugin);
+    else if (pendingType === "quick" || !this.plugin.settings.manualSyncEnabled)
+      void startupSync(this.plugin);
   }
 
   private async handleConflictError(data: StructuredMessageData) {

@@ -79,12 +79,11 @@ function confirmOfflineTombstoneUploadSerialized(plugin: FastSync, uploadCount: 
 }
 
 
-// A manual default sync compares both full inventories using valid cached hashes.
-// Only a deep scan bypasses those hashes. Automatic reconnects keep their old policy.
-export const startupSync = (plugin: FastSync) => handleSync(plugin, false);
-export const startupFullSync = (plugin: FastSync) => handleSync(plugin, false, "auto", undefined, true);
-export const startupIncrementalSync = (plugin: FastSync) =>
+// Quick sync uses the same baseline as automatic sync. The first run builds it.
+export const startupSync = (plugin: FastSync) =>
   handleSync(plugin, plugin.localStorageManager.getMetadata("isInitSync") === true);
+export const startupInventorySync = (plugin: FastSync) => handleSync(plugin, false);
+export const startupFullSync = (plugin: FastSync) => handleSync(plugin, false, "auto", undefined, true);
 
 export const resetSettingSyncTime = async (plugin: FastSync, silent = false) => {
   plugin.localStorageManager.clearSyncTime();
@@ -740,7 +739,7 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
       }
       // WebSocket 处于断开/退避状态，立即触发重连，连接成功后自动执行同步
       // WebSocket is disconnected/in backoff, trigger immediate reconnect and auto-sync on connect
-      plugin.syncState.pendingSyncType = isLoadLastTime ? 'incremental' : deepScan ? 'full' : 'default';
+      plugin.syncState.pendingSyncType = isLoadLastTime ? 'quick' : deepScan ? 'full' : 'inventory';
       plugin.websocket.triggerReconnect();
       showSyncNotice($("ui.menu.reconnecting"));
       plugin.syncState.activeSyncContext = null; // 早期退出，清空上下文 / Early return, reset the context

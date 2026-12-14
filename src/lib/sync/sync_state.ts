@@ -107,7 +107,7 @@ export class SyncState {
   }
   /** 用户通过 ribbon 手动触发的待执行同步类型（断开时暂存，重连成功后执行）
    *  Pending sync type triggered manually via ribbon (stored when disconnected, executed after reconnect) */
-  pendingSyncType: 'incremental' | 'full' | 'default' | null = null;
+  pendingSyncType: 'quick' | 'full' | 'inventory' | null = null;
   /**
    * C9: 本轮同步中是否有类型被离线超墓碑期保护拦截（用户点击「取消」）。
    * checkSyncCompletion 需据此判断本轮是否可信地"完成"，避免无条件刷新 lastSyncSuccessTime

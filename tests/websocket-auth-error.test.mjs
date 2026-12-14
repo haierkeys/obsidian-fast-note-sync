@@ -58,7 +58,8 @@ const requireStub = (id) => {
           plugin.syncState.activeSyncContext = "one-shot";
           plugin.syncState.direction = direction;
         },
-        startupSync: () => rounds.push("auto"),
+        startupSync: () => rounds.push("quick"),
+        startupInventorySync: () => rounds.push("inventory"),
         startupFullSync: () => rounds.push("full"),
         settleAllBatchSendSessionsOnClose: () => undefined,
       };
@@ -164,6 +165,23 @@ state.activeSyncContext = "new";
 state.direction = "pull";
 state.activeSyncContext = "superseding";
 assert.equal(state.direction, undefined);
+
+// A reconnect preserves the selected scan depth, even in manual mode.
+for (const [pending, manualSyncEnabled, expected] of [
+  [null, false, ["quick"]], [null, true, []],
+  ["quick", true, ["quick"]], ["inventory", true, ["inventory"]], ["full", true, ["full"]],
+]) {
+  const syncState = new stateModule.exports.SyncState();
+  syncState.pendingSyncType = pending;
+  const ws = new module.exports.WebSocketManager({
+    syncState, fileHashManager: { isReady: () => true },
+    settings: { manualSyncEnabled, api: "http://localhost", apiToken: "test", vault: "test", syncEnabled: true },
+  });
+  Object.assign(ws.client, { isRegister: true, isAuth: true, isConnected: () => true });
+  await ws.StartHandle();
+  assert.deepEqual(rounds.splice(0), expected);
+  assert.equal(syncState.pendingSyncType, null);
+}
 
 // Paused sessions must not run default startup sync before or after either direction.
 for (const direction of ["pull", "push"]) {

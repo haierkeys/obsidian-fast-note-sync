@@ -3,7 +3,7 @@ import { ItemView, WorkspaceLeaf, setIcon, Platform } from "obsidian";
 import type FastSync from "../main";
 import { $ } from "../i18n/lang";
 import { mountStatusControls, type SyncDisplay } from "../lib/ui/floating";
-import { cancelSync, startupFullSync, startupIncrementalSync, startupSync } from "../lib/sync/operator";
+import { cancelSync, startupFullSync, startupInventorySync, startupSync } from "../lib/sync/operator";
 import { SyncLogManager } from "../lib/sync/sync_log_manager";
 import type { AppWithInternal } from "../lib/utils/types";
 import { WSClientsModal } from "./ws-clients-modal";
@@ -84,9 +84,9 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
     return b;
   };
   const sync = button($("ui.menu.default_sync"), "refresh-cw", () => { void startupSync(plugin); });
-  const incremental = button($("ui.menu.incremental_sync"), "list-filter", () => { void startupIncrementalSync(plugin); });
+  const inventory = button($("ui.menu.inventory_sync"), "list-checks", () => { void startupInventorySync(plugin); });
   sync.title = $("ui.menu.default_sync_desc");
-  incremental.title = $("ui.menu.incremental_sync_desc");
+  inventory.title = $("ui.menu.inventory_sync_desc");
   const full = button($("ui.menu.full_sync"), "layers", () => { void startupFullSync(plugin); });
   full.title = $("ui.menu.full_sync_desc");
   if (!close) {
@@ -151,7 +151,7 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
   return () => {
     const status = display(plugin);
     const busy = plugin.isSyncing || plugin.websocket.oneWayPending;
-    sync.disabled = incremental.disabled = full.disabled = busy;
+    sync.disabled = inventory.disabled = full.disabled = busy;
     stop.hidden = !busy;
     pause.hidden = !plugin.websocket.isRegister;
     resume.hidden = !pause.hidden;

@@ -2,7 +2,7 @@ import { oneWayLabel } from "./sync_labels";
 import { Menu, MenuItem, setIcon, Platform, WorkspaceLeaf, normalizePath, Notice } from 'obsidian';
 
 import { ConfirmModal } from "../../views/confirm-modal";
-import { startupSync, startupFullSync, startupIncrementalSync, resetSettingSyncTime, rebuildAllHashes, clearAllHashes, cancelSync } from '../sync/operator';
+import { startupSync, startupFullSync, startupInventorySync, resetSettingSyncTime, rebuildAllHashes, clearAllHashes, cancelSync } from '../sync/operator';
 import { AppWithInternal, MenuItemWithDom, MenuWithHide, MenuItemWithInternal } from "../utils/types";
 import { NoteHistoryModal } from '../../views/note-history/history-modal';
 import { RecycleBinModal } from '../../views/recycle-bin-modal';
@@ -173,9 +173,9 @@ export class MenuManager {
       callback: () => { void startupSync(this.plugin); },
     });
     this.plugin.addCommand({
-      id: "start-incremental-sync",
-      name: $("ui.menu.incremental_sync"),
-      callback: () => { void startupIncrementalSync(this.plugin); },
+      id: "start-inventory-sync",
+      name: $("ui.menu.inventory_sync"),
+      callback: () => { void startupInventorySync(this.plugin); },
     });
     this.plugin.addCommand({
       id: "start-full-sync",
@@ -563,7 +563,7 @@ export class MenuManager {
     if (busy) menu.addItem(item => item.setTitle($("ui.tools.stop")).setIcon("square").onClick(() => cancelSync(this.plugin)));
     for (const [title, desc, icon, run] of [
       [$("ui.menu.default_sync"), $("ui.menu.default_sync_desc"), "refresh-cw", startupSync],
-      [$("ui.menu.incremental_sync"), $("ui.menu.incremental_sync_desc"), "list-filter", startupIncrementalSync],
+      [$("ui.menu.inventory_sync"), $("ui.menu.inventory_sync_desc"), "list-checks", startupInventorySync],
       [$("ui.menu.full_sync"), $("ui.menu.full_sync_desc"), "layers", startupFullSync]
     ] as const) {
       menu.addItem(item => {
