@@ -1,0 +1,83 @@
+name: Test-Translate
+
+# 手动触发配置：仅用于单独测试 Release 描述翻译，不创建 Release 或构建产物
+# Manual trigger only: test release note translation without creating releases or artifacts
+on:
+  workflow_dispatch:
+    inputs:
+      commit_msg:
+        description: "测试用 Commit 描述（留空则读取当前分支最新一条 Commit） / Commit message to translate (defaults to HEAD)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  test-translate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: ".node-version"
+
+      - name: Run Translate Script
+        env:
+          TRANSLATE_API: ${{ vars.TRANSLATE_API }}
+          TRANSLATE_MODEL: ${{ vars.TRANSLATE_MODEL }}
+          TRANSLATE_TOKEN: ${{ secrets.TRANSLATE_TOKEN }}
+          INPUT_COMMIT_MSG: ${{ inputs.commit_msg }}
+        run: |
+          set -euo pipefail
+
+          # 优先使用手动输入的文本，留空则读取最新一条 commit message
+          # Use manual input if provided; otherwise fall back to the latest commit message
+          if [ -n "${INPUT_COMMIT_MSG}" ]; then
+            export COMMIT_MSG="${INPUT_COMMIT_MSG}"
+          else
+            export COMMIT_MSG="$(git log -1 --pretty=%B)"
+          fi
+
+          echo "::group::Original Commit Message"
+          printf '%s\n' "${COMMIT_MSG}"
+          echo "::endgroup::"
+
+          if [ ! -f "scripts/translate_commit.mjs" ]; then
+            echo "::error title=Release 翻译失败::未找到翻译脚本 scripts/translate_commit.mjs"
+            exit 1
+          fi
+
+          OUT_FILE="$(mktemp)"
+          trap 'rm -f "$OUT_FILE"' EXIT
+
+          # 执行大模型翻译脚本（失败时直接非零退出并打印 ::error::）
+          # Run LLM translation script (exits non-zero with ::error:: on failure)
+          node scripts/translate_commit.mjs > "$OUT_FILE"
+
+          if [ ! -s "$OUT_FILE" ]; then
+            echo "::error title=Release 翻译失败::翻译脚本输出为空"
+            exit 1
+          fi
+
+          echo "::group::Translated Release Notes"
+          cat "$OUT_FILE"
+          echo "::endgroup::"
+
+          # 将翻译结果写入 Summary 以便在 Actions 页面直接预览 Markdown 效果
+          # Write translated output to Job Summary for Markdown preview in Actions UI
+          {
+            echo "## Translated Release Notes Preview"
+            echo ""
+            cat "$OUT_FILE"
+          } >> "$GITHUB_STEP_SUMMARY"
