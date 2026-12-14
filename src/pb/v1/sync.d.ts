@@ -1107,6 +1107,9 @@ export namespace proto {
             /** NoteSyncRequest totalBatches. */
             totalBatches: number;
 
+            /** NoteSyncRequest direction. */
+            direction: string;
+
             /**
              * Creates a new NoteSyncRequest instance using the specified properties.
              * @param [properties] Properties to set
@@ -1214,6 +1217,9 @@ export namespace proto {
 
                 /** NoteSyncRequest totalBatches */
                 totalBatches?: (number|null);
+
+                /** NoteSyncRequest direction */
+                direction?: (string|null);
 
                 /** Unknown fields preserved while decoding when enabled */
                 $unknowns?: Uint8Array[];
@@ -3267,6 +3273,9 @@ export namespace proto {
             /** FileSyncRequest totalBatches. */
             totalBatches: number;
 
+            /** FileSyncRequest direction. */
+            direction: string;
+
             /**
              * Creates a new FileSyncRequest instance using the specified properties.
              * @param [properties] Properties to set
@@ -3374,6 +3383,9 @@ export namespace proto {
 
                 /** FileSyncRequest totalBatches */
                 totalBatches?: (number|null);
+
+                /** FileSyncRequest direction */
+                direction?: (string|null);
 
                 /** Unknown fields preserved while decoding when enabled */
                 $unknowns?: Uint8Array[];
@@ -8125,6 +8137,9 @@ export namespace proto {
             /** FolderSyncRequest totalBatches. */
             totalBatches: number;
 
+            /** FolderSyncRequest direction. */
+            direction: string;
+
             /**
              * Creates a new FolderSyncRequest instance using the specified properties.
              * @param [properties] Properties to set
@@ -8232,6 +8247,9 @@ export namespace proto {
 
                 /** FolderSyncRequest totalBatches */
                 totalBatches?: (number|null);
+
+                /** FolderSyncRequest direction */
+                direction?: (string|null);
 
                 /** Unknown fields preserved while decoding when enabled */
                 $unknowns?: Uint8Array[];

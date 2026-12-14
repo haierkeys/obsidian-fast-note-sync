@@ -274,7 +274,7 @@ const VersionItem = ({
                     ) : (
                         !canUpgrade && (
                             <div className="fns-version-uptodate">
-                                <span className="fns-icon-check">✓</span> {$("ui.version.up_to_date")}
+                                <LucideIcon icon="check-circle" /> {$("ui.version.up_to_date")}
                             </div>
                         )
                     )}
@@ -324,7 +324,7 @@ const VersionItem = ({
                                         onClick={handleHintClick}
                                         style={{ cursor: 'pointer' }}
                                     >
-                                        <span>{$("ui.version.has_intermediate_versions_below") || "💡 下方还有中间历史版本，可滚动查看 🔽"}</span>
+                                        <LucideIcon icon="arrow-down" /> <span>{$("ui.version.has_intermediate_versions_below")}</span>
                                     </div>
                                 )}
                                 {intermediateVersions.length > 0 && (

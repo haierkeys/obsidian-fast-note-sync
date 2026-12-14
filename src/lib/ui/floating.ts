@@ -1,0 +1,225 @@
+import { setIcon, type App } from "obsidian";
+import { $ } from "../../i18n/lang";
+
+export type SyncDisplay = { icon: string; label: string; tone: "idle" | "active" | "success" | "warning" | "error" };
+const POSITION_KEY = "fast-note-sync-floating-position";
+const EDGE_GAP = 8;
+const LONG_PRESS_MS = 450;
+
+export function mountStatusControls(app: App, options: {
+  activate: () => void;
+  clickOpensPopup: () => boolean;
+  renderPopup: (element: HTMLElement, close: () => void) => () => void;
+}) {
+  const document = app.workspace.containerEl.doc;
+  const win = app.workspace.containerEl.win;
+  const ball = document.body.createEl("button", { cls: "fns-floating-status", attr: { type: "button" } });
+  ball.hidden = true;
+  const ballIcon = ball.createSpan({ attr: { "aria-hidden": "true" } });
+  const ballLabel = ball.createSpan({ cls: "fns-floating-label", attr: { "aria-hidden": "true" } });
+  const popup = document.body.createDiv({ cls: "fns-floating-popup", attr: {
+    id: "fns-floating-popup", role: "group", "aria-label": $("ui.tools.popup"),
+  } });
+  popup.hidden = true;
+  const nativePopover = typeof popup.showPopover === "function" && typeof popup.hidePopover === "function";
+  if (nativePopover) popup.setAttribute("popover", "manual");
+  ball.setAttribute("aria-controls", popup.id);
+  ball.setAttribute("aria-expanded", "false");
+  const refreshPopup = options.renderPopup(popup, closePopup);
+
+  const stored = (app.loadLocalStorage(POSITION_KEY) ?? {}) as { side?: string; y?: number };
+  let y = typeof stored.y === "number" && Number.isFinite(stored.y) ? stored.y : undefined;
+  let side = stored.side === "left" || stored.side === "right" ? stored.side : undefined;
+  let pointer: { id: number; startX: number; startY: number; centerX: number; top: number;
+    state: "pending" | "held" | "dragging" | "cancelled" } | undefined;
+  let holdTimer: number | undefined;
+  let suppressClick = false;
+
+  function viewportBounds() {
+    const viewport = win.visualViewport;
+    const left = (viewport?.offsetLeft ?? 0) + EDGE_GAP;
+    const top = (viewport?.offsetTop ?? 0) + EDGE_GAP;
+    const right = left + Math.max(0, (viewport?.width ?? win.innerWidth) - EDGE_GAP * 2);
+    const bottom = top + Math.max(0, (viewport?.height ?? win.innerHeight) - EDGE_GAP * 2);
+    return { left, top, right, bottom, middle: (left + right) / 2 };
+  }
+
+  function positionPopup() {
+    if (popup.hidden) return;
+    const { left, top, right, bottom } = viewportBounds();
+    popup.setCssProps({ "--fns-popup-max-width": right - left + "px", "--fns-popup-max-height": bottom - top + "px" });
+    const anchor = ball.getBoundingClientRect();
+    const bounds = popup.getBoundingClientRect();
+    const before = anchor.left - bounds.width - EDGE_GAP;
+    const after = anchor.right + EDGE_GAP;
+    const preferred = side === "left" ? after : before;
+    const horizontal = preferred >= left && preferred + bounds.width <= right;
+    const targetY = horizontal ? anchor.top : anchor.bottom + EDGE_GAP + bounds.height <= bottom
+      ? anchor.bottom + EDGE_GAP : anchor.top - bounds.height - EDGE_GAP;
+    popup.setCssProps({
+      "--fns-popup-x": Math.max(left, Math.min(right - bounds.width, horizontal ? preferred : anchor.left)) + "px",
+      "--fns-popup-y": Math.max(top, Math.min(bottom - bounds.height, targetY)) + "px",
+    });
+  }
+
+  function openPopup(focus = false) {
+    if (popup.hidden) {
+      refreshPopup();
+      popup.hidden = false;
+      if (nativePopover) popup.showPopover();
+      ball.setAttribute("aria-expanded", "true");
+    }
+    positionPopup();
+    if (focus) popup.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+  }
+
+  function closePopup() {
+    if (popup.hidden) return;
+    if (nativePopover) popup.hidePopover();
+    popup.hidden = true;
+    ball.setAttribute("aria-expanded", "false");
+  }
+
+  function place() {
+    if (ball.hidden) return;
+    const { left, top, right, bottom } = viewportBounds();
+    const bounds = ball.getBoundingClientRect();
+    side ??= "right";
+    const edge = side === "left" ? left : right;
+    const maxY = Math.max(top, bottom - bounds.height);
+    const nextY = Math.min(maxY, Math.max(top, y === undefined ? maxY - 68 : top + y - EDGE_GAP));
+    ball.setCssProps({ "--fns-ball-edge": edge + "px", "--fns-ball-y": nextY + "px" });
+    ball.toggleClass("fns-label-on-left", side === "right");
+    positionPopup();
+  }
+
+  function save() {
+    y = ball.getBoundingClientRect().top - viewportBounds().top + EDGE_GAP;
+    app.saveLocalStorage(POSITION_KEY, { y, side });
+  }
+  const stopHold = () => { win.clearTimeout(holdTimer); holdTimer = undefined; };
+  const outside = (event: PointerEvent) => {
+    const path = event.composedPath();
+    if (!path.includes(ball) && !path.includes(popup)) closePopup();
+  };
+  const escape = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || popup.hidden) return;
+    const inside = popup.contains(document.activeElement);
+    closePopup();
+    if (inside) ball.focus({ preventScroll: true });
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  win.addEventListener("resize", place);
+  win.visualViewport?.addEventListener("resize", place);
+  win.visualViewport?.addEventListener("scroll", place);
+  document.addEventListener("pointerdown", outside, true);
+  document.addEventListener("keydown", escape, true);
+  ball.addEventListener("contextmenu", event => {
+    event.preventDefault();
+    if (event.button === 2) openPopup(true);
+  });
+  ball.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    suppressClick = false;
+    const bounds = ball.getBoundingClientRect();
+    pointer = { id: event.pointerId, startX: event.clientX, startY: event.clientY,
+      centerX: bounds.left + bounds.width / 2, top: bounds.top, state: "pending" };
+    ball.setPointerCapture(event.pointerId);
+    holdTimer = win.setTimeout(() => {
+      if (pointer?.state !== "pending") return;
+      pointer.state = "held";
+      suppressClick = true;
+      openPopup();
+    }, LONG_PRESS_MS);
+  });
+  ball.addEventListener("pointermove", event => {
+    if (!pointer || pointer.id !== event.pointerId || pointer.state === "cancelled") return;
+    const dx = event.clientX - pointer.startX;
+    const dy = event.clientY - pointer.startY;
+    if (pointer.state !== "dragging" && Math.hypot(dx, dy) < 5) return;
+    if (pointer.state === "pending") {
+      pointer.state = "cancelled";
+      suppressClick = true;
+      stopHold();
+      return;
+    }
+    pointer.state = "dragging";
+    closePopup();
+    const viewport = viewportBounds();
+    side = pointer.centerX + dx < viewport.middle ? "left" : "right";
+    y = pointer.top + dy - viewport.top + EDGE_GAP;
+    ball.addClass("is-dragging");
+    place();
+  });
+  const finish = (event: PointerEvent) => {
+    if (!pointer || pointer.id !== event.pointerId) return;
+    stopHold();
+    if (pointer.state === "dragging") save();
+    if (event.type === "pointercancel") closePopup();
+    pointer = undefined;
+    ball.removeClass("is-dragging");
+  };
+  ball.addEventListener("pointerup", finish);
+  ball.addEventListener("pointercancel", finish);
+  ball.addEventListener("lostpointercapture", finish);
+  ball.addEventListener("click", event => {
+    if (event.detail && suppressClick) return;
+    if (options.clickOpensPopup()) {
+      if (popup.hidden) openPopup(event.detail === 0);
+      else closePopup();
+    } else {
+      closePopup();
+      void options.activate();
+    }
+  });
+  ball.addEventListener("keydown", event => {
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10") ||
+        (event.key === "Tab" && !event.shiftKey && !popup.hidden)) {
+      event.preventDefault();
+      openPopup(true);
+      return;
+    }
+    const { key } = event;
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(key)) return;
+    event.preventDefault();
+    closePopup();
+    if (key === "ArrowLeft" || key === "ArrowRight") side = key === "ArrowLeft" ? "left" : "right";
+    else y = ball.getBoundingClientRect().top - viewportBounds().top + EDGE_GAP + (key === "ArrowUp" ? -15 : 15);
+    place();
+    save();
+  });
+
+  let rendered = "";
+  return {
+    update(display: SyncDisplay, floating: boolean, floatingLabel: string) {
+      if (ball.hidden === floating) {
+        ball.hidden = !floating;
+        if (floating) place();
+        else { stopHold(); closePopup(); }
+      }
+      if (!popup.hidden) { refreshPopup(); positionPopup(); }
+      const signature = display.icon + display.label + display.tone + floatingLabel;
+      if (signature !== rendered) {
+        rendered = signature;
+        setIcon(ballIcon, display.icon);
+        ballLabel.setText(display.label);
+        ballIcon.toggleClass("fns-ball-spinner", display.tone === "active");
+        ball.dataset.tone = display.tone;
+        ball.title = display.label + " · " + floatingLabel;
+        ball.setAttribute("aria-label", ball.title + ". " + $("ui.tools.ballHint"));
+      }
+    },
+    dispose() {
+      stopHold();
+      closePopup();
+      win.removeEventListener("resize", place);
+      win.visualViewport?.removeEventListener("resize", place);
+      win.visualViewport?.removeEventListener("scroll", place);
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("keydown", escape, true);
+      ball.remove();
+      popup.remove();
+    },
+  };
+}

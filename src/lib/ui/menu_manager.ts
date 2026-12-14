@@ -1,6 +1,8 @@
+import { oneWayLabel } from "./sync_labels";
 import { Menu, MenuItem, setIcon, Platform, WorkspaceLeaf, normalizePath, Notice } from 'obsidian';
 
-import { startupSync, startupFullSync, resetSettingSyncTime, rebuildAllHashes, clearAllHashes, cancelSync } from '../sync/operator';
+import { ConfirmModal } from "../../views/confirm-modal";
+import { startupSync, startupFullSync, startupIncrementalSync, resetSettingSyncTime, rebuildAllHashes, clearAllHashes, cancelSync } from '../sync/operator';
 import { AppWithInternal, MenuItemWithDom, MenuWithHide, MenuItemWithInternal } from "../utils/types";
 import { NoteHistoryModal } from '../../views/note-history/history-modal';
 import { RecycleBinModal } from '../../views/recycle-bin-modal';
@@ -165,6 +167,16 @@ export class MenuManager {
 
     this.refreshConcurrencyIndicator();
 
+    this.plugin.addCommand({
+      id: "start-default-sync",
+      name: $("ui.menu.default_sync"),
+      callback: () => { void startupSync(this.plugin); },
+    });
+    this.plugin.addCommand({
+      id: "start-incremental-sync",
+      name: $("ui.menu.incremental_sync"),
+      callback: () => { void startupIncrementalSync(this.plugin); },
+    });
     this.plugin.addCommand({
       id: "start-full-sync",
       name: $("ui.menu.full_sync"),
@@ -473,6 +485,36 @@ export class MenuManager {
     }
   }
 
+  private addOneWayModes(menu: Menu, direction: "pull" | "push") {
+    for (const incremental of [true, false]) {
+      menu.addItem(item => item.setTitle(oneWayLabel(direction, incremental))
+        .setIcon(incremental ? "list-filter" : "layers")
+        .setDisabled(this.plugin.isSyncing || this.plugin.websocket.oneWayPending ||
+          (direction === "push" && this.plugin.settings.readonlySyncEnabled))
+        .onClick(() => this.oneWay(direction, incremental)));
+    }
+  }
+
+  showOneWayModes(direction: "pull" | "push", anchor: HTMLElement) {
+    const menu = new Menu();
+    this.addOneWayModes(menu, direction);
+    const rect = anchor.getBoundingClientRect();
+    menu.showAtPosition({x: rect.left, y: rect.bottom});
+  }
+
+  oneWay(direction: "pull" | "push", incremental = false) {
+    const plugin = this.plugin;
+    if (plugin.isSyncing || plugin.syncState.activeSyncContext || plugin.websocket.oneWayPending ||
+        !plugin.settings.syncEnabled || (direction === "push" && plugin.settings.readonlySyncEnabled)) {
+      showSyncNotice($("ui.tools.unavailable"));
+      return;
+    }
+    const label = oneWayLabel(direction, incremental);
+    new ConfirmModal(plugin.app, label, plugin.app.vault.getName() + (direction === "push" ? " → " : " ← ") + plugin.settings.vault + "\n" + $("ui.tools.scope") + (plugin.websocket.isRegister ? "" : "\n" + $("ui.tools.pausedOnce")), () => {
+      void plugin.websocket.runOneWay(direction, incremental);
+    }, label, undefined, true).open();
+  }
+
   showRibbonMenu(event?: MouseEvent) {
     if (this.activeMenu) {
       this.activeMenu.hide();
@@ -499,7 +541,7 @@ export class MenuManager {
           .setTitle($("ui.menu.disable_sync"))
           .onClick(async () => {
             cancelSync(this.plugin);
-            void this.plugin.websocket.unRegister(true);
+            void this.plugin.websocket.pause();
             showSyncNotice($("ui.menu.disable_sync_desc"));
           });
         (item as unknown as MenuItemWithDom).dom.setAttribute("aria-label", $("ui.menu.disable_sync_desc"));
@@ -510,77 +552,54 @@ export class MenuManager {
           .setIcon("play")
           .setTitle($("ui.menu.enable_sync"))
           .onClick(async () => {
-            void this.plugin.websocket.register();
+            void this.plugin.websocket.resume();
             showSyncNotice($("ui.menu.enable_sync_desc"));
           });
         (item as unknown as MenuItemWithDom).dom.setAttribute("aria-label", $("ui.menu.enable_sync_desc"));
       });
     }
     menu.addSeparator();
-    menu.addItem((item: MenuItem) => {
-      const isCurrentlySyncing = this.plugin.isSyncing || this.plugin.syncState.activeSyncContext !== null;
-      const isRunningIncremental = isCurrentlySyncing && this.plugin.currentSyncType === 'incremental';
-      const isBlockedByFull      = isCurrentlySyncing && this.plugin.currentSyncType === 'full';
+    const busy = this.plugin.isSyncing || !!this.plugin.syncState.activeSyncContext || this.plugin.websocket.oneWayPending;
+    if (busy) menu.addItem(item => item.setTitle($("ui.tools.stop")).setIcon("square").onClick(() => cancelSync(this.plugin)));
+    for (const [title, desc, icon, run] of [
+      [$("ui.menu.default_sync"), $("ui.menu.default_sync_desc"), "refresh-cw", startupSync],
+      [$("ui.menu.incremental_sync"), $("ui.menu.incremental_sync_desc"), "list-filter", startupIncrementalSync],
+      [$("ui.menu.full_sync"), $("ui.menu.full_sync_desc"), "layers", startupFullSync]
+    ] as const) {
+      menu.addItem(item => {
+        item.setTitle(title).setIcon(icon).setDisabled(busy).onClick(() => { void run(this.plugin); });
+        (item as unknown as MenuItemWithDom).dom.setAttribute("aria-label", desc);
+      });
+    }
 
-      item
-        .setIcon("cloud")
-        .setTitle($("ui.menu.default_sync"))
-        .onClick(async () => {
-          if (isRunningIncremental) {
-            cancelSync(this.plugin);
-          } else if (isBlockedByFull) {
-            showSyncNotice($("ui.menu.cancel_full_first"));
-          } else {
-            void startupSync(this.plugin);
-          }
+    menu.addItem(parent => {
+      parent.setTitle($("ui.tools.oneWay")).setIcon("arrow-right-left");
+      const item = parent as MenuItemWithInternal;
+      const native = !Platform.isMobile && typeof item.setSubmenu === "function";
+      const children = native ? item.setSubmenu() : new Menu();
+      for (const direction of ["pull", "push"] as const) {
+        children.addItem(child => {
+          child.setIcon(direction === "pull" ? "cloud-download" : "cloud-upload")
+            .setTitle($(direction === "pull" ? "ui.tools.pull" : "ui.tools.push"))
+            .setDisabled(this.plugin.isSyncing || (direction === "push" && this.plugin.settings.readonlySyncEnabled));
+          const nested = child as MenuItemWithInternal;
+          const submenu = !Platform.isMobile && typeof nested.setSubmenu === "function" ? nested.setSubmenu() : null;
+          if (submenu) this.addOneWayModes(submenu, direction);
+          else child.onClick(e => {
+            const modes = new Menu();
+            this.addOneWayModes(modes, direction);
+            if ("clientX" in e) modes.showAtMouseEvent(e);
+            else modes.showAtPosition({x: 24, y: 80});
+          });
         });
-
-      const dom = (item as unknown as MenuItemWithDom).dom;
-      dom.setAttribute("aria-label", $("ui.menu.default_sync_desc"));
-
-      if (isRunningIncremental) {
-        const titleEl = (item as unknown as MenuItemWithInternal).titleEl;
-        if (titleEl) {
-          const spinner = titleEl.createSpan({ cls: "fns-menu-sync-spinner" });
-          setIcon(spinner, "refresh-cw");
-        }
-      } else if (isBlockedByFull) {
-        dom.addClass("fns-menu-item-disabled");
       }
+      if (!native) parent.onClick(e => {
+        if ("clientX" in e) children.showAtMouseEvent(e);
+        else children.showAtPosition({ x: 24, y: 80 });
+      });
     });
-    menu.addSeparator();
-    menu.addItem((item: MenuItem) => {
-      const isCurrentlySyncing = this.plugin.isSyncing || this.plugin.syncState.activeSyncContext !== null;
-      const isRunningFull         = isCurrentlySyncing && this.plugin.currentSyncType === 'full';
-      const isBlockedByIncremental = isCurrentlySyncing && this.plugin.currentSyncType === 'incremental';
-
-      item
-        .setIcon("cloudy")
-        .setTitle($("ui.menu.full_sync"))
-        .onClick(async () => {
-          if (isRunningFull) {
-            cancelSync(this.plugin);
-          } else if (isBlockedByIncremental) {
-            showSyncNotice($("ui.menu.cancel_default_first"));
-          } else {
-            void startupFullSync(this.plugin);
-          }
-        });
-
-      const dom = (item as unknown as MenuItemWithDom).dom;
-      dom.setAttribute("aria-label", $("ui.menu.full_sync_desc"));
-
-      if (isRunningFull) {
-        const titleEl = (item as unknown as MenuItemWithInternal).titleEl;
-        if (titleEl) {
-          const spinner = titleEl.createSpan({ cls: "fns-menu-sync-spinner" });
-          setIcon(spinner, "refresh-cw");
-        }
-      } else if (isBlockedByIncremental) {
-        dom.addClass("fns-menu-item-disabled");
-      }
-    });
-
+    menu.addItem(item => item.setIcon("activity").setTitle($("ui.tools.panel"))
+      .onClick(() => { void this.plugin.openDashboard(); }));
     menu.addSeparator();
     menu.addItem((item) => {
       item.setTitle($("ui.log.title"))

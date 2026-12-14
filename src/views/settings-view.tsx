@@ -2,7 +2,6 @@ import { useState, useEffect, useRef, useCallback, ReactNode } from "react";
 import { KofiImage, WXImage } from "src/lib/utils/helpers_image";
 import { createPortal } from "react-dom";
 import { dump, showSyncNotice } from "src/lib/utils/helpers";
-import { setIcon } from "obsidian";
 import FastSync from "src/main";
 
 import { UserDTO, SupportRecord, SupportPager } from "../lib/api/http_api_service";
@@ -64,7 +63,6 @@ export const SettingsView = ({ plugin }: { plugin: FastSync }) => {
   const [isConnected, setIsConnected] = useState<boolean>(plugin.websocket.isConnected());
   const [userInfo, setUserInfo] = useState<UserDTO | null>(null);
   const [clipboardTip, setClipboardTip] = useState<string>("");
-  const iconRef = useRef<HTMLSpanElement>(null);
   const isMounted = useRef(true);
   const userInfoFetchedRef = useRef(false);
   const tipTimerRef = useRef<number | null>(null);
@@ -166,12 +164,6 @@ export const SettingsView = ({ plugin }: { plugin: FastSync }) => {
       });
   }, [isConnected, plugin.api]);
 
-  useEffect(() => {
-    if (iconRef.current) {
-      iconRef.current.empty();
-      setIcon(iconRef.current, isConnected ? "wifi" : "wifi-off");
-    }
-  }, [isConnected]);
 
   // 现代化的 Markdown 表格渲染，移动端自动转为卡片列表
   const renderMarkdownTable = (content: string) => {
@@ -194,15 +186,15 @@ export const SettingsView = ({ plugin }: { plugin: FastSync }) => {
     return (
       <div className="fns-setup-methods">
         {bodyRows.map((row, i) => (
-          <div key={i} className="fns-method-card" onClick={() => handleMethodClick(row[1])}>
+          <div key={i} className="fns-method-card" onClick={event => { if (!(event.target as Element).closest("a")) handleMethodClick(row[1]); }}>
             <div className="fns-method-icon">
-              <span>{i === 0 ? "🛠️" : "☁️"}</span>
+              <LucideIcon icon={i === 0 ? "server" : "cloud"} size={20} />
             </div>
             <div className="fns-method-info">
               <div className="fns-method-title">{row[0]}</div>
               <div className="fns-method-desc">{renderSafeInlineMarkup(row[1] || "")}</div>
             </div>
-            <div className="fns-method-arrow">→</div>
+            <LucideIcon className="fns-method-arrow" icon="external-link" />
           </div>
         ))}
       </div>
@@ -216,19 +208,18 @@ export const SettingsView = ({ plugin }: { plugin: FastSync }) => {
           {renderMarkdownTable($("setting.remote.setup_table"))}
 
           <div className="fns-action-group">
-            <button className="fns-premium-btn" onClick={() => { void handleClipboardClick(); }}>
-              <span className="fns-btn-icon">📋</span>
+            <button className="mod-cta fns-paste-config" onClick={() => { void handleClipboardClick(); }}>
+              <LucideIcon icon="clipboard-paste" />
               {$("setting.remote.paste_config")}
             </button>
 
-            <div className={`fns-status-pill ${isConnected ? 'is-connected' : 'is-disconnected'}`}>
-              <div className="fns-status-dot" />
+            <div role="status" className={`fns-status-pill ${isConnected ? 'is-connected' : 'is-disconnected'}`}>
+              <LucideIcon icon={isConnected ? "wifi" : "wifi-off"} />
               <span className="fns-status-label">
                 {isConnected ? $("setting.remote.connected") : $("setting.remote.disconnected")}
               </span>
               {isConnected && userInfo && (
                 <div className="fns-status-account">
-                  <span className="fns-sep">/</span>
                   <span className="fns-account-name">{userInfo.username}</span>
                   <span className="fns-uid-badge">ID:{userInfo.uid}</span>
                 </div>
@@ -377,7 +368,7 @@ const SupportList = ({ plugin }: { plugin: FastSync }) => {
       {fetchError ? (
         <a href={getSupportLink()} target="_blank" rel="noreferrer" className="fns-supporters-github-link">
           <span className="fns-github-icon">
-            <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"></path></svg>
+            <LucideIcon icon="external-link" />
           </span>
           <span>{$("setting.support.list_link")}</span>
         </a>
@@ -481,12 +472,13 @@ const SupportList = ({ plugin }: { plugin: FastSync }) => {
                 className="fns-supporter-modal"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div
-                  className="fns-supporter-modal-close"
+                <button
+                  aria-label={$("ui.button.cancel")}
+                  className="clickable-icon fns-supporter-modal-close"
                   onClick={() => setSelectedRecord(null)}
                 >
-                  ✕
-                </div>
+                  <LucideIcon icon="x" />
+                </button>
                 <div className="fns-supporter-modal-header">
                   <div
                     className="fns-supporter-modal-avatar"
@@ -545,7 +537,7 @@ export const SupportView = ({ plugin }: { plugin: FastSync }) => {
         {/* Ko-fi Card */}
         <div className="fns-support-card fns-kofi-card">
           <div className="fns-support-card-header">
-            <span className="fns-support-card-icon">☕</span>
+            <LucideIcon icon="coffee" size={18} />
             <span className="fns-support-card-title">{$("setting.support.kofi")}</span>
           </div>
           <div className="fns-support-card-body">
@@ -558,7 +550,7 @@ export const SupportView = ({ plugin }: { plugin: FastSync }) => {
         {/* WeChat Pay Card */}
         <div className="fns-support-card fns-wechat-card">
           <div className="fns-support-card-header">
-            <span className="fns-support-card-icon">🧧</span>
+            <LucideIcon icon="gift" size={18} />
             <span className="fns-support-card-title">{$("setting.support.wechat")}</span>
           </div>
           <div className="fns-support-card-body">

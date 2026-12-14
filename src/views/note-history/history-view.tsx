@@ -122,6 +122,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ plugin, filePath }) =>
                             <tr>
                                 <th>{$("ui.history.version")}</th>
                                 <th>{$("ui.history.client")}</th>
+                                <th>{$("ui.history.device_name")}</th>
                                 <th>{$("ui.history.time")}</th>
                                 <th>{$("ui.history.action")}</th>
                             </tr>
@@ -129,13 +130,13 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ plugin, filePath }) =>
                         <tbody>
                             {error ? (
                                 <tr>
-                                    <td colSpan={4} className="state error-state">
+                                    <td colSpan={5} className="state error-state">
                                         <span>{error}</span>
                                     </td>
                                 </tr>
                             ) : loading ? (
                                 <tr>
-                                    <td colSpan={4} className="state">{$("ui.history.loading")}</td>
+                                    <td colSpan={5} className="state">{$("ui.history.loading")}</td>
                                 </tr>
                             ) : historyList.length > 0 ? (
                                 historyList.map(item => (
@@ -161,6 +162,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ plugin, filePath }) =>
                                                 </div>
                                             </div>
                                         </td>
+                                        <td>{item.clientName || $("ui.common.na")}</td>
                                         <td>{item.createdAt}</td>
                                         <td>
                                             <div className="history-actions">
@@ -178,7 +180,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ plugin, filePath }) =>
                                 ))
                             ) : (
                                 <tr>
-                                    <td colSpan={4} className="state">{$("ui.history.no_history")}</td>
+                                    <td colSpan={5} className="state">{$("ui.history.no_history")}</td>
                                 </tr>
                             )}
                         </tbody>

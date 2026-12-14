@@ -39,7 +39,7 @@ export class StatusBarManager {
     this.statusBarItem.addClass("fns-hidden");
     this.statusBarItem.addClass("fast-note-sync-status-bar-progress");
 
-    // Create phase label (↑ / ↓) / 创建阶段标签
+    // Create phase label / 创建阶段标签
     this.statusBarPhaseLabel = this.statusBarItem.createSpan("fns-phase-label");
 
     // Create progress bar / 创建进度条轨道与填充
@@ -149,20 +149,19 @@ export class StatusBarManager {
     this.statusBarItem.removeClass("fns-hidden");
     this.statusBarItem.addClass("fns-status-bar-progress");
 
+    if (phase !== "idle" && phase !== "hash" && this.plugin.syncState.direction) {
+      phase = this.plugin.syncState.direction === "push" ? "upload" : "download";
+    }
     // 1. Update Phase Label / 更新阶段标签
     if (this.statusBarPhaseLabel) {
-      if (phase === 'hash') {
-        this.statusBarPhaseLabel.setText('🔍');
-        this.statusBarPhaseLabel.removeClass("fns-hidden");
-      } else if (phase === 'upload') {
-        this.statusBarPhaseLabel.setText('↑');
-        this.statusBarPhaseLabel.removeClass("fns-hidden");
-      } else if (phase === 'download') {
-        this.statusBarPhaseLabel.setText('↓');
-        this.statusBarPhaseLabel.removeClass("fns-hidden");
-      } else {
-        this.statusBarPhaseLabel.setText('');
-        this.statusBarPhaseLabel.addClass("fns-hidden");
+      const label = this.statusBarPhaseLabel;
+      label.toggleClass("fns-hidden", phase === "idle");
+      if (label.dataset.phase !== phase) {
+        label.dataset.phase = phase;
+        label.empty();
+        if (phase !== "idle") {
+          setIcon(label, { hash: "search", upload: "cloud-upload", download: "cloud-download" }[phase]);
+        }
       }
     }
 

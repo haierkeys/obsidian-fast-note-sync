@@ -18,6 +18,8 @@ const transpiled = ts.transpileModule(source, {
 }).outputText;
 
 const module = { exports: {} };
+const handlers = new Map();
+const rounds = [];
 const requireStub = (id) => {
   switch (id) {
     case "obsidian":
@@ -50,9 +52,14 @@ const requireStub = (id) => {
       };
     case "./operator":
       return {
-        receiveOperators: {},
-        startupSync: () => undefined,
-        startupFullSync: () => undefined,
+        receiveOperators: handlers,
+        handleSync: (plugin, incremental, mode, direction) => {
+          rounds.push([incremental, mode, direction]);
+          plugin.syncState.activeSyncContext = "one-shot";
+          plugin.syncState.direction = direction;
+        },
+        startupSync: () => rounds.push("auto"),
+        startupFullSync: () => rounds.push("full"),
         settleAllBatchSendSessionsOnClose: () => undefined,
       };
     case "./sync_log_manager":
@@ -72,7 +79,7 @@ const requireStub = (id) => {
         SettingReceiveDelete: "SettingDelete",
       };
     case "./websocket_client":
-      return { WebSocketClient: class {} };
+      return { WebSocketClient: class { registerBinaryHandler() {} notifyActivity() {} } };
     case "../utils/types":
       return { CLIENT_TYPE: "ObsidianPlugin" };
     case "../../i18n/lang":
@@ -88,6 +95,7 @@ vm.runInNewContext(transpiled, {
   exports: module.exports,
   console,
   TextDecoder,
+  window: { setTimeout, clearTimeout },
   setTimeout,
   clearTimeout,
 }, { filename: sourcePath });
@@ -112,4 +120,78 @@ assert.match(scopeRestricted, /Details=Permission denied: Handshake/);
 assert.doesNotMatch(scopeRestricted, /Please re-import/);
 assert.doesNotMatch(scopeRestricted, /undefined/);
 
-console.log("websocket-auth-error.test.mjs: all assertions passed");
+// Exercise the same dispatcher as a paginated wire response. Skipped work must
+// advance the page watermark, but broadcasts and stale rounds must not.
+const stateModule = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, "src/lib/sync/sync_state.ts"), "utf8"),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText,
+  { require: requireStub, module: stateModule, exports: stateModule.exports });
+const state = new stateModule.exports.SyncState();
+const completed = [];
+const applied = [];
+const manager = new module.exports.WebSocketManager({
+  syncState: state, settings: { vault: "preview" },
+  recordSyncCompleted: (type, page) => completed.push([type, page]),
+});
+function dispatch(action, context = "round", pageIndex = 2) {
+  handlers.set(action, () => applied.push(action));
+  manager.handleStructuredMessage(action, { code: 200, data: {}, context, pageIndex });
+}
+state.activeSyncContext = "round";
+state.direction = "pull";
+for (const action of ["NoteSyncNeedPush", "FileUpload", "FolderSyncDelete", "FileSyncDelete"]) dispatch(action);
+assert.deepEqual(completed, [["note", 1], ["file", 1], ["folder", 1], ["file", 1]]);
+assert.equal(manager.Send("NoteModify", {}), false);
+assert.equal(await manager.SendMessage("FolderModify", {}), false);
+assert.equal(await manager.SendBinary(new Uint8Array(), "00"), "cancelled");
+dispatch("NoteSyncModify");
+dispatch("FileSyncUpdate");
+state.direction = "push";
+for (const action of ["NoteSyncModify", "FileSyncUpdate", "NoteSyncMtime", "FolderSyncModify"]) dispatch(action);
+dispatch("NoteSyncDelete", "", 0);
+dispatch("FileSyncUpdate", "old");
+assert.equal(completed.length, 8);
+dispatch("NoteSyncNeedPush");
+dispatch("FileUpload");
+dispatch("FileUploadAck");
+dispatch("NoteSyncEnd");
+assert.deepEqual(applied, ["NoteSyncModify", "FileSyncUpdate", "NoteSyncNeedPush", "FileUpload", "FileUploadAck", "NoteSyncEnd"]);
+state.activeSyncContext = null;
+assert.equal(state.direction, undefined);
+dispatch("NoteSyncModify", "", 0);
+assert.equal(applied.at(-1), "NoteSyncModify");
+state.activeSyncContext = "new";
+state.direction = "pull";
+state.activeSyncContext = "superseding";
+assert.equal(state.direction, undefined);
+
+// Paused sessions must not run default startup sync before or after either direction.
+for (const direction of ["pull", "push"]) {
+  const syncState = new stateModule.exports.SyncState();
+  const ws = new module.exports.WebSocketManager({
+    syncState, fileHashManager: { isReady: () => true },
+    settings: { api: "http://localhost", apiToken: "test", vault: "test", syncEnabled: true },
+  });
+  const client = ws.client;
+  Object.assign(client, {
+    isRegister: false,
+    register() { this.isRegister = true; },
+    unRegister(stop) { assert.equal(stop, true); this.isRegister = this.isAuth = false; },
+    isConnected() { return this.isRegister; },
+    triggerReconnect() { throw new Error("unexpected auto reconnect"); },
+  });
+  syncState.pendingSyncType = "full";
+  await ws.runOneWay(direction);
+  assert.equal(ws.oneWayPending, true);
+  assert.equal(syncState.pendingSyncType, null);
+  client.isAuth = true;
+  await ws.StartHandle();
+  assert.deepEqual(rounds.splice(0), [[false, "note", direction]]);
+  assert.equal(ws.isRegister, true);
+  syncState.activeSyncContext = null;
+  assert.equal(ws.oneWayPending, false);
+  assert.equal(ws.isRegister, false);
+  ws.triggerReconnect();
+}
+
+console.log("WebSocket authorization and one-way sync assertions passed");

@@ -1,4 +1,4 @@
-import { Notice, normalizePath, TFolder, Platform, App, PluginManifest } from "obsidian";
+import { setIcon, Notice, normalizePath, TFolder, Platform, App, PluginManifest } from "obsidian";
 import { $ } from "../../i18n/lang";
 
 import FastSync from "../../main";
@@ -996,7 +996,7 @@ export interface SyncNotice {
  * 显示同步状态通知（桌面端用标准 Notice，移动端用右上角小型 toast）
  * Show sync status notification (desktop: standard Notice, mobile: compact floating toast)
  */
-export function showSyncNotice(message: string, duration: number = 2500): SyncNotice {
+export function showSyncNotice(message: string | DocumentFragment, duration: number = 2500): SyncNotice {
   if (!Platform.isMobile) {
     const notice = new Notice(message, duration)
     return {
@@ -1010,7 +1010,7 @@ export function showSyncNotice(message: string, duration: number = 2500): SyncNo
 
   const toast = activeDocument.body.createDiv()
   toast.className = "fns-mobile-toast"
-  toast.textContent = message
+  toast.append(message)
 
   let hideTimeout: number | null = null
   let isHiding = false
@@ -1375,7 +1375,10 @@ export const checkAndNotifyCaseConflict = function (
     if (matchedFile && matchedFile.path !== normalizedPath) {
       const typeLabel = typeSync.startsWith('File') ? $('ui.log.category_attachment') : typeSync.startsWith('Config') ? $('ui.log.category_config') : typeSync.startsWith('Folder') ? $('ui.log.category_folder') : $('ui.log.category_note');
       const noticeMsg = $('ui.status.case_conflict.title', { type: typeLabel, expectedPath: normalizedPath, actualPath: matchedFile.path });
-      showSyncNotice(noticeMsg, 15000); // 提示持续 15 秒 / Duration of 15 seconds
+      const warning = createFragment();
+      setIcon(warning.createSpan({ cls: "fns-inline-icon" }), "alert-triangle");
+      warning.append(noticeMsg);
+      showSyncNotice(warning, 15000); // 提示持续 15 秒 / Duration of 15 seconds
       SyncLogManager.getInstance().addLog('receive', typeSync, $('ui.status.case_conflict.log', { actualPath: matchedFile.path }), 'error', relativePath);
       return true;
     }

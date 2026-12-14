@@ -185,9 +185,9 @@ export class SsoImportModal extends Modal {
             });
         confirmBtn.buttonEl.addClass("fns-sso-btn");
         if (this.isHighRisk) {
-            confirmBtn.buttonEl.addClass("fns-sso-btn-confirm--warning");
+            confirmBtn.buttonEl.addClass("mod-warning");
         } else {
-            confirmBtn.buttonEl.addClass("fns-sso-btn-confirm--safe");
+            confirmBtn.setCta();
         }
     }
 

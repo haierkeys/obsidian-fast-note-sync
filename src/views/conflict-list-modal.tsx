@@ -1,4 +1,5 @@
 import { App, Modal } from "obsidian";
+import { createPortal } from "react-dom";
 import { createRoot, Root } from "react-dom/client";
 import * as React from "react";
 
@@ -28,12 +29,13 @@ export class ConflictListModal extends Modal {
         ConflictListModal.activeInstance = this;
 
         const { contentEl } = this;
-        this.titleEl.setText($("ui.menu.conflicts"));
+        this.modalEl.setAttribute("aria-label", $("ui.menu.conflicts"));
+        this.titleEl.addClass("fns-list-title");
         this.containerEl.addClass("fns-ws-clients-modal-container"); // 复用样式，保持一致
 
         this.root = createRoot(contentEl);
         this.root.render(
-            <ConflictListView plugin={this.plugin} />
+            <ConflictListView plugin={this.plugin} titleEl={this.titleEl} />
         );
     }
 
@@ -50,7 +52,7 @@ export class ConflictListModal extends Modal {
     }
 }
 
-const ConflictListView = ({ plugin }: { plugin: FastSync }) => {
+const ConflictListView = ({ plugin, titleEl }: { plugin: FastSync; titleEl: HTMLElement }) => {
     // 动态同步 conflictedPaths 列表，检测到发生解决或新增时刷新
     const [conflicts, setConflicts] = React.useState<string[]>(() => Array.from(plugin.syncState.conflictedPaths));
 
@@ -74,7 +76,7 @@ const ConflictListView = ({ plugin }: { plugin: FastSync }) => {
 
     return (
         <div className="fns-ws-clients-view">
-            <div className="fns-ws-clients-header">
+            {createPortal(<div className="fns-ws-clients-header">
                 <div className="fns-ws-clients-title-group">
                     <LucideIcon icon="alert-triangle" size={20} style={{ color: 'var(--text-warning)' }} />
                     {$("ui.menu.conflicts")}
@@ -86,7 +88,7 @@ const ConflictListView = ({ plugin }: { plugin: FastSync }) => {
                         </span>
                     )}
                 </div>
-            </div>
+            </div>, titleEl)}
 
             <div className="fns-ws-clients-list">
                 {conflicts.length === 0 ? (

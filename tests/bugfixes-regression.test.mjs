@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import ts from "typescript";
+import { proto } from "../src/pb/v1/sync.js";
 
 const root = path.resolve(import.meta.dirname, "..");
 
@@ -613,4 +615,113 @@ const helpers = loadModule("src/lib/utils/helpers.ts", helpersRequireStub, {
   assert.equal(fakePlugin.settings.sharedPaths.length, 0);
 }
 
-console.log("bugfixes-regression.test.mjs: all 12 suites passed");
+// 13. Every sync batch carries the round's direction on both wire formats.
+{
+  const actions = loadModule("src/lib/sync/websocket_action.ts");
+  const { enSendDTOToProtobuf } = loadModule("src/pb/protobuf_mapper.ts", id =>
+    id === "./v1/sync" ? { proto } : actions);
+  const { handleRequestSend } = loadModule("src/lib/sync/operator.ts", id => {
+    if (id === "./websocket_action") return actions;
+    if (id === "../utils/helpers") return helpers;
+    return {};
+  });
+
+  for (const direction of [undefined, "pull", "push"]) {
+    for (const [pipelineWindowUp, itemCount] of [[0, 3], [2, 3], [2, 0]]) {
+      const sent = [];
+      const websocket = new EventEmitter();
+      websocket.SendMessage = async (action, payload) => {
+        sent.push({ action, payload });
+        websocket.emit(action + "BatchAck", payload);
+        return true;
+      };
+      const plugin = {
+        settings: { vault: "test", syncEnabled: true },
+        syncState: { direction, activeSyncContext: "round", syncUpChunkNum: 1, pipelineWindowUp },
+        folderSnapshotManager: { setFolderMtimes() {} },
+        websocket,
+      };
+      const items = Array.from({ length: itemCount }, (_, i) => ({ path: "item" + i }));
+      const common = { context: "round", lastTime: 0 };
+      await handleRequestSend(plugin, "note",
+        { ...common, notes: items, missingNotes: [] },
+        { ...common, files: items, missingFiles: [] },
+        {},
+        { ...common, folders: items, missingFolders: [] });
+      for (const action of ["FolderSync", "NoteSync", "FileSync"]) {
+        const batches = sent.filter(entry => entry.action === action);
+        assert.equal(batches.length, itemCount || 1);
+        for (const [index, { payload }] of batches.entries()) {
+          const packet = proto.v1.WSMessage.decode(enSendDTOToProtobuf(action, payload));
+          assert.equal(packet.type, action);
+          const decoded = proto.v1[action + "Request"].decode(packet.data);
+          for (const msg of [JSON.parse(JSON.stringify(payload)), decoded]) {
+            assert.equal(Object.hasOwn(msg, "direction"), direction !== undefined);
+            assert.equal(msg.direction || undefined, direction);
+            assert.equal(msg.context, "round");
+            assert.equal(msg.batchIndex, index);
+            assert.equal(msg.totalBatches, batches.length);
+          }
+        }
+      }
+    }
+  }
+}
+
+// 14. Mirror cleanup requires a verified transfer and an unchanged source and target.
+{
+  class TFile {
+    constructor(path) {
+      this.path = path;
+      this.extension = "md";
+      this.stat = { mtime: 1, size: 4 };
+    }
+  }
+  class TFolder {}
+  const { prepareMirror } = loadModule("src/lib/sync/mirror.ts", id => {
+    if (id === "obsidian") return { TFile, TFolder, normalizePath };
+    if (id === "../utils/helpers") return {
+      isFolderSyncPathExcluded: path => path.startsWith("private/"),
+      hashContentAsync: async value => value,
+    };
+    if (id === "./sync_log_manager") return { SyncLogManager: { getInstance: () => ({addLog() {}}) } };
+    return {};
+  });
+  for (const direction of ["push","pull"]) {
+    const push = direction === "push";
+    const entry = path => ({ path, revision:1, kind:"note", contentHash:"good", size:4 });
+    const local = new Map(["keep.md", "private/hidden.md", ...(push ? [] : ["old.md"])].map(path => [path,new TFile(path)]));
+    const remote = new Map(["keep.md", "private/hidden.md", ...(push ? ["old.md"] : [])].map(path => [path,entry(path)]));
+    const vault = {
+      getAllLoadedFiles: () => [...local.values()], getFileByPath: path => local.get(path),
+      getAbstractFileByPath: path => local.get(path), read: async () => "good",
+      adapter: { exists: async path => local.has(path), trashLocal: async path => local.delete(path) },
+    };
+    const p = {
+      app: {vault, fileManager: {trashFile: async file => local.delete(file.path)}},
+      settings:{vault:"demo",syncEnabled:true}, syncState:{activeSyncContext:"c",conflictedPaths:new Set()},
+      api: {mirrorInventory: async kind => kind === "note" ? [...remote.values()].map(row => ({...row})) : [],
+        removeMirrorItem: async item => remote.delete(item.path)}, fileHashManager:{removeFileHash() {}},
+    };
+    const plan = () => prepareMirror(p,"c",direction,[...local.keys()].map(path => ({path,contentHash:"good"})));
+    await assert.rejects(prepareMirror(p,"c",direction,[]),/Incomplete scan/);
+    let op = await plan();
+    assert.equal(op.changes.size,0);
+    p.syncState.activeSyncContext = null;
+    await assert.rejects(op.finish(),/cancelled/);
+    p.syncState.activeSyncContext = "c";
+    op = await plan();
+    remote.get("keep.md").contentHash = "bad";
+    await assert.rejects(op.finish(),/changed|mismatch/);
+    remote.get("keep.md").contentHash = "good";
+    op = await plan();
+    if (push) remote.get("old.md").revision++;
+    else local.get("old.md").stat.mtime++;
+    await assert.rejects(op.finish(),/Target changed/);
+    assert.ok((push ? remote : local).has("old.md"));
+    assert.equal((await (await plan()).finish()).note,1);
+    assert.deepEqual([...local.keys()],["keep.md","private/hidden.md"]);
+    assert.deepEqual([...remote.keys()],[...local.keys()]);
+  }
+}
+console.log("bugfixes-regression.test.mjs: all 14 suites passed");

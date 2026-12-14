@@ -288,7 +288,7 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
             }
           }
 
-          if (hasPendingLocalEdit || hasDivergedSinceLastSync || plugin.syncState.conflictedPaths.has(normalizedPath)) {
+          if (plugin.syncState.direction !== "pull" && (hasPendingLocalEdit || hasDivergedSinceLastSync || plugin.syncState.conflictedPaths.has(normalizedPath))) {
             // Issue #306: 若本地内容哈希与服务端一致，说明双方已天然收敛，无需制造误报冲突
             const localContentHash = await getLocalHash();
             if (data.contentHash && localContentHash === data.contentHash) {
@@ -418,7 +418,7 @@ export const receiveNoteUpload = async function (data: ReceivePathMessage, plugi
     const baseHash = plugin.fileHashManager.getPathHash(normalizedPath);
     const readMtime = file.stat.mtime;
     const readSize = file.stat.size;
-    let contentHash = plugin.fileHashManager.getValidHash(normalizedPath, readMtime, readSize);
+    let contentHash = plugin.syncState.direction === "push" ? null : plugin.fileHashManager.getValidHash(normalizedPath, readMtime, readSize);
     const content = await plugin.app.vault.read(file);
     if (contentHash === null) contentHash = await hashContentAsync(content);
 

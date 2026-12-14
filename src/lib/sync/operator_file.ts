@@ -532,6 +532,7 @@ export const fileRename = async function (file: TAbstractFile, oldfile: string, 
 export const receiveFileUpload = async function (data: FileUploadMessage, plugin: FastSync) {
   if (plugin.settings.syncEnabled == false) return;
   const normalizedPath = normalizePath(data.path);
+  const directionalUpload = !!plugin.syncState.direction;
   const incomingContext = (data as { context?: string }).context;
   const isSyncRoundUpload =
     data.pageIndex !== undefined ||
@@ -779,7 +780,7 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
       content = null;
 
       // 上传完成后，如果开启了附件云预览 - 上传后删除，则安全删除本地附件（P0-1）
-      if (plugin.settings.cloudPreviewEnabled && plugin.settings.cloudPreviewAutoDeleteLocal) {
+      if (!directionalUpload && plugin.settings.cloudPreviewEnabled && plugin.settings.cloudPreviewAutoDeleteLocal) {
         const ext = getFileExtension(normalizedPath);
         const isRestricted = FileCloudPreview.isRestrictedType(ext);
 

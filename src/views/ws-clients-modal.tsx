@@ -1,4 +1,5 @@
 import { App, Modal } from "obsidian";
+import { createPortal } from "react-dom";
 import { createRoot, Root } from "react-dom/client";
 import * as React from "react";
 
@@ -19,12 +20,13 @@ export class WSClientsModal extends Modal {
 
     onOpen() {
         const { contentEl } = this;
-        this.titleEl.setText($("ui.system.websocketClients"));
+        this.modalEl.setAttribute("aria-label", $("ui.system.websocketClients"));
+        this.titleEl.addClass("fns-list-title");
         this.containerEl.addClass("fns-ws-clients-modal-container");
 
         this.root = createRoot(contentEl);
         this.root.render(
-            <WSClientsView plugin={this.plugin} />
+            <WSClientsView plugin={this.plugin} titleEl={this.titleEl} />
         );
     }
 
@@ -38,7 +40,7 @@ export class WSClientsModal extends Modal {
     }
 }
 
-const WSClientsView = ({ plugin }: { plugin: FastSync }) => {
+const WSClientsView = ({ plugin, titleEl }: { plugin: FastSync; titleEl: HTMLElement }) => {
     const [clients, setClients] = React.useState<WSClient[]>([]);
     const [isLoading, setIsLoading] = React.useState(true);
     const [isAuth, setIsAuth] = React.useState<boolean>(!!plugin.websocket?.isAuth);
@@ -89,7 +91,7 @@ const WSClientsView = ({ plugin }: { plugin: FastSync }) => {
 
     return (
         <div className="fns-ws-clients-view">
-            <div className="fns-ws-clients-header">
+            {createPortal(<div className="fns-ws-clients-header">
                 <div className="fns-ws-clients-title-group">
                     <LucideIcon icon="monitor" size={20} />
                     {$("ui.system.websocketClients")}
@@ -109,7 +111,7 @@ const WSClientsView = ({ plugin }: { plugin: FastSync }) => {
                         <LucideIcon icon="refresh-cw" size={16} className={isLoading ? "is-spinning" : ""} />
                     </button>
                 </div>
-            </div>
+            </div>, titleEl)}
 
             <div className="fns-ws-clients-list">
                 {clients.length === 0 ? (

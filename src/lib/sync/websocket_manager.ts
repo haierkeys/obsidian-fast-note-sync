@@ -3,7 +3,7 @@ import { moment, Platform, normalizePath } from "obsidian";
 import { handleFileChunkDownload, BINARY_PREFIX_FILE_SYNC, clearUploadQueue, receiveFileUploadSessionNotFound, resetFileDownloadSessions } from "./operator_file";
 import { dump, addRandomParam, showSyncNotice, safeStringify, getPluginDir, hashContent } from "../utils/helpers";
 import { enSendDTOToProtobuf, deReceivePacket } from "../../pb/protobuf_mapper";
-import { receiveOperators, startupSync, startupFullSync, settleAllBatchSendSessionsOnClose } from "./operator";
+import { handleSync, receiveOperators, startupSync, startupFullSync, startupIncrementalSync, settleAllBatchSendSessionsOnClose } from "./operator";
 import { SyncLogManager } from "./sync_log_manager";
 import * as WSAction from "./websocket_action";
 import { WebSocketClient } from "./websocket_client";
@@ -32,6 +32,12 @@ const LIVE_EDIT_ACTIONS = new Set<WSAction.WSSendAction>([
   WSAction.SettingReceiveModify,
   WSAction.SettingReceiveDelete,
 ]);
+
+export function skipDirectionalAction(direction: "pull" | "push", action: string): boolean {
+  if (/^(Note|File|Folder|Setting)Sync(Delete|Rename|Clear)$/.test(action)) return true;
+  if (direction === "pull") return ["NoteSyncNeedPush", "FileUpload", "SettingSyncNeedUpload"].includes(action);
+  return /^(Note|File|Folder|Setting)Sync(Modify|Update|Mtime|ChunkDownload)$/.test(action);
+}
 
 const AUTH_ERROR_FALLBACK_MESSAGES: Record<number, string> = {
   307: "Authorization token is missing",
@@ -95,6 +101,49 @@ export class WebSocketManager {
   public client: WebSocketClient;
   private plugin: FastSync;
   private currentStartHandleId = 0;
+  private temporary?: { incremental: boolean; direction: "pull" | "push"; timer: number };
+  get oneWayPending() { return !!this.temporary; }
+
+  // A paused client must never enter the normal startup or reconnect path.
+  async runOneWay(direction: "pull" | "push", incremental = false) {
+    const p = this.plugin;
+    if (p.unloaded || this.temporary || p.isSyncing || p.syncState.activeSyncContext ||
+        !p.settings.syncEnabled || (direction === "push" && p.settings.readonlySyncEnabled) ||
+        !p.settings.api || !p.settings.apiToken || !p.settings.vault) {
+      showSyncNotice($("ui.tools.unavailable"));
+      return;
+    }
+    if (this.isRegister) {
+      if (!this.isAuth) return showSyncNotice($("ui.tools.waitConnection"));
+      return handleSync(p, incremental, "note", direction);
+    }
+    p.syncState.pendingSyncType = null;
+    const request = { direction, incremental, timer: window.setTimeout(() => {
+      if (this.temporary === request) {
+        this.unRegister(true);
+        showSyncNotice($("ui.status.failed"));
+      }
+    }, 30000) };
+    this.temporary = request;
+    showSyncNotice($("ui.menu.reconnecting"));
+    try {
+      await this.client.register();
+    } catch {
+      if (this.temporary === request) {
+        this.unRegister(true);
+        showSyncNotice($("ui.status.failed"));
+      }
+    }
+  }
+
+  private endTemporary() {
+    if (!this.temporary) return;
+    window.clearTimeout(this.temporary.timer);
+    this.temporary = undefined;
+    this.plugin.syncState.onRoundEnd = undefined;
+    this.plugin.syncState.pendingSyncType = null;
+    this.client.unRegister(true);
+  }
   // startupDelay 按设置文案（setting.sync.startup_delay_desc）本意是只延迟"首次"检查更新，
   // 用于错开 Obsidian 启动时其他插件并发加载造成的卡顿；不应在每次断线重连时都重复套用。
   // startupDelay is documented as delaying only the "first" update check, to avoid contending
@@ -180,6 +229,7 @@ export class WebSocketManager {
         dump("Service authorization");
       },
       onClose: (_client, _code, _reason) => {
+        this.endTemporary();
         this.resetConnectionRuntimeState();
       },
       onMessage: (_client, action, data) => {
@@ -195,7 +245,7 @@ export class WebSocketManager {
 
     // 绑定大流量下载 binary handler
     this.client.registerBinaryHandler(BINARY_PREFIX_FILE_SYNC, (data) => {
-      void handleFileChunkDownload(data, this.plugin);
+      if ((!this.temporary || this.plugin.syncState.activeSyncContext) && this.plugin.syncState.direction !== "push") void handleFileChunkDownload(data, this.plugin);
     });
   }
 
@@ -271,20 +321,34 @@ export class WebSocketManager {
   public addActivityListener(listener: () => void) {
     this.client.addActivityListener(listener);
   }
+  public pause() {
+    this.connectOnly = false;
+    window.sessionStorage.setItem("fast-note-sync:paused:" + this.plugin.app.vault.getName(), "1");
+    this.unRegister(true);
+  }
+  private connectOnly = false;
+  public resume(connectOnly = false) {
+    if (this.temporary) return;
+    this.connectOnly = connectOnly;
+    window.sessionStorage.removeItem("fast-note-sync:paused:" + this.plugin.app.vault.getName());
+    return this.register();
+  }
   public register() {
     return this.client.register();
   }
   public unRegister(setUnregistered = false) {
-    this.client.unRegister(setUnregistered);
+    if (this.temporary) this.endTemporary();
+    else this.client.unRegister(setUnregistered);
     this.resetConnectionRuntimeState();
   }
   public isConnected(): boolean {
     return this.client.isConnected();
   }
   public triggerReconnect() {
-    this.client.triggerReconnect();
+    if (this.isRegister && !this.temporary) this.client.triggerReconnect();
   }
   public SendMessage(action: WSAction.WSSendAction, data: unknown, before?: () => boolean, after?: () => void, context?: string): Promise<boolean> {
+    if (LIVE_EDIT_ACTIONS.has(action) && (this.plugin.syncState.direction === "pull" || (this.temporary && !context))) return Promise.resolve(false);
     const injectedData = this.injectContext(action, data, context);
     return this.client.SendMessage(action, injectedData, before, () => {
       // Record the send event in sync logs
@@ -294,6 +358,7 @@ export class WebSocketManager {
     });
   }
   public Send(action: WSAction.WSSendAction, data: unknown, after?: () => void, context?: string): boolean {
+    if (LIVE_EDIT_ACTIONS.has(action) && (this.plugin.syncState.direction === "pull" || (this.temporary && !context))) return false;
     const injectedData = this.injectContext(action, data, context);
     return this.client.Send(action, injectedData, () => {
       // Record the send event in sync logs
@@ -322,6 +387,7 @@ export class WebSocketManager {
     return data;
   }
   public SendBinary(data: ArrayBuffer | Uint8Array, prefix: string, before?: () => boolean, after?: () => void) {
+    if (this.plugin.syncState.direction === "pull") return Promise.resolve("cancelled" as const);
     return this.client.SendBinary(data, prefix, before, after);
   }
 
@@ -345,6 +411,7 @@ export class WebSocketManager {
 
     if (msgAction === WSAction.ClientReceiveAuth) {
       if (data.code <= 0 || data.code >= 300) {
+        if (this.temporary) this.unRegister(true);
         showSyncNotice(formatAuthorizationError(data), 6000);
         return;
       } else {
@@ -410,6 +477,10 @@ export class WebSocketManager {
       return;
     }
 
+    if (this.temporary && !this.plugin.syncState.activeSyncContext) return;
+    // A live broadcast must not overwrite the authoritative source or race the snapshot.
+    if (this.plugin.syncState.direction && !data.context && /^(Note|File|Folder|Setting)Sync(Modify|Delete|Rename|Update|Mtime|Clear)$/.test(msgAction)) return;
+
     // 校验 Vault 归属（错误与成功分支均需先校验，防止跨库消息污染本库计数与状态）
     if (typeof data === "object" && "vault" in data && data.vault != null && data.vault !== "" && data.vault !== this.plugin.settings.vault) {
       dump("Service vault " + data.vault + " not match " + this.plugin.settings.vault);
@@ -437,6 +508,21 @@ export class WebSocketManager {
       // n>0 = 下载第 n-1 页，转换为内部 0-based 值并入 payload.pageIndex
       const rawPageIndex = typeof data.pageIndex === 'number' ? data.pageIndex : 0;
       const pageIndex = rawPageIndex > 0 ? rawPageIndex - 1 : undefined;
+
+      const direction = this.plugin.syncState.direction;
+      const path = (data.data as {path?:string} | undefined)?.path;
+      const outsideMirror = direction && path && (!this.plugin.syncState.mirror?.allowed.has(path)) &&
+        /^(NoteSyncModify|NoteSyncMtime|FileSyncUpdate|FileSyncMtime|FolderSyncModify|NoteSyncNeedPush|FileUpload)$/.test(msgAction) &&
+        this.plugin.syncState.activeSyncContext?.startsWith("mirror-v1-");
+      if (direction && (outsideMirror || skipDirectionalAction(direction, msgAction))) {
+        // Skipped page entries still count towards the ACK watermark. Live broadcasts do not.
+        if (incomingContext || pageIndex !== undefined) {
+          const kind = msgAction.startsWith("Note") ? "note" : msgAction.startsWith("File") ? "file" :
+            msgAction.startsWith("Folder") ? "folder" : "setting";
+          this.plugin.recordSyncCompleted(kind, pageIndex);
+        }
+        return;
+      }
 
       let payload: unknown = data.data;
       if (typeof data.data === 'object' && data.data !== null) {
@@ -650,7 +736,7 @@ export class WebSocketManager {
       dump(`[Negotiation] StartHandle entered without pv2 negotiation — treating server as v1 (stop-and-wait fallback)`);
     }
 
-    if (this.plugin.settings.startupDelay > 0 && !this.hasAppliedStartupDelay) {
+    if (!this.temporary && this.plugin.settings.startupDelay > 0 && !this.hasAppliedStartupDelay) {
       this.hasAppliedStartupDelay = true;
       dump(`Startup delay: ${this.plugin.settings.startupDelay}ms`);
       await new Promise((resolve) => window.setTimeout(resolve, this.plugin.settings.startupDelay));
@@ -697,34 +783,34 @@ export class WebSocketManager {
       return;
     }
 
+    const request = this.temporary;
+    if (request) {
+      window.clearTimeout(request.timer);
+      const state = this.plugin.syncState;
+      if (state.onRoundEnd) return;
+      state.onRoundEnd = () => this.endTemporary();
+      try {
+        await handleSync(this.plugin, request.incremental, "note", request.direction);
+      } finally {
+        if (this.temporary === request && !state.activeSyncContext) this.endTemporary();
+      }
+      return;
+    }
+
+    if (this.connectOnly) {
+      this.connectOnly = false;
+      return;
+    }
     this.plugin.isFirstSync = true;
 
     // 检查是否有用户手动触发的待执行同步 / Check if user manually triggered a pending sync
     const pendingType = this.plugin.syncState.pendingSyncType;
     this.plugin.syncState.pendingSyncType = null;
 
-    if (this.plugin.settings.manualSyncEnabled) {
-      // 如果用户手动触发了同步，即使 manualSyncEnabled 也执行一次
-      // If user manually triggered sync, execute once even with manualSyncEnabled
-      if (pendingType) {
-        if (pendingType === 'full') {
-          void startupFullSync(this.plugin);
-        } else {
-          void startupSync(this.plugin);
-        }
-      } else {
-        dump("Full Manual Sync Mode enabled, skipping startup sync");
-      }
-      return;
-    }
-
-    // 有 pending 同步请求时，使用 pending 的类型；否则走默认增量同步
-    // If pending sync requested, use its type; otherwise default incremental
-    if (pendingType === 'full') {
-      void startupFullSync(this.plugin);
-    } else {
-      void startupSync(this.plugin);
-    }
+    if (pendingType === "default") void startupSync(this.plugin);
+    else if (pendingType === "full") void startupFullSync(this.plugin);
+    else if (pendingType === "incremental" || !this.plugin.settings.manualSyncEnabled)
+      void startupIncrementalSync(this.plugin);
   }
 
   private async handleConflictError(data: StructuredMessageData) {

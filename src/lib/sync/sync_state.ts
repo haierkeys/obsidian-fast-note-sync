@@ -90,10 +90,24 @@ export class SyncState {
   /** 当前同步类型 / Current sync type */
   currentSyncType: "full" | "incremental" = "incremental";
   /** 当前活跃的同步上下文 UUID / Current active sync context UUID */
-  activeSyncContext: string | null = null;
+  private context: string | null = null;
+  direction: "pull" | "push" | undefined;
+  mirror?: Awaited<ReturnType<typeof import("./mirror").prepareMirror>>;
+  onRoundEnd?: () => void;
+  get activeSyncContext(): string | null { return this.context; }
+  set activeSyncContext(value: string | null) {
+    if (value !== this.context || !value) this.direction = undefined;
+    this.context = value;
+    if (!value) {
+      this.mirror = undefined;
+      const done = this.onRoundEnd;
+      this.onRoundEnd = undefined;
+      done?.();
+    }
+  }
   /** 用户通过 ribbon 手动触发的待执行同步类型（断开时暂存，重连成功后执行）
    *  Pending sync type triggered manually via ribbon (stored when disconnected, executed after reconnect) */
-  pendingSyncType: 'incremental' | 'full' | null = null;
+  pendingSyncType: 'incremental' | 'full' | 'default' | null = null;
   /**
    * C9: 本轮同步中是否有类型被离线超墓碑期保护拦截（用户点击「取消」）。
    * checkSyncCompletion 需据此判断本轮是否可信地"完成"，避免无条件刷新 lastSyncSuccessTime

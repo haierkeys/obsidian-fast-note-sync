@@ -1,6 +1,6 @@
 {
   "name": "fast-note-sync",
-  "version": "2.4.1",
+  "version": "2.4.2",
   "type": "module",
   "description": "Real-time sync of your vaults across server, mobile, and web; shareable with anyone; supports REST and MCP integrations to build your personal AI knowledge base.",
   "main": "main.js",
@@ -25,7 +25,7 @@
   },
   "keywords": [],
   "author": "",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "devDependencies": {
     "@types/node": "^25.9.5",
     "@types/react": "^18.3.31",

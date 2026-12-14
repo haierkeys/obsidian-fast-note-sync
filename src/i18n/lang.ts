@@ -133,6 +133,14 @@ function interpolate(str: string, params: Record<string, unknown>): string {
 }
 
 
+export function logActionLabel(action: string, developer: boolean): string {
+    if (developer) {
+        const original = resolveLocale()[`ui.log.technical.${action}`];
+        if (original) return original;
+    }
+    return $(`ui.log.action.${action}` as keyof typeof en);
+}
+
 export function $(
     str: Extract<keyof typeof en, string>,
     params?: Record<string, unknown>

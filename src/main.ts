@@ -14,6 +14,7 @@ import { RecycleBinModal } from "./views/recycle-bin-modal";
 import { FileCloudPreview } from "./lib/storage/file_cloud_preview";
 import { FileHashManager } from "./lib/storage/file_hash_manager";
 import { DebugLogManager } from "./lib/utils/debug_log_manager";
+import { installDashboard, Dashboard, DASHBOARD } from "./views/dashboard";
 import { SyncLogManager } from "./lib/sync/sync_log_manager";
 import { DebugLogModal } from "./views/debug-log-modal";
 import { VersionManager } from "./lib/utils/version_manager";
@@ -68,6 +69,7 @@ export default class FastSync extends Plugin {
   statusBarManager: StatusBarManager              // 状态栏管理器
   readonly progressTracker = new SyncProgressTracker() // 进度追踪器
   private menuManagerInitialized = false          // 防止 onLayoutReady 重复初始化 / Guard against duplicate onLayoutReady init
+  get unloaded() { return this.isUnloaded }
   private isUnloaded = false                      // 插件卸载标记，阻断异步回调复活 / Unload guard to prevent post-unload resurrection
   private activityTimer: number | null = null     // 活动指示器定时器 / Activity indicator timer
   private applyingExternalSettings = false        // 防止 onExternalSettingsChange 重入保存循环 / Re-entrancy guard
@@ -406,13 +408,13 @@ export default class FastSync extends Plugin {
     // 注册自定义颜色图标 / Register custom colored icons
     resetFileOperations()
     const colors = {
-      'note': '#08b94e',
-      'attachment': '#7C4DFF',
-      'folder': '#1E88E5',
-      'config': '#FF8A33',
-      'other': '#6367FF',
-      'send': '#FF8C00',
-      'receive': '#007BFF'
+      'note': 'var(--color-green)',
+      'attachment': 'var(--color-purple)',
+      'folder': 'var(--color-cyan)',
+      'config': 'var(--color-orange)',
+      'other': 'var(--color-blue)',
+      'send': 'var(--color-orange)',
+      'receive': 'var(--color-blue)'
     };
 
     Object.entries(colors).forEach(([key, color]) => {
@@ -425,6 +427,7 @@ export default class FastSync extends Plugin {
     this.localStorageManager = new LocalStorageManager(this)
     this.api = new HttpApiService(this)
     this.websocket = new WebSocketManager(this)
+    if (window.sessionStorage.getItem("fast-note-sync:paused:" + this.app.vault.getName())) this.websocket.isRegister = false
 
     await this.loadSettings()
 
@@ -540,6 +543,7 @@ export default class FastSync extends Plugin {
     this.menuManager = new MenuManager(this)
     this.menuManager.statusBarManager = this.statusBarManager
     this.menuManager.initRibbon()
+    this.registerView(DASHBOARD, leaf => new Dashboard(leaf, this))
 
     // 大部分初始化逻辑移动到 onLayoutReady 之后，避免阻塞 Obsidian 启动
     this.app.workspace.onLayoutReady(() => {
@@ -584,6 +588,7 @@ export default class FastSync extends Plugin {
       // 3. 初始化 UI 管理器（ribbon 已在 onLayoutReady 之前创建，这里只完成其余初始化）
       // UI manager: ribbon was already created before onLayoutReady; finish the rest here
       this.menuManager.init()
+      installDashboard(this)
 
       // 注册 WebSocket 状态监听 (Register WebSocket status listener)
       this.websocket.addStatusListener((status: boolean) => {
@@ -933,6 +938,12 @@ export default class FastSync extends Plugin {
     }
   }
 
+  async setDeveloperLogOutput(value: boolean) {
+    this.settings.developerLogOutput = value
+    SyncLogManager.getInstance().refreshViews()
+    await this.saveSettings()
+  }
+
   async saveSettings() {
     if (this.settings.api && this.settings.apiToken) {
       this.settings.api = this.settings.api.replace(/\/+$/, "") // 去除尾部斜杠
@@ -1145,6 +1156,20 @@ export default class FastSync extends Plugin {
 
     dump(`Updating runtime API due to redirect: ${this.runApi} -> ${cleanUrl}`);
     this.runtimeConfig.update(cleanUrl);
+  }
+
+  async openDashboard() {
+    const workspace = this.app.workspace;
+    const existing = workspace.getLeavesOfType(DASHBOARD);
+    let leaf = existing.find(candidate => candidate.getRoot() === workspace.rootSplit);
+    if (!leaf) {
+      leaf = workspace.getLeaf("tab");
+      await leaf.setViewState({ type: DASHBOARD, active: true });
+    }
+    await workspace.revealLeaf(leaf);
+    for (const old of workspace.getLeavesOfType(DASHBOARD)) {
+      if (old.getRoot() === workspace.leftSplit || old.getRoot() === workspace.rightSplit) old.detach();
+    }
   }
 
   async activateLogView(onlyFailed?: boolean) {

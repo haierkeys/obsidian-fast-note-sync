@@ -483,7 +483,7 @@ export class SyncProgressTracker {
    * Force completion (100%) when the entire sync cycle completes.
    * 当同步完成时，强制将进度推到 100%。
    */
-  forceComplete(): void {
+  forceComplete(success = false): void {
     this.isForcedComplete = true;
     this.clearNotifyTimer();
     // 同步已结束（完成/取消/超时保底），清理所有停滞重发 timer（设计稿 §4.5）
@@ -495,7 +495,7 @@ export class SyncProgressTracker {
       this.onChange(100, detail, 'idle');
     }
     if (this.onProgressChange) {
-      this.onProgressChange(100, detail, 'idle');
+      this.onProgressChange(success ? 100 : 0, detail, 'idle');
     }
   }
 
@@ -648,7 +648,7 @@ export class SyncProgressTracker {
     };
 
     if (this.hashProgress < 1) {
-      parts.push(`哈希计算: ${Math.round(this.hashProgress * 100)}%`);
+      parts.push(`检查文件: ${Math.round(this.hashProgress * 100)}%`);
     }
 
     for (const type of this.activeTypes) {
@@ -659,7 +659,7 @@ export class SyncProgressTracker {
       if (prog.pageTaskTotal > 0) {
         parts.push(`${label} ${prog.pageTaskCompleted}/${prog.pageTaskTotal}`);
       } else if (prog.downloadPageIndex !== -1) {
-        parts.push(`${label} 页码 ${prog.downloadPageIndex + 1}`);
+        parts.push(`${label} 第 ${prog.downloadPageIndex + 1} 页`);
       } else if (!prog.uploadComplete) {
         parts.push(`${label} 发送中`);
       }

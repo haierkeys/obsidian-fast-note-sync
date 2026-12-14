@@ -1,3 +1,4 @@
+import type { MirrorItem, MirrorKind } from "../sync/mirror";
 
 
 import { requestUrl } from "obsidian";
@@ -67,6 +68,8 @@ export interface SupportPager {
 
 export interface NoteListResponse {
     list: {
+        lastTime?: number;
+        clientName?: string;
         id: number;
         path: string;
         pathHash: string;
@@ -573,9 +576,73 @@ export class HttpApiService {
         return res.data;
     }
 
+    private restrictedLogApi?: string;
+
+    // The server returns newest log entries first. Keep the time and client paired.
+    async latestRemoteActivity(signal: AbortSignal) {
+        const vault = this.plugin.settings.vault;
+        if (!vault) return null;
+        const params = new URLSearchParams({ vault, page: "1", pageSize: "20" });
+        const server = this.plugin.runApi || this.plugin.settings.api;
+        if (this.restrictedLogApi !== server) {
+            try {
+                const { json, status } = await this.request("/api/sync-logs?" + params.toString(), { method: "GET", signal });
+                if (status === 403 || status === 404 || (json as ApiResponse)?.code === 314) {
+                    this.restrictedLogApi = server;
+                }
+                type Entry = { status: number; createdAt: string; clientName?: string };
+                const items = (json as ApiResponse<{ list: Entry[] }>)?.data?.list;
+                if (this.isSuccess(json) && Array.isArray(items)) {
+                    const item = items.find(entry => entry.status === 1 && entry.createdAt);
+                    return item ? { time: item.createdAt, device: item.clientName, noteOnly: false } : null;
+                }
+            } catch {
+                if (signal.aborted) return null;
+            }
+        }
+        // WebGUI-only deployments still expose the latest modified note's metadata.
+        if (signal.aborted || vault !== this.plugin.settings.vault) return null;
+        const note = (await this.getNoteList(1, 1, false, "", signal)).list[0];
+        if (!note) return null;
+        const time = note.lastTime ? new Date(note.lastTime).toLocaleString() : note.updatedAt;
+        return time ? { time, device: note.clientName, noteOnly: true } : null;
+    }
+
     /**
      * 获取笔记列表（支持回收站模式）
      */
+    async changeOrigins(kind: "note" | "file" | "setting" | "folder", paths: string[]) {
+        const vault = this.plugin.settings.vault;
+        const hashes = [...new Set(paths.map(path => hashContent(path)))].join(",");
+        const params = new URLSearchParams({vault, hashes});
+        const {status,json} = await this.request(`/api/${kind}/origins?${params.toString()}`, {method:"GET"});
+        type Result = {clientName:string;items:{path:string;clientName:string;action:string}[]};
+        const data = (json as ApiResponse<Result> | null)?.data;
+        if (status !== 200 || !this.isSuccess(json) || !Array.isArray(data?.items)) return null;
+        return data;
+    }
+
+    async mirrorInventory(kind: MirrorKind): Promise<MirrorItem[]> {
+        const vault = this.plugin.settings.vault;
+        const {status,json} = await this.request(`/api/${kind}s?mirror=1&vault=${encodeURIComponent(vault)}`, {method:"GET"});
+        const data = (json as ApiResponse<{mirror:number;vault:string;kind:string;items:MirrorItem[]}> | null)?.data;
+        if (status !== 200 || !this.isSuccess(json) || data?.mirror !== 1 || data.vault !== vault ||
+            data.kind !== kind || !Array.isArray(data.items)) throw Error("Mirror inventory unavailable: " + kind);
+        return data.items.map(item => {
+            if (typeof item.path !== "string" || !item.path || !Number.isSafeInteger(item.revision) ||
+                (kind !== "folder" && (!item.contentHash || typeof item.contentHash !== "string" || !Number.isSafeInteger(item.size))))
+                throw Error("Invalid mirror inventory: " + kind);
+            return {...item,kind};
+        });
+    }
+
+    async removeMirrorItem(item: MirrorItem) {
+        const {status,json} = await this.request(`/api/${item.kind}?mirrorRevision=${item.revision}`, {
+            method:"DELETE", body:JSON.stringify({vault:this.plugin.settings.vault,path:item.path,pathHash:hashContent(item.path)})
+        });
+        if (status !== 200 || !this.isSuccess(json)) throw Error("Mirror delete failed: " + item.path);
+    }
+
     async getNoteList(page = 1, pageSize = 20, isRecycle = false, keyword = "", signal?: AbortSignal): Promise<NoteListResponse> {
         const params = new URLSearchParams({
             vault: this.plugin.settings.vault,

@@ -52,6 +52,7 @@ export interface SyncLog {
     progress?: number;
     message?: string;
     vault?: string;
+    clientName?: string;
 }
 
 interface SyncSummaryStats {
@@ -112,6 +113,51 @@ export class SyncLogManager {
     private notifyTimer: number | null = null;
     private notifyPending = false;
 
+    private originTimer: number | null = null;
+    private pendingOrigins = new Set<string>();
+
+    // Audit rows are flushed in batches by the service. Resolve the exact path and
+    // resource type together, never infer the author from the latest vault activity.
+    private queueOrigin(log: SyncLog) {
+        if (!this.plugin || !log.path || log.clientName || log.type !== "receive" ||
+            log.status === "error" || log.category === "other" || log.category === "summary") return;
+        this.pendingOrigins.add(log.id);
+        if (this.originTimer === null) this.originTimer = window.setTimeout(() => {
+            this.originTimer = null;
+            void this.resolveOrigins().catch(() => { /* optional on older servers */ });
+        }, 900);
+    }
+
+    private async resolveOrigins() {
+        const plugin = this.plugin;
+        if (!plugin) return;
+        const vault = plugin.settings.vault, server = plugin.runApi;
+        const ids = [...this.pendingOrigins].reverse();
+        this.pendingOrigins.clear();
+        const valid = () => this.plugin === plugin && plugin.settings.vault === vault && plugin.runApi === server;
+        for (const [category, kind] of [["note","note"],["attachment","file"],["folder","folder"],["config","setting"]] as const) {
+            const rows = ids.map(id => this.logs.get(id)).filter((row): row is SyncLog =>
+                !!row?.path && row.category === category && !row.clientName && row.vault === vault);
+            for (let i=0; i<rows.length; i+=96) {
+                if (!valid()) return;
+                const batch = rows.slice(i,i+96);
+                const data = await plugin.api.changeOrigins(kind,batch.map(row => row.path!));
+                if (!valid() || !data) break;
+                const byPath = new Map(data.items.map(item => [item.path,item]));
+                for (const row of batch) {
+                    const current = this.logs.get(row.id);
+                    if (!current || current.clientName || current.path !== row.path) continue;
+                    const origin = byPath.get(row.path!);
+                    if (!origin || typeof origin.clientName !== "string" || !origin.clientName.trim()) continue;
+                    if (/Delete/.test(row.action) !== /delete/.test(origin.action)) continue;
+                    if (/Rename/.test(row.action) && origin.action !== "rename") continue;
+                    this.logs.set(row.id,{...current,clientName:origin.clientName.trim()});
+                }
+                this.notify();
+            }
+        }
+    }
+
     private constructor() { }
 
     public static getInstance(): SyncLogManager {
@@ -126,6 +172,9 @@ export class SyncLogManager {
     }
 
     public dispose(): void {
+        if (this.originTimer !== null) window.clearTimeout(this.originTimer);
+        this.originTimer = null;
+        this.pendingOrigins.clear();
         if (this.notifyTimer !== null) {
             window.clearTimeout(this.notifyTimer);
             this.notifyTimer = null;
@@ -145,9 +194,12 @@ export class SyncLogManager {
         return 'other';
     }
 
-    public addOrUpdateLog(log: Partial<SyncLog> & { id: string, action: string, type: LogType }, opts?: { skipPersist?: boolean }) {
+    public addOrUpdateLog(log: Partial<SyncLog> & { id: string, action: string, type: LogType }, opts?: { skipPersist?: boolean; clientName?: string }) {
         const existingLog = this.logs.get(log.id);
         const category = this.getCategory(log.action);
+        const own = log.type === "send" || log.type === "info" || /Ack$/.test(log.action) || log.action === "FileUpload";
+        const clientName = log.clientName || existingLog?.clientName || (own ? this.plugin?.getClientName() : undefined);
+        const vault = log.vault || existingLog?.vault || this.plugin?.settings.vault;
 
         if (existingLog) {
             // Update existing log - PRESERVE existing timestamp
@@ -169,7 +221,7 @@ export class SyncLogManager {
             const updatedLog: SyncLog = {
                 ...existingLog,
                 ...log,
-                category,
+                clientName, vault, category,
                 status: targetStatus,
                 progress: targetProgress,
                 timestamp: existingLog.timestamp // Keep the original start time
@@ -200,9 +252,10 @@ export class SyncLogManager {
                 status: log.status || 'success',
                 progress: log.progress,
                 message: log.message,
-                vault: log.vault
+                vault, clientName
             };
             this.logs.set(log.id, newLog);
+            this.queueOrigin(newLog);
             if (newLog.status === 'error') {
                 this.onStatusTransition(undefined, 'error');
             }
@@ -309,7 +362,7 @@ export class SyncLogManager {
         return value;
     }
 
-    public addLog(type: LogType, action: string, message?: string, status: LogStatus = 'success', path?: string, vault?: string, opts?: { skipPersist?: boolean }) {
+    public addLog(type: LogType, action: string, message?: string, status: LogStatus = 'success', path?: string, vault?: string, opts?: { skipPersist?: boolean; clientName?: string }) {
         this.addOrUpdateLog({
             id: Math.random().toString(36).substring(2, 11),
             type,
@@ -318,6 +371,7 @@ export class SyncLogManager {
             status,
             path,
             vault,
+            clientName: opts?.clientName,
             timestamp: Date.now()
         }, opts);
     }
@@ -341,11 +395,13 @@ export class SyncLogManager {
         }
 
         const msgData = data as { 
-            data?: { Path?: string; path?: string; Vault?: string; vault?: string; sessionId?: string; SessionID?: string };
+            clientName?: string;
+            data?: { clientName?: string; Path?: string; path?: string; Vault?: string; vault?: string; sessionId?: string; SessionID?: string };
             Path?: string; path?: string; Vault?: string; vault?: string; sessionId?: string; SessionID?: string;
             code?: number; message?: string;
         };
 
+        const clientName = msgData.data?.clientName || msgData.clientName;
         // 提取路径信息
         const logPath = msgData.data?.Path || msgData.Path || msgData.path || msgData.data?.path;
         // 提取 Vault 信息
@@ -388,7 +444,7 @@ export class SyncLogManager {
                 action: logAction,
                 status: targetStatus,
                 path: logPath,
-                vault: logVault,
+                vault: logVault, clientName,
                 message: msgData.message || (isError && msgData.code !== undefined ? formatErrorCodeMessage(msgData.code) : undefined)
             }, { skipPersist });
         } else {
@@ -398,7 +454,7 @@ export class SyncLogManager {
             const status: LogStatus = isError ? 'error' : 'success';
             const message = msgData.message || (isError && msgData.code !== undefined ? formatErrorCodeMessage(msgData.code) : undefined);
             const skipPersist = HIGH_FREQUENCY_RECEIVE_ACTIONS.has(action) && status === 'success';
-            this.addLog('receive', logAction, message, status, logPath, logVault, { skipPersist });
+            this.addLog('receive', logAction, message, status, logPath, logVault, { skipPersist, clientName });
         }
     }
 
@@ -485,6 +541,10 @@ export class SyncLogManager {
         return () => this.listeners.delete(listener);
     }
 
+    public refreshViews() {
+        this.doNotify();
+    }
+
     private doNotify() {
         this.listeners.forEach(listener => listener(this.getLogs()));
     }
@@ -545,7 +605,8 @@ export class SyncLogManager {
                 }
             }
 
-            const line = `[${timeStr}] [${typeStr}] [${categoryStr}] [${statusStr}] ${actionStr}${pathStr}${msgStr}\n`;
+            const device = log.clientName ? ` [Device: ${log.clientName.replace(/[\r\n]/g, " ")}]` : "";
+            const line = `[${timeStr}] [${typeStr}] [${categoryStr}] [${statusStr}] ${actionStr}${pathStr}${msgStr}${device}\n`;
 
             // 使用 Obsidian API 追加文件
             await this.plugin.app.vault.adapter.append(this.logFilePath, line);

@@ -3141,6 +3141,7 @@ export const proto = $root.proto = (() => {
              * @property {Array.<proto.v1.NoteSyncDelNote.$Properties>|null} [missingNotes] NoteSyncRequest missingNotes
              * @property {number|null} [batchIndex] NoteSyncRequest batchIndex
              * @property {number|null} [totalBatches] NoteSyncRequest totalBatches
+             * @property {string|null} [direction] NoteSyncRequest direction
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -3240,6 +3241,14 @@ export const proto = $root.proto = (() => {
             NoteSyncRequest.prototype.totalBatches = 0;
 
             /**
+             * NoteSyncRequest direction.
+             * @member {string} direction
+             * @memberof proto.v1.NoteSyncRequest
+             * @instance
+             */
+            NoteSyncRequest.prototype.direction = "";
+
+            /**
              * Creates a new NoteSyncRequest instance using the specified properties.
              * @function create
              * @memberof proto.v1.NoteSyncRequest
@@ -3290,6 +3299,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 7, wireType 0 =*/56).int32(message.batchIndex);
                 if (message.totalBatches != null && $Object.hasOwnProperty.call(message, "totalBatches") && message.totalBatches !== 0)
                     writer.uint32(/* id 8, wireType 0 =*/64).int32(message.totalBatches);
+                if (message.direction != null && $Object.hasOwnProperty.call(message, "direction") && message.direction !== "")
+                    writer.uint32(/* id 9, wireType 2 =*/74).string(message.direction);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -3406,6 +3417,15 @@ export const proto = $root.proto = (() => {
                                 delete message.totalBatches;
                             continue;
                         }
+                    case 9: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.direction = value;
+                            else
+                                delete message.direction;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
@@ -3491,6 +3511,9 @@ export const proto = $root.proto = (() => {
                 if (message.totalBatches != null && $Object.hasOwnProperty.call(message, "totalBatches"))
                     if (!$util.isInteger(message.totalBatches))
                         return "totalBatches: integer expected";
+                if (message.direction != null && $Object.hasOwnProperty.call(message, "direction"))
+                    if (!$util.isString(message.direction))
+                        return "direction: string expected";
                 return null;
             };
 
@@ -3564,6 +3587,9 @@ export const proto = $root.proto = (() => {
                 if (object.totalBatches != null)
                     if ($Number(object.totalBatches) !== 0)
                         message.totalBatches = object.totalBatches | 0;
+                if (object.direction != null)
+                    if (typeof object.direction !== "string" || object.direction.length)
+                        message.direction = $String(object.direction);
                 return message;
             };
 
@@ -3599,6 +3625,7 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.batchIndex = 0;
                     object.totalBatches = 0;
+                    object.direction = "";
                 }
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     object.context = message.context;
@@ -3630,6 +3657,8 @@ export const proto = $root.proto = (() => {
                     object.batchIndex = message.batchIndex;
                 if (message.totalBatches != null && $Object.hasOwnProperty.call(message, "totalBatches"))
                     object.totalBatches = message.totalBatches;
+                if (message.direction != null && $Object.hasOwnProperty.call(message, "direction"))
+                    object.direction = message.direction;
                 return object;
             };
 
@@ -9571,6 +9600,7 @@ export const proto = $root.proto = (() => {
              * @property {Array.<proto.v1.FileSyncDelFile.$Properties>|null} [missingFiles] FileSyncRequest missingFiles
              * @property {number|null} [batchIndex] FileSyncRequest batchIndex
              * @property {number|null} [totalBatches] FileSyncRequest totalBatches
+             * @property {string|null} [direction] FileSyncRequest direction
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -9670,6 +9700,14 @@ export const proto = $root.proto = (() => {
             FileSyncRequest.prototype.totalBatches = 0;
 
             /**
+             * FileSyncRequest direction.
+             * @member {string} direction
+             * @memberof proto.v1.FileSyncRequest
+             * @instance
+             */
+            FileSyncRequest.prototype.direction = "";
+
+            /**
              * Creates a new FileSyncRequest instance using the specified properties.
              * @function create
              * @memberof proto.v1.FileSyncRequest
@@ -9720,6 +9758,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 7, wireType 0 =*/56).int32(message.batchIndex);
                 if (message.totalBatches != null && $Object.hasOwnProperty.call(message, "totalBatches") && message.totalBatches !== 0)
                     writer.uint32(/* id 8, wireType 0 =*/64).int32(message.totalBatches);
+                if (message.direction != null && $Object.hasOwnProperty.call(message, "direction") && message.direction !== "")
+                    writer.uint32(/* id 9, wireType 2 =*/74).string(message.direction);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -9836,6 +9876,15 @@ export const proto = $root.proto = (() => {
                                 delete message.totalBatches;
                             continue;
                         }
+                    case 9: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.direction = value;
+                            else
+                                delete message.direction;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
@@ -9921,6 +9970,9 @@ export const proto = $root.proto = (() => {
                 if (message.totalBatches != null && $Object.hasOwnProperty.call(message, "totalBatches"))
                     if (!$util.isInteger(message.totalBatches))
                         return "totalBatches: integer expected";
+                if (message.direction != null && $Object.hasOwnProperty.call(message, "direction"))
+                    if (!$util.isString(message.direction))
+                        return "direction: string expected";
                 return null;
             };
 
@@ -9994,6 +10046,9 @@ export const proto = $root.proto = (() => {
                 if (object.totalBatches != null)
                     if ($Number(object.totalBatches) !== 0)
                         message.totalBatches = object.totalBatches | 0;
+                if (object.direction != null)
+                    if (typeof object.direction !== "string" || object.direction.length)
+                        message.direction = $String(object.direction);
                 return message;
             };
 
@@ -10029,6 +10084,7 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.batchIndex = 0;
                     object.totalBatches = 0;
+                    object.direction = "";
                 }
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     object.context = message.context;
@@ -10060,6 +10116,8 @@ export const proto = $root.proto = (() => {
                     object.batchIndex = message.batchIndex;
                 if (message.totalBatches != null && $Object.hasOwnProperty.call(message, "totalBatches"))
                     object.totalBatches = message.totalBatches;
+                if (message.direction != null && $Object.hasOwnProperty.call(message, "direction"))
+                    object.direction = message.direction;
                 return object;
             };
 
@@ -23643,6 +23701,7 @@ export const proto = $root.proto = (() => {
              * @property {Array.<proto.v1.FolderSyncDelFolder.$Properties>|null} [missingFolders] FolderSyncRequest missingFolders
              * @property {number|null} [batchIndex] FolderSyncRequest batchIndex
              * @property {number|null} [totalBatches] FolderSyncRequest totalBatches
+             * @property {string|null} [direction] FolderSyncRequest direction
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -23742,6 +23801,14 @@ export const proto = $root.proto = (() => {
             FolderSyncRequest.prototype.totalBatches = 0;
 
             /**
+             * FolderSyncRequest direction.
+             * @member {string} direction
+             * @memberof proto.v1.FolderSyncRequest
+             * @instance
+             */
+            FolderSyncRequest.prototype.direction = "";
+
+            /**
              * Creates a new FolderSyncRequest instance using the specified properties.
              * @function create
              * @memberof proto.v1.FolderSyncRequest
@@ -23792,6 +23859,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 7, wireType 0 =*/56).int32(message.batchIndex);
                 if (message.totalBatches != null && $Object.hasOwnProperty.call(message, "totalBatches") && message.totalBatches !== 0)
                     writer.uint32(/* id 8, wireType 0 =*/64).int32(message.totalBatches);
+                if (message.direction != null && $Object.hasOwnProperty.call(message, "direction") && message.direction !== "")
+                    writer.uint32(/* id 9, wireType 2 =*/74).string(message.direction);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -23908,6 +23977,15 @@ export const proto = $root.proto = (() => {
                                 delete message.totalBatches;
                             continue;
                         }
+                    case 9: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.direction = value;
+                            else
+                                delete message.direction;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
@@ -23993,6 +24071,9 @@ export const proto = $root.proto = (() => {
                 if (message.totalBatches != null && $Object.hasOwnProperty.call(message, "totalBatches"))
                     if (!$util.isInteger(message.totalBatches))
                         return "totalBatches: integer expected";
+                if (message.direction != null && $Object.hasOwnProperty.call(message, "direction"))
+                    if (!$util.isString(message.direction))
+                        return "direction: string expected";
                 return null;
             };
 
@@ -24066,6 +24147,9 @@ export const proto = $root.proto = (() => {
                 if (object.totalBatches != null)
                     if ($Number(object.totalBatches) !== 0)
                         message.totalBatches = object.totalBatches | 0;
+                if (object.direction != null)
+                    if (typeof object.direction !== "string" || object.direction.length)
+                        message.direction = $String(object.direction);
                 return message;
             };
 
@@ -24101,6 +24185,7 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.batchIndex = 0;
                     object.totalBatches = 0;
+                    object.direction = "";
                 }
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     object.context = message.context;
@@ -24132,6 +24217,8 @@ export const proto = $root.proto = (() => {
                     object.batchIndex = message.batchIndex;
                 if (message.totalBatches != null && $Object.hasOwnProperty.call(message, "totalBatches"))
                     object.totalBatches = message.totalBatches;
+                if (message.direction != null && $Object.hasOwnProperty.call(message, "direction"))
+                    object.direction = message.direction;
                 return object;
             };
 

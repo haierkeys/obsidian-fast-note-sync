@@ -23,6 +23,7 @@ export interface PluginSettings {
   /** 是否开启插件配置项同步 */
   configSyncEnabled: boolean
   /** 日志记录级别 ("off", "console", "internal") */
+  developerLogOutput: boolean
   logEnabled: "off" | "console" | "internal"
   /** API 基础地址 */
   api: string
@@ -91,6 +92,9 @@ export interface PluginSettings {
   /** 是否在状态栏显示并发控制图标 */
   showConcurrencyIndicator: boolean
   /** 是否显示同步状态指示器（旋转图标）/ Whether to show sync status indicator (spinning icon) */
+  dashboardOnStartup: boolean
+  floatingStatus: boolean
+  floatingAction: "popup" | "sync" | "panel"
   showSyncIndicator: boolean
   /** 是否自动检测 API 跳转 (301/302) */
   autoRedirectEnabled: boolean
@@ -130,6 +134,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   // 是否自动上传
   syncEnabled: true,
   configSyncEnabled: false,
+  developerLogOutput: false,
   logEnabled: "off",
   // API 网关地址
   api: "",
@@ -165,6 +170,9 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   concurrencyControlEnabled: true,
   maxConcurrentUploads: 20,
   showConcurrencyIndicator: true,
+  dashboardOnStartup: false,
+  floatingStatus: true,
+  floatingAction: "popup",
   showSyncIndicator: false,
   autoRedirectEnabled: true,
   allowedRedirectDomains: "",
@@ -403,7 +411,9 @@ export class SettingTab extends PluginSettingTab {
     const tabs = headerEl.querySelectorAll(".fns-setting-tab-item")
     tabs.forEach((tabEl) => {
       const el = tabEl as HTMLElement
-      if (el.dataset.tabId === this.activeTab && !this.searchQuery) {
+      const selected = el.dataset.tabId === this.activeTab && !this.searchQuery
+      el.setAttribute("aria-pressed", String(selected))
+      if (selected) {
         el.addClass("is-active")
         // 确保选中的 Tab 可见
         el.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" })
@@ -549,10 +559,11 @@ export class SettingTab extends PluginSettingTab {
     let activeTabEl: HTMLElement | null = null
 
     tabs.forEach((tab) => {
-      const tabEl = headerEl.createDiv("fns-setting-tab-item")
+      const tabEl = headerEl.createEl("button", { cls: "fns-setting-tab-item" })
       tabEl.setText(tab.label)
+      tabEl.setAttribute("aria-pressed", String(this.activeTab === tab.id && !this.searchQuery))
       tabEl.dataset.tabId = tab.id // 设置标识用于后续更新状态
-      if (this.activeTab === tab.id) {
+      if (this.activeTab === tab.id && !this.searchQuery) {
         tabEl.addClass("is-active")
         activeTabEl = tabEl
       }
@@ -959,6 +970,10 @@ export class SettingTab extends PluginSettingTab {
   }
 
   private renderDebugSettings(set: HTMLElement) {
+    new Setting(set).setName($("ui.log.developer")).setDesc($("ui.log.developer_desc"))
+      .addToggle(toggle => toggle.setValue(this.plugin.settings.developerLogOutput)
+        .onChange(value => this.plugin.setDeveloperLogOutput(value)))
+
     new Setting(set).setName($("setting.support.log")).addDropdown((dropdown) =>
       dropdown
         .addOption("off", $("setting.support.log_off"))
@@ -1298,6 +1313,26 @@ export class SettingTab extends PluginSettingTab {
     )
     this.setDescWithBreaks(set.lastElementChild as HTMLElement, $("setting.general.show_upgrade_badge_desc"))
 
+    new Setting(set).setName($("ui.tools.startup")).setClass("fns-setting-item-checkbox")
+      .addToggle(toggle => toggle.setValue(this.plugin.settings.dashboardOnStartup).onChange(async value => {
+        this.plugin.settings.dashboardOnStartup = value
+        await this.plugin.saveSettings()
+      }))
+    new Setting(set).setName($("ui.tools.ball")).setDesc($("ui.tools.ballHint"))
+      .setClass("fns-setting-item-checkbox").addToggle(toggle => toggle.setValue(this.plugin.settings.floatingStatus)
+        .onChange(async value => {
+          this.plugin.settings.floatingStatus = value
+          await this.plugin.saveSettings()
+        }))
+    new Setting(set).setName($("ui.tools.action")).addDropdown(dropdown => dropdown
+      .addOption("popup", $("ui.tools.popup")).addOption("panel", $("ui.tools.panel"))
+      .addOption("sync", $("ui.menu.default_sync")).setValue(this.plugin.settings.floatingAction)
+      .onChange(async value => {
+        if (value !== "popup" && value !== "panel" && value !== "sync") return
+        this.plugin.settings.floatingAction = value
+        await this.plugin.saveSettings()
+      }))
+
     // 同步状态指示器 / Sync status indicator
     const syncSetting = new Setting(set).setName($("setting.display.show_sync_indicator")).setClass("fns-setting-item-checkbox").addToggle((toggle) =>
       toggle.setValue(this.plugin.settings.showSyncIndicator).onChange(async (value) => {
@@ -1353,15 +1388,25 @@ export class SettingTab extends PluginSettingTab {
           this.plugin.menuManager?.updateRibbonIcon(this.plugin.websocket.isAuth)
         }),
     )
-    let posDesc = $("setting.remote.mobile_status_dot_pos_desc")
+    const item = set.lastElementChild as HTMLElement
+    this.setDescWithBreaks(item, $("setting.remote.mobile_status_dot_pos_desc"))
     if (!Platform.isMobile) {
-      posDesc += "\n\n" + $("setting.remote.mobile_status_dot_pos_hint")
+      const hint = item.querySelector(".setting-item-info")?.createDiv("fns-setting-warning")
+      if (hint) {
+        setIcon(hint.createSpan(), "smartphone")
+        hint.createSpan({ text: $("setting.remote.mobile_status_dot_pos_hint") })
+      }
     }
-    this.setDescWithBreaks(set.lastElementChild as HTMLElement, posDesc)
+  }
+
+  private addSectionDescription(set: HTMLElement, text: string) {
+    const heading = new Setting(set).setHeading().setClass("fast-note-sync-settings-tag-desc")
+    setIcon(heading.descEl.createSpan(), "info")
+    heading.descEl.createSpan({ text })
   }
 
   private renderRemoteSettings(set: HTMLElement) {
-    new Setting(set).setDesc($("setting.remote.setup_desc")).setHeading().setClass("fast-note-sync-settings-tag-desc")
+    this.addSectionDescription(set, $("setting.remote.setup_desc"))
 
     const apiSet = set.createDiv()
     apiSet.addClass("fast-note-sync-settings")
@@ -1389,7 +1434,8 @@ export class SettingTab extends PluginSettingTab {
 
     if (this.plugin.settings.api && this.plugin.settings.api.toLowerCase().startsWith("http://")) {
       const warningEl = set.createDiv("fns-setting-warning");
-      warningEl.setText($("setting.remote.http_warning"));
+      setIcon(warningEl.createSpan(), "alert-triangle");
+      warningEl.createSpan({ text: $("setting.remote.http_warning") });
     }
 
     let tokenInputEl: HTMLInputElement | null = null
@@ -1499,7 +1545,7 @@ export class SettingTab extends PluginSettingTab {
   }
 
   private renderShortcutSettings(set: HTMLElement) {
-    new Setting(set).setDesc($("setting.shortcut.title_desc")).setHeading().setClass("fast-note-sync-settings-tag-desc")
+    this.addSectionDescription(set, $("setting.shortcut.title_desc"))
 
     const displayShortcut = (val: string) => {
       if (!val) return ""
