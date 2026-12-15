@@ -1236,6 +1236,7 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
       ? await plugin.localStorageManager.getStorageConfigs()
       : [];
     for (const sc of storageConfigs) {
+      if (configIsPathExcluded(sc.path, plugin)) continue;
       configs.push(sc);
     }
 

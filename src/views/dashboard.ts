@@ -1,4 +1,4 @@
-import { eventIcon, oneWayLabel } from "../lib/ui/sync_labels";
+import { oneWayLabel } from "../lib/ui/sync_labels";
 import { ItemView, WorkspaceLeaf, setIcon, Platform } from "obsidian";
 import type FastSync from "../main";
 import { $ } from "../i18n/lang";
@@ -6,10 +6,13 @@ import { mountStatusControls, type SyncDisplay } from "../lib/ui/floating";
 import { cancelSync, startupFullSync, startupInventorySync, startupSync } from "../lib/sync/operator";
 import { SyncLogManager } from "../lib/sync/sync_log_manager";
 import type { AppWithInternal } from "../lib/utils/types";
+import { showSyncNotice } from "../lib/utils/helpers";
+import { formatConnectionTestMessage } from "../lib/ui/connection_test";
 import { WSClientsModal } from "./ws-clients-modal";
 import { ConflictListModal } from "./conflict-list-modal";
 import { ShareManageModal } from "./share-manage-modal";
 import { RecycleBinModal } from "./recycle-bin-modal";
+import { mountSyncLog } from "./sync-log-view";
 
 export const DASHBOARD = "fns-dashboard";
 
@@ -100,6 +103,39 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
     plugin.websocket.pause();
   });
   const resume = button($("ui.menu.enable_sync"), "play", () => { void plugin.websocket.resume(); });
+
+  // 测试服务连接：结果通过通知返回，按钮保持成功/失败状态
+  // Test server connection: report result via notice and keep success/failure state on the button
+  let testState: "idle" | "testing" | "success" | "error" = "idle";
+  const test = button($("ui.tools.testConnection"), "server", () => { void runConnectionTest(); });
+  const setTestVisual = () => {
+    test.disabled = testState === "testing";
+    test.dataset.tone = testState;
+    test.toggleClass("is-testing", testState === "testing");
+    const iconEl = test.firstElementChild as HTMLElement | null;
+    if (iconEl) {
+      setIcon(iconEl, testState === "testing" ? "loader-2"
+        : testState === "success" ? "circle-check"
+        : testState === "error" ? "circle-alert" : "server");
+    }
+  };
+  const runConnectionTest = async () => {
+    if (testState === "testing") return;
+    testState = "testing";
+    setTestVisual();
+    let message = "";
+    try {
+      const result = await plugin.api.testServerConnection();
+      testState = result.ok ? "success" : "error";
+      message = formatConnectionTestMessage(result);
+    } catch (error) {
+      testState = "error";
+      message = error instanceof Error ? error.message : String(error);
+    }
+    setTestVisual();
+    if (message) showSyncNotice(message, 8000);
+  };
+
   const open = (fn: () => void) => () => { close?.(); fn(); };
   const settings = (rules: boolean) => {
     const setting = (plugin.app as AppWithInternal).setting;
@@ -143,9 +179,19 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
     line.createSpan({ text: label });
     return line.createSpan();
   };
+  const actionRow = (icon: string, label: string, run: () => void) => {
+    const line = summary.createEl("button", {
+      cls: "fns-tool-row fns-tool-row-action",
+      attr: { type: "button", "aria-label": label }
+    });
+    setIcon(line.createSpan(), icon);
+    line.createSpan({ text: label });
+    line.onclick = run;
+    return line.createSpan();
+  };
   const state = row("vault", plugin.app.vault.getName());
-  const conflicts = row("git-merge", $("ui.menu.conflicts"));
-  const failures = row("circle-alert", $("ui.tools.failed"));
+  const conflicts = actionRow("git-merge", $("ui.menu.conflicts"), open(() => new ConflictListModal(plugin.app, plugin).open()));
+  const failures = actionRow("circle-alert", $("ui.tools.failed"), open(() => { void plugin.activateLogView(true); }));
   if (close) button($("ui.tools.openPanel"), "panel-top", open(() => { void plugin.openDashboard(); }), el.createDiv("fns-popup-footer"));
   const text = (node: HTMLElement, value: string) => { if (node.textContent !== value) node.setText(value); };
   return () => {
@@ -164,7 +210,10 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
     const result = snapshot();
     text(remote.caption, result?.noteOnly ? $("ui.tools.noteFallback") : $("ui.tools.remote"));
     text(remote.value, result?.time || (plugin.websocket.isAuth ? $("ui.tools.na") : $("setting.remote.disconnected")));
-    text(source.value, result?.device || "—");
+    const devices = result?.devices?.length
+      ? result.devices
+      : (result?.device ? [result.device] : []);
+    text(source.value, devices.length ? devices.join(", ") : "—");
     text(detail, busy ? plugin.progressTracker.getDetailText() : "");
     const time = Number(plugin.localStorageManager.getMetadata("lastSyncSuccessTime"));
     text(last.value, time ? new Date(time).toLocaleString() : "—");
@@ -174,38 +223,28 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
 }
 
 export class Dashboard extends ItemView {
+  private logRoot: ReturnType<typeof mountSyncLog> | null = null;
   constructor(leaf: WorkspaceLeaf, private plugin: FastSync) { super(leaf); }
   getViewType() { return DASHBOARD; }
   getDisplayText() { return $("ui.tools.panel"); }
   getIcon() { return "activity"; }
   async onOpen() {
     this.contentEl.empty();
-    const panel = this.contentEl.createDiv("fns-dashboard");
+    this.logRoot?.unmount();
+    this.logRoot = null;
+    const shell = this.contentEl.createDiv("fns-dashboard-shell");
+    const grid = shell.createDiv("fns-dashboard-grid");
+    const mainColumn = grid.createDiv("fns-dashboard-main");
+    const panel = mainColumn.createDiv("fns-dashboard");
     const refresh = renderPanel(panel, this.plugin);
-    const recent = panel.createEl("section", { cls: "fns-recent" });
-    const header = recent.createDiv("fns-recent-header");
-    header.createEl("h3", { text: $("ui.log.title") });
-    const more = header.createEl("button", { cls: "clickable-icon", attr: { "aria-label": $("ui.log.title") } });
-    setIcon(more, "arrow-up-right");
-    more.onclick = () => { void this.plugin.activateLogView(); };
-    const entries = recent.createDiv();
-    this.register(SyncLogManager.getInstance().subscribe(logs => {
-      entries.empty();
-      let shown = 0;
-      for (const log of logs) {
-        if (log.vault && log.vault !== this.plugin.settings.vault) continue;
-        const row = entries.createDiv("fns-tool-row");
-        setIcon(row.createSpan(), eventIcon(log));
-        const label = log.action === "SyncSummary" ? $("ui.status.completed") :
-          $(`ui.log.action.${log.action}` as Parameters<typeof $>[0]);
-        row.createSpan({ text: log.path || (log.status === "cancelled" ? $("ui.status.cancelled") : label) || log.action });
-        row.createSpan({ text: new Date(log.timestamp).toLocaleTimeString() });
-        if (++shown === 5) break;
-      }
-      if (!shown) entries.createDiv({ cls: "fns-muted-text", text: $("ui.log.empty") });
-    }));
+    const logColumn = grid.createDiv("fns-dashboard-log");
+    this.logRoot = mountSyncLog(logColumn, this.plugin);
     refresh();
     this.registerInterval(this.contentEl.win.setInterval(refresh, 600));
+  }
+  async onClose() {
+    this.logRoot?.unmount();
+    this.logRoot = null;
   }
 }
 

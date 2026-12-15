@@ -1,6 +1,6 @@
 import { normalizePath, App } from "obsidian";
 
-import { hashContent, dump, dumpError, configIsPathExcluded, getSafeCtime, isPathInConfigSyncDirs, showSyncNotice, isInWhitelist, hashFileAsync, checkAndNotifyCaseConflict, parseRules, isPathMatch, SyncRule } from "../utils/helpers";
+import { hashContent, dump, dumpError, configIsPathExcluded, getSafeCtime, isPathInConfigSyncDirs, showSyncNotice, isInWhitelist, hashFileAsync, checkAndNotifyCaseConflict, parseRules, isPathMatch, SyncRule, isSyncRulesFilePath, isSyncRulesAncestor } from "../utils/helpers";
 import { SyncLogManager } from "./sync_log_manager";
 import { ReceiveMessage, ReceiveMtimeMessage, ReceivePathMessage, SyncEndData } from "../utils/types";
 import type FastSync from "../../main";
@@ -279,6 +279,10 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
         }
 
         await plugin.app.vault.adapter.write(normalizedPath, data.content, { ...(data.ctime > 0 && { ctime: data.ctime }), ...(data.mtime > 0 && { mtime: data.mtime }) });
+
+        if (isSyncRulesFilePath(plugin, normalizedPath)) {
+            await plugin.reloadSyncRulesFromFile();
+        }
 
         await configReload(normalizedPath, plugin, false, data.content);
 
@@ -676,7 +680,7 @@ export const configAllPaths = async function (configDirs: string[], plugin: Fast
         // Skip descending into excluded folders unless an explicit whitelist rule could match a descendant
         for (const folder of result.folders) {
             const normalizedFolder = normalizePath(folder);
-            if (configIsPathExcluded(normalizedFolder, plugin) && !couldWhitelistMatchDescendant(normalizedFolder, whitelistRules)) {
+            if (configIsPathExcluded(normalizedFolder, plugin) && !isSyncRulesAncestor(plugin, normalizedFolder) && !couldWhitelistMatchDescendant(normalizedFolder, whitelistRules)) {
                 dump('Config scan skipped excluded folder:', normalizedFolder);
                 continue;
             }

@@ -1,5 +1,5 @@
 import { normalizePath } from "obsidian";
-import { dump, dumpError, configAddPathExcluded, configIsPathExcluded, isPathInConfigSyncDirs, getConfigSyncCustomDirs, getPluginDir } from "../utils/helpers";
+import { dump, dumpError, configAddPathExcluded, configIsPathExcluded, isPathInConfigSyncDirs, getConfigSyncCustomDirs, getPluginDir, isSyncRulesFilePath } from "../utils/helpers";
 import { configModify, configDelete, configAllPaths, configShouldSyncFile } from "./operator_config";
 import type FastSync from "../../main";
 
@@ -191,6 +191,9 @@ export class ConfigManager {
     // 由内容哈希去重，不仅依赖 mtime，覆盖保留旧时间戳的配置写入。
     // Deduplicate by content, including edits that preserve the previous mtime.
     await configModify(normalized, this.plugin, eventEnter);
+    if (isSyncRulesFilePath(this.plugin, normalized)) {
+      await this.plugin.reloadSyncRulesFromFile();
+    }
     this.fileStates.set(normalized, stat.mtime);
   }
 

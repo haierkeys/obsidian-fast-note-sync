@@ -40,6 +40,27 @@ export const getPluginDir = function (plugin: FastSync): string {
 }
 
 /**
+ * 同步规则独立配置文件（随配置同步共享，不受排除规则影响）
+ * Standalone sync-rules config file (synced via config sync and exempt from exclusions)
+ */
+export const SYNC_RULES_FILE_NAME = "fns-sync-rules.json"
+
+export const getSyncRulesFilePath = function (plugin: FastSync): string {
+  const configDir = plugin.app.vault.configDir.replace(/\\/g, "/").replace(/\/+$/, "")
+  return normalizePath(`${configDir}/${SYNC_RULES_FILE_NAME}`)
+}
+
+export const isSyncRulesFilePath = function (plugin: FastSync, path: string): boolean {
+  return normalizePath(path).replace(/\\/g, "/") === getSyncRulesFilePath(plugin)
+}
+
+export const isSyncRulesAncestor = function (plugin: FastSync, folderPath: string): boolean {
+  const rulesPath = getSyncRulesFilePath(plugin)
+  const folder = normalizePath(folderPath).replace(/\\/g, "/").replace(/\/+$/, "")
+  return folder !== "" && rulesPath.startsWith(folder + "/")
+}
+
+/**
  * 同步规则结构
  */
 export interface SyncRule {
@@ -90,11 +111,42 @@ export const getDirNameOrEmpty = function (path: string): string {
 }
 
 /**
+ * 获取当前平台下 Obsidian 视为非法的文件名字符
+ * Get filename characters treated as invalid by Obsidian on the current platform
+ * 规则与 Obsidian 核心一致：Windows 禁止 * " \ / < > : | ?，Android 禁止 \ / : * ? < > "，其余桌面平台仅禁止 \ / :
+ */
+const getObsidianInvalidFileNameChars = function (): string {
+  if (Platform.isWin) return '*"\\/<>:|?';
+  if (Platform.isAndroidApp) return '\\/:*?<>"';
+  return '\\/:';
+}
+
+const escapeRegExpChars = function (chars: string): string {
+  return chars.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * 判断文件名是否符合 Obsidian 命名规则
+ * Check whether a file name satisfies Obsidian's naming rules
+ */
+export const isObsidianValidFileName = function (name: string): boolean {
+  if (!name || name === "." || name === "..") return false;
+  const invalidChars = getObsidianInvalidFileNameChars();
+  if (Array.from(name).some(ch => invalidChars.includes(ch))) return false;
+  if (Platform.isWin) {
+    if (/[. ]$/.test(name)) return false;
+    if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(name)) return false;
+  }
+  return true;
+}
+
+/**
  * 清洗文件名中的非法字符 (Sanitize illegal characters in file name)
- * Obsidian 不允许在文件名中使用: \ / : * ? " < > |
+ * 按当前平台 Obsidian 的命名规则处理，不再一律按 Windows 规则禁止英文双引号等字符
  */
 export const sanitizeFileName = function (name: string): string {
-  return name.replace(/[\\/:*?"<>|]/g, "-");
+  const invalid = getObsidianInvalidFileNameChars();
+  return name.replace(new RegExp(`[${escapeRegExpChars(invalid)}]`, "g"), "-");
 }
 
 /**
@@ -353,6 +405,11 @@ export const isInWhitelist = function (path: string, plugin: FastSync): boolean 
  */
 export const configIsPathExcluded = function (relativePath: string, plugin: FastSync): boolean {
   const normalizedPath = relativePath.replace(/\\/g, "/")
+  // 同步规则文件必须始终参与配置同步，不受任何排除规则影响
+  // The sync-rules file must always participate in config sync and bypass all exclusion rules
+  if (isSyncRulesFilePath(plugin, normalizedPath)) {
+    return false
+  }
   const { syncExcludeFolders, syncExcludeWhitelist } = plugin.settings
 
   // 固定排除插件自身的数据库和缓存文件，无论如何都不进行同步

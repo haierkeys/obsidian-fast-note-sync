@@ -10,6 +10,9 @@ import { MenuItemWithInternal } from "../lib/utils/types";
 import { logRows } from "../lib/ui/log_rows";
 import { $, logActionLabel } from "../i18n/lang";
 import { LucideIcon } from "./note-history/lucide-icon";
+import { NoteHistoryModal, SettingHistoryModal } from "./note-history/history-modal";
+import { ConfirmModal } from "./confirm-modal";
+import { dumpError } from "../lib/utils/helpers";
 import FastSync from "../main";
 
 
@@ -65,16 +68,106 @@ interface SyncSummaryStats {
     config?: { upload: number; modify: number; delete: number };
 }
 
+const LocalClientName = React.createContext("");
+
 function LogDevice({ log }: { log: SyncLog }) {
-    if (!log.clientName) return null;
-    return <div className="fns-log-device" title={log.clientName}>
-        <LucideIcon icon="monitor-smartphone" size={12} /><bdi>{log.clientName}</bdi>
+    const localName = React.useContext(LocalClientName);
+    const name = log.clientName?.trim();
+    if (!name) return null;
+    const remote = localName && name !== localName;
+    return <div className={remote ? "fns-log-device is-remote" : "fns-log-device"} title={name}>
+        <LucideIcon icon="monitor-smartphone" size={12} /><bdi>{name}</bdi>
     </div>;
 }
 
 function TimelineMarker({ log }: { log: SyncLog }) {
     return <span className="fns-timeline-marker" aria-hidden="true"><LucideIcon icon={eventIcon(log)} size={14} /></span>;
 }
+
+/**
+ * 日志卡片底部的文件操作（历史版本 / 放回收站）
+ * File actions at the bottom-left of each log card (version history / move to trash)
+ */
+const LogFileFooter = ({ log, plugin }: { log: SyncLog; plugin: FastSync }) => {
+    const isFileLog = !!log.path && ["note", "attachment", "config"].includes(log.category);
+    if (!isFileLog) return <LogDevice log={log} />;
+
+    const path = normalizePath(log.path || "");
+    const isMarkdown = path.toLowerCase().endsWith(".md");
+    const isConfig = log.category === "config";
+    const canHistory = isConfig || isMarkdown;
+    const canTrash = log.category === "note" || log.category === "attachment";
+
+    const openHistory = (event: React.MouseEvent) => {
+        event.stopPropagation();
+        if (isConfig) {
+            new SettingHistoryModal(plugin.app, plugin, path).open();
+            return;
+        }
+        if (!isMarkdown) {
+            new Notice($("ui.history.md_only"));
+            return;
+        }
+        new NoteHistoryModal(plugin.app, plugin, path).open();
+    };
+
+    const moveToTrash = (event: React.MouseEvent) => {
+        event.stopPropagation();
+        const file = plugin.app.vault.getFileByPath(path);
+        if (!(file instanceof TFile)) {
+            new Notice($("ui.log.file_not_found"));
+            return;
+        }
+        new ConfirmModal(
+            plugin.app,
+            $("ui.log.action_trash"),
+            $("ui.log.trash_confirm_message", { path }),
+            () => {
+                void (async () => {
+                    try {
+                        await plugin.app.fileManager.trashFile(file);
+                        new Notice($("ui.log.trash_success"));
+                    } catch (error) {
+                        dumpError("Failed to move file to trash from sync log:", error);
+                        new Notice($("ui.log.trash_failed"));
+                    }
+                })();
+            },
+            $("ui.log.action_trash"),
+            $("ui.button.cancel")
+        ).open();
+    };
+
+    return (
+        <div className="fns-sync-log-footer">
+            <div className="fns-sync-log-actions">
+                {canHistory && (
+                    <button
+                        type="button"
+                        className="fns-sync-log-action-btn"
+                        title={$("ui.log.action_history")}
+                        aria-label={$("ui.log.action_history")}
+                        onClick={openHistory}
+                    >
+                        <LucideIcon icon="history" size={12} />
+                    </button>
+                )}
+                {canTrash && (
+                    <button
+                        type="button"
+                        className="fns-sync-log-action-btn is-danger"
+                        title={$("ui.log.action_trash")}
+                        aria-label={$("ui.log.action_trash")}
+                        onClick={moveToTrash}
+                    >
+                        <LucideIcon icon="trash-2" size={12} />
+                    </button>
+                )}
+            </div>
+            <LogDevice log={log} />
+        </div>
+    );
+};
 
 const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
     let stats: SyncSummaryStats | null = null;
@@ -313,7 +406,7 @@ function rowTitle(log: SyncLog, developer: boolean) {
     return logActionLabel(log.action, developer);
 }
 
-const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
+export const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
     const [logs, setLogs] = React.useState<SyncLog[]>([]);
 
     const handleConflictLogClick = async (log: SyncLog) => {
@@ -647,9 +740,11 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
     };
 
     return (
+        <LocalClientName.Provider value={plugin.getClientName().trim()}>
         <div className="fns-sync-log-container">
             <div className="fns-sync-log-header">
-                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <LucideIcon icon="arrow-down-up" size={18} className="fns-sync-log-title-icon" />
                     <h3 style={{ margin: 0 }}>{$("ui.log.title")}</h3>
                     <div
                         className="connection-status-container clickable-icon fns-ribbon-container"
@@ -856,7 +951,7 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                                     <div className="fns-sync-log-message" style={{ color: 'var(--text-muted)' }}>
                                         {displayMessage}
                                     </div>
-                                    <LogDevice log={log} />
+                                    <LogFileFooter log={log} plugin={plugin} />
                                 </div>
                             );
                         }
@@ -916,7 +1011,7 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                                 {log.message && !['成功', 'success'].includes(log.message.toLowerCase()) && <div className="fns-sync-log-message">
                                     {log.action.startsWith("VaultScanning_") && log.status === "pending" && <LucideIcon icon="search" size={13} />}
                                     {log.message}</div>}
-                                <LogDevice log={log} />
+                                <LogFileFooter log={log} plugin={plugin} />
                             </div>
                         );
                     })
@@ -969,5 +1064,16 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
             {/* 移动端同步进度横幅（仅移动端渲染，位于底部）*/}
 
         </div>
+        </LocalClientName.Provider>
     );
 };
+
+/**
+ * 将同步日志 React 组件挂载到指定容器，供同步面板第二列复用
+ * Mount the sync log React component into a container for reuse in the dashboard's second column
+ */
+export function mountSyncLog(container: HTMLElement, plugin: FastSync): Root {
+    const root = createRoot(container);
+    root.render(<SyncLogComponent plugin={plugin} />);
+    return root;
+}

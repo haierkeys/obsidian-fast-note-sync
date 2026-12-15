@@ -666,15 +666,15 @@ export class MenuManager {
         });
       (item as unknown as MenuItemWithDom).dom.setAttribute("aria-label", $("ui.system.websocketClients"));
 
-      // 异步获取在线客户端数量并更新菜单项
+      // 异步获取已存客户端数量并更新菜单项
       if (this.plugin.websocket.isAuth) {
-        void this.plugin.api.getWSClients().then(clients => {
-          const count = clients?.length || 0;
+        void this.plugin.api.getPluginTokens().then(async tokenData => {
+          const count = tokenData ? tokenData.list.length : (await this.plugin.api.getStoredClients()).length;
           if (count > 0 && this.activeMenu === menu) {
             item.setTitle($("ui.system.websocketClients") + ` (${count})`);
           }
         }).catch((err) => {
-          dumpError("Failed to fetch WS clients count in menu:", err);
+          dumpError("Failed to fetch stored clients count in menu:", err);
         });
       }
     });

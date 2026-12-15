@@ -1071,6 +1071,12 @@ export const receiveFileSyncMtime = async function (data: ReceiveMtimeMessage, p
 export const receiveFileSyncChunkDownload = async function (data: FileSyncChunkDownloadMessage, plugin: FastSync) {
   if (plugin.settings.syncEnabled == false) return;
   const normalizedPath = normalizePath(data.path);
+  // 防御性校验：即使服务端直接下发分片下载，也绝不接收已排除路径
+  // Defense-in-depth: never accept chunk downloads for excluded paths even if initiated directly by the server
+  if (isPathExcluded(normalizedPath, plugin)) {
+    dump(`File chunk download ignored (excluded): ${normalizedPath}`);
+    return;
+  }
 
   dump(`Receive file chunk download: `, normalizedPath, data.sessionId, `totalChunks: ${data.totalChunks}`);
 
@@ -1499,6 +1505,13 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
   const slotKey = session.initialSlotKey || `download_${session.path}`;
   const rt = sessionRuntimeMap.get(session);
   try {
+    // 落盘前再次校验排除规则（规则可能在下载过程中被修改）
+    // Re-check exclusion rules before writing to disk (rules may change during download)
+    if (isPathExcluded(normalizePath(session.path), plugin)) {
+      dump(`Skip assembling downloaded attachment (excluded): ${session.path}`);
+      await cleanupFileDownloadSession(plugin, session);
+      return;
+    }
     if (isLargeBinarySyncRisk(session.size, plugin)) {
       dump(`Skip assembling large downloaded attachment (${describeBinarySyncLimit(plugin)} limit): ${session.path}`, session.size);
       await cleanupFileDownloadSession(plugin, session);

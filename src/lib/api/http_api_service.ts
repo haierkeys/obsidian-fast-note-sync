@@ -70,6 +70,8 @@ export interface NoteListResponse {
     list: {
         lastTime?: number;
         clientName?: string;
+        clientType?: string;
+        clientVersion?: string;
         id: number;
         path: string;
         pathHash: string;
@@ -108,6 +110,76 @@ export interface WSClient {
     platformInfo?: {
         isMobile: boolean;
         platform: string;
+    };
+}
+
+export interface StoredClient {
+    clientName: string;
+    clientType?: string;
+    clientVersion?: string;
+    lastSeen?: string;
+    online: boolean;
+    onlineInfo?: WSClient;
+}
+
+export interface PluginTokenInfo {
+    id: number;
+    scope: string;
+    clientType: string;
+    boundIp?: string;
+    userAgent?: string;
+    vaults?: string;
+    issueType: number;
+    lastUsedAt?: string;
+    expiredAt?: string;
+    createdAt?: string;
+    isWsOnline?: boolean;
+    activeClients?: string[];
+    isCurrent?: boolean;
+    editable?: boolean;
+    revocable?: boolean;
+}
+
+export interface PluginTokenListResponse {
+    list: PluginTokenInfo[];
+    currentTokenId: number;
+    canManage: boolean;
+}
+
+export interface PluginTokenUpdatePayload {
+    clientType?: string;
+    protocol?: string;
+    client?: string;
+    function?: string;
+    expiredDays?: number;
+    boundIp?: string;
+    userAgent?: string;
+    vaults?: string;
+}
+
+export interface PluginTokenLog {
+    id: number;
+    protocol: string;
+    client: string;
+    clientName: string;
+    clientVersion: string;
+    ip: string;
+    ua: string;
+    statusCode: number;
+    createdAt: string;
+}
+
+export interface ConnectionTestResult {
+    ok: boolean;
+    url: string;
+    status?: number;
+    code?: number;
+    error?: string;
+    health?: {
+        status?: string;
+        version?: string;
+        database?: string;
+        uptime?: number;
     };
 }
 
@@ -499,6 +571,97 @@ export class HttpApiService {
     }
 
     /**
+     * 获取配置历史列表
+     */
+    async getSettingHistoryList(path: string, page = 1, pageSize = 20): Promise<{ list: NoteHistoryItem[], totalRows: number }> {
+        const params = new URLSearchParams({
+            vault: this.plugin.settings.vault,
+            path: path,
+            pathHash: hashContent(path),
+            page: page.toString(),
+            pageSize: pageSize.toString()
+        });
+
+        const endpoint = `/api/setting/histories?${params.toString()}`;
+
+        try {
+            const { status, json } = await this.request(endpoint, {
+                method: "GET"
+            });
+
+            if (status !== 200) {
+                throw new Error(`HTTP ${status}: Failed to fetch setting history list`);
+            }
+
+            const res = json as ApiResponse<{ list: NoteHistoryItem[], pager?: { totalRows: number } }>;
+            if (!this.isSuccess(res)) {
+                throw new Error(res?.message || "Failed to fetch setting history list");
+            }
+
+            return {
+                list: res.data?.list || [],
+                totalRows: res.data?.pager?.totalRows || 0
+            };
+        } catch (e) {
+            if (e instanceof Error && e.message.includes('fetch')) {
+                throw new Error("无法连接到服务器，请检查网络连接");
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * 获取配置历史详情
+     */
+    async getSettingHistoryDetail(id: number): Promise<NoteHistoryDetail> {
+        const endpoint = `/api/setting/history?id=${id}`;
+
+        const { status, json } = await this.request(endpoint, {
+            method: "GET"
+        });
+
+        if (status !== 200 || !this.isSuccess(json)) {
+            const res = json as ApiResponse<unknown>;
+            const msg = res?.message || "Failed to fetch setting history detail";
+            showSyncNotice(msg);
+            throw new Error(msg);
+        }
+
+        const res = json as ApiResponse<NoteHistoryDetail>;
+        return res.data;
+    }
+
+    /**
+     * 恢复配置到指定历史版本
+     */
+    async restoreSettingVersion(historyId: number): Promise<boolean> {
+        const endpoint = `/api/setting/history/restore`;
+
+        try {
+            const { status, json } = await this.request(endpoint, {
+                method: "PUT",
+                body: JSON.stringify({
+                    historyId: historyId,
+                    vault: this.plugin.settings.vault
+                })
+            });
+
+            if (status !== 200 || !this.isSuccess(json)) {
+                const res = json as ApiResponse<unknown>;
+                const msg = res?.message || "Failed to restore setting version";
+                showSyncNotice(msg);
+                return false;
+            }
+
+            return true;
+        } catch (e) {
+            dumpError("restoreSettingVersion error:", e);
+            showSyncNotice("恢复配置版本请求失败");
+            return false;
+        }
+    }
+
+    /**
      * 获取笔记历史详情
      */
     async getNoteHistoryDetail(id: number): Promise<NoteHistoryDetail> {
@@ -582,7 +745,7 @@ export class HttpApiService {
     async latestRemoteActivity(signal: AbortSignal) {
         const vault = this.plugin.settings.vault;
         if (!vault) return null;
-        const params = new URLSearchParams({ vault, page: "1", pageSize: "20" });
+        const params = new URLSearchParams({ vault, page: "1", pageSize: "100" });
         const server = this.plugin.runApi || this.plugin.settings.api;
         if (this.restrictedLogApi !== server) {
             try {
@@ -593,8 +756,12 @@ export class HttpApiService {
                 type Entry = { status: number; createdAt: string; clientName?: string };
                 const items = (json as ApiResponse<{ list: Entry[] }>)?.data?.list;
                 if (this.isSuccess(json) && Array.isArray(items)) {
-                    const item = items.find(entry => entry.status === 1 && entry.createdAt);
-                    return item ? { time: item.createdAt, device: item.clientName, noteOnly: false } : null;
+                    const successful = items.filter(entry => entry.status === 1 && entry.createdAt);
+                    const item = successful[0];
+                    const devices = Array.from(new Set(
+                        successful.map(entry => (entry.clientName || "").trim()).filter(Boolean)
+                    ));
+                    return item ? { time: item.createdAt, device: item.clientName, devices, noteOnly: false } : null;
                 }
             } catch {
                 if (signal.aborted) return null;
@@ -602,10 +769,14 @@ export class HttpApiService {
         }
         // WebGUI-only deployments still expose the latest modified note's metadata.
         if (signal.aborted || vault !== this.plugin.settings.vault) return null;
-        const note = (await this.getNoteList(1, 1, false, "", signal)).list[0];
+        const list = (await this.getNoteList(1, 100, false, "", signal)).list;
+        const note = list[0];
         if (!note) return null;
         const time = note.lastTime ? new Date(note.lastTime).toLocaleString() : note.updatedAt;
-        return time ? { time, device: note.clientName, noteOnly: true } : null;
+        const devices = Array.from(new Set(
+            list.map(item => (item.clientName || "").trim()).filter(Boolean)
+        ));
+        return time ? { time, device: note.clientName, devices, noteOnly: true } : null;
     }
 
     /**
@@ -1068,6 +1239,259 @@ export class HttpApiService {
         } catch (e) {
             dumpError("getWSClients error:", e);
             return [];
+        }
+    }
+
+    /**
+     * 获取插件侧受限令牌管理列表
+     */
+    async getPluginTokens(): Promise<PluginTokenListResponse | null> {
+        try {
+            const { status, json } = await this.request("/api/plugin/tokens", { method: "GET" });
+            if (status !== 200 || !this.isSuccess(json)) return null;
+            const data = (json as ApiResponse<PluginTokenListResponse>)?.data;
+            if (!data || !Array.isArray(data.list)) return null;
+            return data;
+        } catch (e) {
+            dumpError("getPluginTokens error:", e);
+            return null;
+        }
+    }
+
+    /**
+     * 编辑插件侧可管理的令牌
+     * @returns 成功返回 null，失败返回错误信息
+     */
+    async updatePluginToken(id: number, payload: PluginTokenUpdatePayload): Promise<string | null> {
+        try {
+            const { status, json } = await this.request(`/api/plugin/token/${id}`, {
+                method: "PUT",
+                body: JSON.stringify(payload)
+            });
+            if (status !== 200 || !this.isSuccess(json)) {
+                const res = json as ApiResponse<unknown>;
+                return typeof res?.message === "string" && res.message ? res.message : `HTTP ${status}: Failed to update token`;
+            }
+            return null;
+        } catch (e) {
+            dumpError("updatePluginToken error:", e);
+            return e instanceof Error ? e.message : String(e);
+        }
+    }
+
+    /**
+     * 吊销插件侧可管理的令牌
+     * @returns 成功返回 null，失败返回错误信息
+     */
+    async revokePluginToken(id: number): Promise<string | null> {
+        try {
+            const { status, json } = await this.request(`/api/plugin/token/${id}`, { method: "DELETE" });
+            if (status !== 200 || !this.isSuccess(json)) {
+                const res = json as ApiResponse<unknown>;
+                return typeof res?.message === "string" && res.message ? res.message : `HTTP ${status}: Failed to revoke token`;
+            }
+            return null;
+        } catch (e) {
+            dumpError("revokePluginToken error:", e);
+            return e instanceof Error ? e.message : String(e);
+        }
+    }
+
+    /**
+     * 获取插件侧令牌访问日志
+     */
+    async getPluginTokenLogs(id: number, page = 1, pageSize = 10): Promise<{ list: PluginTokenLog[]; totalRows: number }> {
+        const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+        try {
+            const { status, json } = await this.request(`/api/plugin/token/${id}/logs?${params.toString()}`, { method: "GET" });
+            if (status !== 200 || !this.isSuccess(json)) return { list: [], totalRows: 0 };
+            const data = (json as ApiResponse<{ list: PluginTokenLog[]; pager?: { totalRows?: number } }>)?.data;
+            return { list: data?.list || [], totalRows: data?.pager?.totalRows || 0 };
+        } catch (e) {
+            dumpError("getPluginTokenLogs error:", e);
+            return { list: [], totalRows: 0 };
+        }
+    }
+
+    /**
+     * 获取已存客户端（在线连接 + 同步日志中出现过的客户端）
+     * Get stored clients (currently connected clients merged with clients seen in sync logs)
+     */
+    async getStoredClients(signal?: AbortSignal): Promise<StoredClient[]> {
+        const [online, noteClients] = await Promise.all([
+            this.getWSClients(),
+            this.getNoteClientEntries(signal)
+        ]);
+        const merged = new Map<string, StoredClient>();
+        const keyOf = (name: string) => name.trim().toLowerCase();
+
+        for (const entry of noteClients) {
+            const name = (entry.clientName || "").trim();
+            if (!name) continue;
+            const key = keyOf(name);
+            const existing = merged.get(key);
+            if (existing) {
+                if (!existing.clientType && entry.clientType) existing.clientType = entry.clientType;
+                if (!existing.clientVersion && entry.clientVersion) existing.clientVersion = entry.clientVersion;
+                if (entry.lastSeen && (!existing.lastSeen || entry.lastSeen > existing.lastSeen)) {
+                    existing.lastSeen = entry.lastSeen;
+                }
+            } else {
+                merged.set(key, {
+                    clientName: name,
+                    clientType: entry.clientType,
+                    clientVersion: entry.clientVersion,
+                    lastSeen: entry.lastSeen,
+                    online: false
+                });
+            }
+        }
+
+        // 管理员接口不可访问时，当前已认证的本机客户端仍是已知的在线客户端
+        // When the admin-only endpoint is unavailable, the authenticated local client is still known online
+        const localName = this.plugin.websocket?.isAuth ? this.plugin.getClientName().trim() : "";
+        if (localName) {
+            const key = keyOf(localName);
+            const existing = merged.get(key);
+            if (existing) {
+                existing.online = true;
+            } else {
+                merged.set(key, {
+                    clientName: localName,
+                    clientType: CLIENT_TYPE,
+                    clientVersion: this.plugin.manifest.version,
+                    online: true
+                });
+            }
+        }
+
+        for (const ws of online) {
+            const name = (ws.clientName || ws.nickname || "").trim();
+            if (!name) continue;
+            const key = keyOf(name);
+            const existing = merged.get(key);
+            if (existing) {
+                existing.online = true;
+                existing.onlineInfo = ws;
+                existing.clientType = ws.clientType || existing.clientType;
+                existing.clientVersion = ws.clientVersion || existing.clientVersion;
+            } else {
+                merged.set(key, {
+                    clientName: name,
+                    clientType: ws.clientType,
+                    clientVersion: ws.clientVersion,
+                    online: true,
+                    onlineInfo: ws
+                });
+            }
+        }
+
+        const timestamp = (value?: string) => {
+            if (!value) return 0;
+            const parsed = Date.parse(value);
+            return Number.isFinite(parsed) ? parsed : 0;
+        };
+        return Array.from(merged.values()).sort((a, b) =>
+            Number(b.online) - Number(a.online) || timestamp(b.lastSeen) - timestamp(a.lastSeen)
+        );
+    }
+
+    /**
+     * 从笔记列表（含最近编辑客户端字段）收集已存客户端信息
+     * Collect known clients from the note list (which carries the latest editor client metadata)
+     */
+    private async getNoteClientEntries(signal?: AbortSignal): Promise<{
+        clientName?: string;
+        clientType?: string;
+        clientVersion?: string;
+        lastSeen?: string;
+    }[]> {
+        const entries: {
+            clientName?: string;
+            clientType?: string;
+            clientVersion?: string;
+            lastSeen?: string;
+        }[] = [];
+        const pageSize = 100;
+        const maxPages = 5;
+        const historyTargets: string[] = [];
+        for (let page = 1; page <= maxPages; page++) {
+            if (signal?.aborted) break;
+            try {
+                const data = await this.getNoteList(page, pageSize, false, "", signal);
+                const list = data?.list || [];
+                for (const note of list) {
+                    if (historyTargets.length < 12 && note.path) historyTargets.push(note.path);
+                    if (!note.clientName) continue;
+                    entries.push({
+                        clientName: note.clientName,
+                        clientType: note.clientType,
+                        clientVersion: note.clientVersion,
+                        lastSeen: note.updatedAt
+                    });
+                }
+                if (list.length < pageSize || !data?.pager?.totalRows || page * pageSize >= data.pager.totalRows) break;
+            } catch (e) {
+                if (!signal?.aborted) dumpError("getNoteClientEntries error:", e);
+                break;
+            }
+        }
+
+        // 最近笔记的历史版本中可能记录了不再编辑当前笔记的旧设备
+        // Older clients may only appear in recent notes' version histories
+        if (historyTargets.length > 0 && !signal?.aborted) {
+            const results = await Promise.allSettled(
+                historyTargets.map(path => this.getNoteHistoryList(path, 1, 20))
+            );
+            for (const result of results) {
+                if (result.status !== "fulfilled") continue;
+                for (const item of result.value.list || []) {
+                    if (!item.clientName) continue;
+                    entries.push({
+                        clientName: item.clientName,
+                        clientType: item.clientType,
+                        clientVersion: item.clientVersion,
+                        lastSeen: item.createdAt
+                    });
+                }
+            }
+        }
+        return entries;
+    }
+
+    /**
+     * 测试服务连接（HTTP 健康检查，带超时）
+     * Test server connection via HTTP health check with timeout
+     */
+    async testServerConnection(): Promise<ConnectionTestResult> {
+        const base = (this.plugin.runApi || this.plugin.settings.api || "").replace(/\/+$/, "");
+        if (!base) return { ok: false, url: "", error: "missing_api" };
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => controller.abort(), 10000);
+        try {
+            const { status, json } = await this.request("/api/health", {
+                method: "GET",
+                noAuth: true,
+                signal: controller.signal
+            });
+            const response = json as ApiResponse<ConnectionTestResult["health"]>;
+            const health = response?.data && typeof response.data === "object" ? response.data : undefined;
+            if (status >= 200 && status < 300 && this.isSuccess(json) && health?.status !== "unhealthy") {
+                return { ok: true, url: base, status, health };
+            }
+            const error = typeof response?.message === "string" && response.message
+                ? response.message
+                : undefined;
+            return { ok: false, url: base, status, code: response?.code, error, health };
+        } catch (e) {
+            const aborted = controller.signal.aborted || (e instanceof Error && e.name === "AbortError");
+            return {
+                ok: false,
+                url: base,
+                error: aborted ? "timeout" : (e instanceof Error ? e.message : String(e))
+            };
+        } finally {
+            window.clearTimeout(timeoutId);
         }
     }
 

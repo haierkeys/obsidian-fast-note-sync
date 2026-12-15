@@ -15,23 +15,7 @@ export class NoteHistoryModal extends Modal {
     }
 
     onOpen() {
-        const { contentEl, titleEl } = this;
-        this.containerEl.addClass("note-history-modal");
-
-        titleEl.empty();
-        const iconSpan = titleEl.createSpan({ cls: "title-prefix" });
-        setIcon(iconSpan, "history");
-        iconSpan.createSpan({ text: ` ${$("ui.history.title")}：` });
-        titleEl.createSpan({ text: this.filePath, cls: "title-path" });
-
-        if (this.root) {
-            this.root.unmount();
-            this.root = null;
-        }
-        this.root = createRoot(contentEl);
-        this.root.render(
-            <HistoryView plugin={this.plugin} filePath={this.filePath} />
-        );
+        this.openWithKind("note");
     }
 
     onClose() {
@@ -40,5 +24,32 @@ export class NoteHistoryModal extends Modal {
             this.root = null;
         }
         this.contentEl.empty();
+    }
+
+    protected openWithKind(kind: "note" | "setting") {
+        const { contentEl, titleEl } = this;
+        this.containerEl.addClass("note-history-modal");
+
+        titleEl.empty();
+        const iconSpan = titleEl.createSpan({ cls: "title-prefix" });
+        setIcon(iconSpan, "history");
+        const title = kind === "setting" ? $("ui.history.setting_title") : $("ui.history.title");
+        iconSpan.createSpan({ text: ` ${title}：` });
+        titleEl.createSpan({ text: this.filePath, cls: "title-path" });
+
+        if (this.root) {
+            this.root.unmount();
+            this.root = null;
+        }
+        this.root = createRoot(contentEl);
+        this.root.render(
+            <HistoryView plugin={this.plugin} filePath={this.filePath} kind={kind} />
+        );
+    }
+}
+
+export class SettingHistoryModal extends NoteHistoryModal {
+    onOpen() {
+        this.openWithKind("setting");
     }
 }

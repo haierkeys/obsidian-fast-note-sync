@@ -13,9 +13,10 @@ import { ConfirmModal } from "../confirm-modal";
 interface HistoryViewProps {
     plugin: FastSync;
     filePath: string;
+    kind?: "note" | "setting";
 }
 
-export const HistoryView: React.FC<HistoryViewProps> = ({ plugin, filePath }) => {
+export const HistoryView: React.FC<HistoryViewProps> = ({ plugin, filePath, kind = "note" }) => {
     const [historyList, setHistoryList] = React.useState<NoteHistoryItem[]>([]);
     const [selectedHistory, setSelectedHistory] = React.useState<NoteHistoryDetailData | null>(null);
     const [loading, setLoading] = React.useState(true);
@@ -49,7 +50,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ plugin, filePath }) =>
         try {
             setLoading(true);
             setError(null);
-            const data = await service.getNoteHistoryList(filePath, targetPage, pageSize);
+            const data = kind === "setting"
+                ? await service.getSettingHistoryList(filePath, targetPage, pageSize)
+                : await service.getNoteHistoryList(filePath, targetPage, pageSize);
             if (!isMountedRef.current || controller.signal.aborted || reqSeq !== listReqSeqRef.current) return;
             setHistoryList(data?.list || []);
             setTotalRows(data?.totalRows || 0);
@@ -64,7 +67,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ plugin, filePath }) =>
                 setLoading(false);
             }
         }
-    }, [filePath, service]);
+    }, [filePath, kind, service]);
 
     React.useEffect(() => {
         void loadHistory(1);
@@ -75,7 +78,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ plugin, filePath }) =>
     const handleView = async (id: number) => {
         const reqSeq = ++detailReqSeqRef.current;
         try {
-            const detail = await service.getNoteHistoryDetail(id);
+            const detail = kind === "setting"
+                ? await service.getSettingHistoryDetail(id)
+                : await service.getNoteHistoryDetail(id);
             if (!isMountedRef.current || reqSeq !== detailReqSeqRef.current) return;
             setSelectedHistory(detail);
         } catch (e) {
@@ -84,11 +89,16 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ plugin, filePath }) =>
     };
 
     const handleRestore = (id: number) => {
-        new ConfirmModal(plugin.app, $("ui.history.restore"), $("ui.history.restore_confirm"), () => {
+        const confirmText = kind === "setting"
+            ? $("ui.history.setting_restore_confirm")
+            : $("ui.history.restore_confirm");
+        new ConfirmModal(plugin.app, $("ui.history.restore"), confirmText, () => {
             void (async () => {
                 try {
                     if (isMountedRef.current) setLoading(true);
-                    const success = await service.restoreNoteVersion(id);
+                    const success = kind === "setting"
+                        ? await service.restoreSettingVersion(id)
+                        : await service.restoreNoteVersion(id);
                     if (!isMountedRef.current) return;
                     if (success) {
                         showSyncNotice($("ui.history.restore_success"));

@@ -1,6 +1,6 @@
 import { Plugin, Platform, addIcon, normalizePath } from "obsidian";
 
-import { dump, dumpError, checkAndNotifyCaseConflict, setLogEnabled, isPathOrSubPathMatch, clearRegexCache, parseRules, stringifyRules, getPluginDir, showSyncNotice, loadApiToken, saveApiToken, loadApiUrl, saveApiUrl, loadVault, saveVault, loadAutoRedirect, saveAutoRedirect, loadWsPreProbe, saveWsPreProbe, obfuscateToken } from "./lib/utils/helpers";
+import { dump, dumpError, checkAndNotifyCaseConflict, setLogEnabled, isPathOrSubPathMatch, clearRegexCache, parseRules, stringifyRules, getPluginDir, getSyncRulesFilePath, showSyncNotice, loadApiToken, saveApiToken, loadApiUrl, saveApiUrl, loadVault, saveVault, loadAutoRedirect, saveAutoRedirect, loadWsPreProbe, saveWsPreProbe, obfuscateToken } from "./lib/utils/helpers";
 import { clearAllTempChunks, abortAllFileOperations, resetFileOperations, resetFileDownloadSessions } from "./lib/sync/operator_file";
 import { SettingTab, PluginSettings, DEFAULT_SETTINGS } from "./setting";
 import { SyncLogView, SYNC_LOG_VIEW_TYPE } from "./views/sync-log-view";
@@ -29,6 +29,13 @@ import { HttpApiService } from "./lib/api/http_api_service";
 import { SyncState } from "./lib/sync/sync_state";
 import { RuntimeConfig } from "./lib/sync/runtime_config";
 import { $ } from "./i18n/lang";
+import {
+  SYNC_RULES_FILE_VERSION,
+  SYNC_CONTROL_KEYS,
+  parseSyncRulesFileContent,
+  buildSyncRulesFilePayload,
+  type SyncControlKey,
+} from "./lib/settings/sync_rules_file";
 import { SsoImportModal } from "./views/sso-import-modal";
 import { StatusBarManager } from "./lib/ui/status_bar_manager";
 import { SyncProgressTracker } from "./lib/sync/sync_progress_tracker";
@@ -770,6 +777,26 @@ export default class FastSync extends Plugin {
 
     let hasMigration = false
 
+    // 同步控制页设置从独立配置文件读取（不存在时回退到 data.json 旧字段并迁移落盘）
+    // Load Sync Control settings from the standalone file (fallback to legacy data.json fields and migrate)
+    const fileRules = await this.readSyncRulesFile()
+    const hasRulesFile = fileRules !== null
+    if (fileRules) {
+      for (const [key, value] of Object.entries(fileRules.fields)) {
+        (this.settings as unknown as Record<string, unknown>)[key] = value
+      }
+      if (fileRules.version < SYNC_RULES_FILE_VERSION || Object.keys(fileRules.fields).length < SYNC_CONTROL_KEYS.length) {
+        hasMigration = true
+      }
+    } else {
+      hasMigration = true
+    }
+    const hasLegacySyncControlFields = !!data &&
+      SYNC_CONTROL_KEYS.some(key => data[key] !== undefined)
+    if (hasRulesFile && hasLegacySyncControlFields) {
+      hasMigration = true
+    }
+
     // 注意加载顺序：先 vault，再 api/token。getMetadata 的历史键迁移会用到 this.settings.vault
     // （远端库名）来回溯旧键，因此必须先把 vault 装载好，否则 token 的迁移兜底拿不到远端库名。
 
@@ -817,7 +844,7 @@ export default class FastSync extends Plugin {
     const initialFolderRulesStr = this.settings.syncExcludeFolders;
 
     // 迁移：如果 data.json 中包含插件目录规则，则移动到 LocalStorage
-    if (data && data.syncExcludeFolders) {
+    if (!hasRulesFile && data && data.syncExcludeFolders) {
       const rawRules = parseRules(data.syncExcludeFolders);
       const toMove = rawRules.filter(r => isPathOrSubPathMatch(r.pattern, pluginSelfDir));
       if (toMove.length > 0) {
@@ -832,7 +859,7 @@ export default class FastSync extends Plugin {
     }
 
     // 迁移旧版配置排除 (configExclude)
-    if (data && data.configExclude) {
+    if (!hasRulesFile && data && data.configExclude) {
       const oldConfigRules = parseRules(data.configExclude)
       oldConfigRules.forEach(oldRule => {
         if (!folderRules.some(r => r.pattern === oldRule.pattern)) {
@@ -877,7 +904,7 @@ export default class FastSync extends Plugin {
     const initialWhitelistStr = this.settings.syncExcludeWhitelist;
 
     // 迁移旧版白名单 (configExcludeWhitelist)
-    if (data && data.configExcludeWhitelist) {
+    if (!hasRulesFile && data && data.configExcludeWhitelist) {
       const oldWhitelistRules = parseRules(data.configExcludeWhitelist)
       oldWhitelistRules.forEach(oldRule => {
         if (!whitelistRules.some(r => r.pattern === oldRule.pattern)) {
@@ -938,6 +965,97 @@ export default class FastSync extends Plugin {
     }
   }
 
+  /**
+   * 读取独立同步控制配置文件
+   * Read the standalone Sync Control config file
+   */
+  async readSyncRulesFile(): Promise<{
+    version: number;
+    fields: Partial<Record<SyncControlKey, string | number | boolean>>;
+  } | null> {
+    const path = getSyncRulesFilePath(this)
+    try {
+      const adapter = this.app.vault.adapter
+      if (!(await adapter.exists(path))) return null
+      const raw = await adapter.read(path)
+      return parseSyncRulesFileContent(raw)
+    } catch (e) {
+      dumpError("Failed to read sync rules file:", e)
+      return null
+    }
+  }
+
+  /**
+   * 将当前同步控制页设置写入独立配置文件
+   * Write current Sync Control settings to the standalone config file
+   * @returns 是否实际写入了文件 / Whether the file was actually written
+   */
+  private async writeSyncRulesFile(externalFolderRules: ReturnType<typeof parseRules>): Promise<boolean> {
+    const path = getSyncRulesFilePath(this)
+    const payload = buildSyncRulesFilePayload(this.settings, externalFolderRules)
+    const content = JSON.stringify(payload, null, 2) + "\n"
+    try {
+      const adapter = this.app.vault.adapter
+      let current: string | null = null
+      if (await adapter.exists(path)) current = await adapter.read(path)
+      if (current === content) return false
+      await adapter.write(path, content)
+      return true
+    } catch (e) {
+      dumpError("Failed to write sync rules file:", e)
+      return false
+    }
+  }
+
+  /**
+   * 规则文件变化（本地编辑或远端配置同步）后重新载入运行时设置
+   * Reload runtime settings after the rules file changes (local edit or remote config sync)
+   */
+  async reloadSyncRulesFromFile(): Promise<void> {
+    const fileRules = await this.readSyncRulesFile()
+    if (!fileRules) return
+    const pluginSelfDir = getPluginDir(this)
+    const internalRules = this.localStorageManager.getInternalExcludes()
+    let changed = false
+    let reloadKey = ""
+    for (const [key, value] of Object.entries(fileRules.fields)) {
+      if (key === "syncExcludeFolders") {
+        const externalRules = parseRules(String(value))
+          .filter(r => !isPathOrSubPathMatch(r.pattern, pluginSelfDir))
+        const folders = stringifyRules([...externalRules, ...internalRules])
+        if (this.settings.syncExcludeFolders !== folders) {
+          this.settings.syncExcludeFolders = folders
+          changed = true
+        }
+        continue
+      }
+      if (key === "configSyncOtherDirs") {
+        const dirs = stringifyRules(parseRules(String(value)))
+        if (this.settings.configSyncOtherDirs !== dirs) {
+          this.settings.configSyncOtherDirs = dirs
+          changed = true
+          reloadKey = "configSyncOtherDirs"
+        }
+        continue
+      }
+      const current = (this.settings as unknown as Record<string, unknown>)[key]
+      if (current !== value) {
+        (this.settings as unknown as Record<string, unknown>)[key] = value
+        changed = true
+        if (key === "configSyncEnabled") reloadKey = "configSyncEnabled"
+        else if (key === "syncEnabled" && !reloadKey) reloadKey = "syncEnabled"
+        else if (key === "offlineSyncStrategy" && !reloadKey) reloadKey = "offlineSyncStrategy"
+      }
+    }
+    if (!changed) return
+    this.fileHashManager?.cleanupExcludedHashes()
+    this.configHashManager?.cleanupExcludedHashes()
+    this.reloadServices(true, reloadKey)
+    if (reloadKey === "offlineSyncStrategy") this.websocket?.sendClientInfo()
+    this.app.workspace.trigger("fns:settings-change")
+    dump("Sync control settings reloaded from rules file")
+  }
+
   async setDeveloperLogOutput(value: boolean) {
     this.settings.developerLogOutput = value
     SyncLogManager.getInstance().refreshViews()
@@ -960,8 +1078,20 @@ export default class FastSync extends Plugin {
 
     this.localStorageManager.setInternalExcludes(internalRules);
 
+    // 同步控制页设置全部存入 fns-sync-rules.json（随配置同步）；data.json 不再保存这些字段
+    // All Sync Control settings live in fns-sync-rules.json (synced by config sync); data.json no longer stores them
+    const rulesFileChanged = await this.writeSyncRulesFile(externalRules);
+    if (rulesFileChanged && this.settings.configSyncEnabled) {
+      void this.configManager?.handleRawEvent(getSyncRulesFilePath(this), true).catch(err => {
+        dumpError("Failed to notify sync rules file change:", err);
+      });
+    }
+
     // autoRedirectEnabled / wsPreProbeEnabled 仍只走 LocalStorage，不入 data.json
-    const { apiToken, api, vault, autoRedirectEnabled, wsPreProbeEnabled, ...restSettings } = this.settings;
+    const {
+      apiToken, api, vault, autoRedirectEnabled, wsPreProbeEnabled,
+      ...restSettings
+    } = this.settings;
 
     // --- 连接配置持久化：LocalStorage(缓存) + data.json(持久兜底) 双写 ---
     // iOS 上 Obsidian 的 LocalStorage 是 webview 存储，系统在存储压力下会清掉；连接配置若只存这里，
@@ -992,13 +1122,13 @@ export default class FastSync extends Plugin {
     const persistApi = api || storedApi;
     const persistVault = vault || storedVault;
 
-    const settingsToSave = {
+    const settingsToSave: Record<string, unknown> = {
       ...restSettings,
-      syncExcludeFolders: stringifyRules(externalRules),
       apiToken: persistTokenEnc,
       api: persistApi,
       vault: persistVault,
     };
+    for (const key of SYNC_CONTROL_KEYS) delete settingsToSave[key];
 
     await this.saveData(settingsToSave)
   }
