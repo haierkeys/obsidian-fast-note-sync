@@ -20,7 +20,7 @@ export interface FloatingActionOption {
 export const FLOATING_ACTIONS: readonly FloatingActionOption[] = [
   { id: "sync", labelKey: "ui.menu.default_sync", icon: "refresh-cw" },
   { id: "inventorySync", labelKey: "ui.menu.inventory_sync", icon: "list-checks" },
-  { id: "fullSync", labelKey: "ui.menu.full_sync", icon: "layers" },
+  { id: "fullSync", labelKey: "ui.menu.full_sync", icon: "cloud-sync" },
   { id: "pullDelta", labelKey: "ui.tools.deltaPull", icon: "cloud-download" },
   { id: "pullFull", labelKey: "ui.tools.fullPull", icon: "cloud-download" },
   { id: "pushDelta", labelKey: "ui.tools.deltaPush", icon: "cloud-upload" },
