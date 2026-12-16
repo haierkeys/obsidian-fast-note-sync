@@ -6498,6 +6498,102 @@ button.fns-tool-row-action:hover {
 }
 
 
+
+/* ===== 远端/本机库统计卡片 / Remote & local vault stats cards ===== */
+.fns-vault-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--size-4-3);
+  margin-bottom: var(--size-4-4);
+}
+
+.fns-vault-card {
+  min-width: 0;
+  padding: var(--size-4-3);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+
+.fns-vault-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-2);
+  margin-bottom: var(--size-4-2);
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+}
+
+.fns-vault-card-icon,
+.fns-vault-metric-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.fns-vault-card-icon { color: var(--interactive-accent); }
+.fns-vault-card-icon svg { width: 15px; height: 15px; }
+
+.fns-vault-card-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-2-2);
+}
+
+.fns-vault-metric {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-2-3);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.fns-vault-metric-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-2-2);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fns-vault-metric-icon svg { width: 13px; height: 13px; }
+
+.fns-vault-metric-value {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-normal);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+.fns-floating-popup .fns-vault-stats {
+  gap: var(--size-2-2);
+  margin: 0 var(--size-4-3) var(--size-4-3);
+}
+
+.fns-floating-popup .fns-vault-card {
+  padding: var(--size-4-2);
+}
+
+.fns-floating-popup .fns-vault-card-head {
+  margin-bottom: var(--size-2-2);
+  font-size: var(--font-ui-smaller);
+}
+
+.fns-floating-popup .fns-vault-metric {
+  gap: var(--size-2-2);
+  font-size: 10px;
+}
+
 /* ===== 批量处理笔记冲突 / Batch resolve note conflicts ===== */
 .fns-conflict-batch-bar {
   padding: 0 var(--size-4-3) var(--size-4-2);

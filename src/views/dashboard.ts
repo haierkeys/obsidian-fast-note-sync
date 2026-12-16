@@ -5,7 +5,7 @@ import { mountStatusControls, type SyncDisplay } from "../lib/ui/floating";
 import { cancelSync, startupSync } from "../lib/sync/operator";
 import { SyncLogManager } from "../lib/sync/sync_log_manager";
 import type { AppWithInternal } from "../lib/utils/types";
-import { showSyncNotice } from "../lib/utils/helpers";
+import { formatFileSize, showSyncNotice } from "../lib/utils/helpers";
 import { formatConnectionTestMessage } from "../lib/ui/connection_test";
 import { floatingActionLabel, runFloatingAction } from "../lib/ui/floating_actions";
 import { WSClientsModal } from "./ws-clients-modal";
@@ -74,6 +74,84 @@ function remoteSnapshot(plugin: FastSync) {
   };
   snapshots.set(plugin, read);
   plugin.register(() => { pending?.abort(); snapshots.delete(plugin); });
+  return read;
+}
+
+interface LocalVaultStats {
+  noteCount: number;
+  noteSize: number;
+  fileCount: number;
+  fileSize: number;
+  totalSize: number;
+}
+
+const localStatsCache = new WeakMap<FastSync, { at: number; stats: LocalVaultStats }>();
+
+function localVaultStats(plugin: FastSync): LocalVaultStats {
+  const now = Date.now();
+  const cached = localStatsCache.get(plugin);
+  if (cached && now - cached.at < 2000) return cached.stats;
+  const stats: LocalVaultStats = { noteCount: 0, noteSize: 0, fileCount: 0, fileSize: 0, totalSize: 0 };
+  try {
+    for (const file of plugin.app.vault.getFiles()) {
+      const size = file.stat?.size || 0;
+      if (file.extension === "md") {
+        stats.noteCount++;
+        stats.noteSize += size;
+      } else {
+        stats.fileCount++;
+        stats.fileSize += size;
+      }
+    }
+  } catch {
+    // Fall through with whatever was counted
+  }
+  stats.totalSize = stats.noteSize + stats.fileSize;
+  localStatsCache.set(plugin, { at: now, stats });
+  return stats;
+}
+
+type RemoteVaultStats = Awaited<ReturnType<FastSync["api"]["getVaultList"]>>[number];
+const vaultStatsSnapshots = new WeakMap<FastSync, () => RemoteVaultStats | null>();
+
+function remoteVaultStats(plugin: FastSync) {
+  const cached = vaultStatsSnapshots.get(plugin);
+  if (cached) return cached;
+  let current: RemoteVaultStats | null = null;
+  let scope = "";
+  let next = 0;
+  let wasSyncing = false;
+  let pending: AbortController | undefined;
+  const read = () => {
+    const key = plugin.websocket.isAuth ? JSON.stringify([plugin.runApi, plugin.settings.vault, plugin.settings.apiToken]) : "";
+    if (scope !== key) {
+      pending?.abort();
+      pending = undefined;
+      current = null;
+      scope = key;
+      next = 0;
+    }
+    if (wasSyncing && !plugin.isSyncing) next = 0;
+    wasSyncing = plugin.isSyncing;
+    if (key && !pending && Date.now() >= next && !plugin.isSyncing) {
+      const controller = new AbortController();
+      pending = controller;
+      void plugin.api.getVaultList(controller.signal).then(list => {
+        if (controller.signal.aborted) return;
+        current = list.find(item => item.vault === plugin.settings.vault) || null;
+      }).catch(() => {
+        if (!controller.signal.aborted) current = null;
+      }).finally(() => {
+        if (pending === controller) {
+          next = Date.now() + 15000;
+          pending = undefined;
+        }
+      });
+    }
+    return current;
+  };
+  vaultStatsSnapshots.set(plugin, read);
+  plugin.register(() => { pending?.abort(); vaultStatsSnapshots.delete(plugin); });
   return read;
 }
 
@@ -188,6 +266,31 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
   const remote = metric("cloud", $("ui.tools.remote"));
   const source = metric("monitor-smartphone", $("ui.tools.remoteDevice"));
   const snapshot = remoteSnapshot(plugin);
+  const statsSnapshot = remoteVaultStats(plugin);
+
+  const statsBoard = el.createDiv("fns-vault-stats");
+  const statCard = (kind: "remote" | "local", title: string, icon: string) => {
+    const card = statsBoard.createDiv({ cls: `fns-vault-card fns-vault-card-${kind}`, attr: { "aria-label": title } });
+    const head = card.createDiv("fns-vault-card-head");
+    setIcon(head.createSpan({ cls: "fns-vault-card-icon" }), icon);
+    head.createSpan({ cls: "fns-vault-card-title", text: title });
+    const rows = card.createDiv("fns-vault-card-rows");
+    const statRow = (rowIcon: string, label: string) => {
+      const rowEl = rows.createDiv("fns-vault-metric");
+      const labelEl = rowEl.createDiv("fns-vault-metric-label");
+      setIcon(labelEl.createSpan({ cls: "fns-vault-metric-icon" }), rowIcon);
+      labelEl.createSpan({ text: label });
+      return rowEl.createDiv("fns-vault-metric-value");
+    };
+    return {
+      notes: statRow("file-text", $("ui.tools.statNotes")),
+      attachments: statRow("paperclip", $("ui.tools.statAttachments")),
+      space: statRow("hard-drive", $("ui.tools.statSpace")),
+    };
+  };
+  const remoteStats = statCard("remote", $("ui.tools.remoteStats"), "cloud");
+  const localStats = statCard("local", $("ui.tools.localStats"), Platform.isMobile ? "smartphone" : "monitor");
+
   const summary = el.createDiv("fns-popup-summary");
   const row = (icon: string, label: string) => {
     const line = summary.createDiv("fns-tool-row");
@@ -238,6 +341,15 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
       : (result?.device ? [result.device] : []);
     const devices = rawDevices.map(name => (name || "").trim()).filter(name => name && name !== selfName);
     text(source.value, devices.length ? Array.from(new Set(devices)).join(", ") : "—");
+    const formatCount = (value: number) => Math.max(0, Number(value) || 0).toLocaleString();
+    const remoteVault = statsSnapshot();
+    text(remoteStats.notes, remoteVault ? formatCount(remoteVault.noteCount) : "—");
+    text(remoteStats.attachments, remoteVault ? formatCount(remoteVault.fileCount) : "—");
+    text(remoteStats.space, remoteVault ? formatFileSize(remoteVault.size) : "—");
+    const local = localVaultStats(plugin);
+    text(localStats.notes, formatCount(local.noteCount));
+    text(localStats.attachments, formatCount(local.fileCount));
+    text(localStats.space, formatFileSize(local.totalSize));
     text(detail, busy ? plugin.progressTracker.getDetailText() : "");
     const time = Number(plugin.localStorageManager.getMetadata("lastSyncSuccessTime"));
     text(last.value, time ? new Date(time).toLocaleString() : "—");

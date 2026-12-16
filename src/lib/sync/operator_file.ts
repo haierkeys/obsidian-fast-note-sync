@@ -6,6 +6,7 @@ import { FileCloudPreview } from "../storage/file_cloud_preview";
 import { SyncLogManager } from "./sync_log_manager";
 import { HttpApiService } from "../api/http_api_service";
 import type FastSync from "../../main";
+import { $ } from "../../i18n/lang";
 
 
 // 下载内存缓冲控制 (20MB 阈值防止 OOM)
@@ -859,7 +860,7 @@ export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdate
   }
   if (isLargeBinarySyncRisk(data.size, plugin)) {
     dump(`Skip file download for large attachment (${describeBinarySyncLimit(plugin)} limit): ${normalizedPath}`, data.size);
-    notifyLargeFileSkipped(plugin, normalizedPath, data.size, `Fast Note Sync skipped large file download: ${normalizedPath}`);
+    notifyLargeFileSkipped(plugin, normalizedPath, data.size, $("ui.status.large_file_skipped", { path: normalizedPath }));
     plugin.recordSyncCompleted('file', data.pageIndex);
     return;
   }

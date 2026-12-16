@@ -578,8 +578,8 @@ export class WebSocketManager {
       return;
     }
 
-    const errorMsg = data.message || "";
-    const errorDetails = data.details ? " Details=" + data.details : "";
+    const errorMsg = normalizeNoticeValue(data.message);
+    const errorDetails = data.details ? " Details=" + normalizeNoticeValue(data.details) : "";
     showSyncNotice("Service Error: Code=" + data.code + " Message=" + errorMsg + errorDetails);
 
     // 含有 sessionID 时先按上传会话清理

@@ -342,10 +342,14 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
             }
 
             // 保持在冲突列表中并刷新状态栏
+            const wasConflicted = plugin.syncState.conflictedPaths.has(normalizedPath);
             plugin.syncState.conflictedPaths.add(normalizedPath);
             plugin.syncState.newConflictedPathsThisRound.add(normalizedPath);
             plugin.localStorageManager.setConflictedPaths(plugin.syncState.conflictedPaths);
             plugin.statusBarManager.updateConflictBadge();
+            if (!wasConflicted) {
+              showSyncNotice($("ui.status.conflict_protected_modify", { path: normalizedPath }), 8000);
+            }
 
             SyncLogManager.getInstance().addLog('receive', 'NoteModifyConflict', `本地存在未同步的改动，跳过服务端覆盖，等待下一轮同步处理冲突: ${normalizedPath}`, 'cancelled', normalizedPath);
             return;
@@ -597,7 +601,7 @@ export const receiveNoteSyncDelete = async function (data: ReceiveMessage, plugi
           plugin.localStorageManager.setConflictedPaths(plugin.syncState.conflictedPaths);
           plugin.statusBarManager.updateConflictBadge();
           SyncLogManager.getInstance().addLog('receive', 'NoteDeleteConflict', `本地存在未同步的改动，已保护文件不被远端删除: ${normalizedPath}`, 'cancelled', normalizedPath);
-          showSyncNotice($("ui.status.conflict", { path: normalizedPath }), 8000);
+          showSyncNotice($("ui.status.conflict_protected_delete", { path: normalizedPath }), 8000);
           return;
         }
 

@@ -94,6 +94,18 @@ export interface FileListResponse {
     pager: Pager;
 }
 
+export interface VaultStatsDTO {
+    id: number;
+    vault: string;
+    noteCount: number;
+    noteSize: number;
+    fileCount: number;
+    fileSize: number;
+    size: number;
+    createdAt?: string;
+    updatedAt?: string;
+}
+
 export interface WSClient {
     uid: number | string;
     username?: string;
@@ -806,6 +818,32 @@ export class HttpApiService {
             list.map(item => (item.clientName || "").trim()).filter(Boolean)
         ));
         return time ? { time, device: note.clientName, devices, noteOnly: true } : null;
+    }
+
+    /**
+     * 获取当前用户的远端库列表及统计信息
+     * Get remote vault list with note/file counts and sizes for the current user
+     */
+    async getVaultList(signal?: AbortSignal): Promise<VaultStatsDTO[]> {
+        const { status, json } = await this.request("/api/vault", { method: "GET", signal });
+        if (status !== 200) return [];
+        const res = json as ApiResponse<VaultStatsDTO[]>;
+        if (!this.isSuccess(res) || !Array.isArray(res.data)) return [];
+        return res.data.map((item) => {
+            const noteSize = Number(item.noteSize) || 0;
+            const fileSize = Number(item.fileSize) || 0;
+            return {
+                id: Number(item.id) || 0,
+                vault: String(item.vault ?? ""),
+                noteCount: Number(item.noteCount) || 0,
+                noteSize,
+                fileCount: Number(item.fileCount) || 0,
+                fileSize,
+                size: Number(item.size) || noteSize + fileSize,
+                createdAt: item.createdAt,
+                updatedAt: item.updatedAt,
+            };
+        });
     }
 
     /**
