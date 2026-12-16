@@ -2017,18 +2017,6 @@
 .fns-category-color-send { color: var(--color-orange); }
 .fns-category-color-receive { color: var(--color-blue); }
 
-.menu-item[class*="fns-category-color-"] .svg-icon {
-  color: inherit;
-}
-
-.menu-item.fns-category-color-note .svg-icon { color: var(--color-green); }
-.menu-item.fns-category-color-attachment .svg-icon { color: var(--color-purple); }
-.menu-item.fns-category-color-folder .svg-icon { color: var(--color-cyan); }
-.menu-item.fns-category-color-config .svg-icon { color: var(--color-orange); }
-.menu-item.fns-category-color-other .svg-icon { color: var(--color-blue); }
-.menu-item.fns-category-color-send .svg-icon { color: var(--color-orange); }
-.menu-item.fns-category-color-receive .svg-icon { color: var(--color-blue); }
-
 .fns-log-filter-footer {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -6825,3 +6813,12 @@ button.fns-tool-row-action:hover {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* 同步日志筛选菜单分类图标颜色 / Sync log filter menu category icon colors */
+.menu-item.fns-category-color-note .svg-icon { color: var(--color-green); }
+.menu-item.fns-category-color-attachment .svg-icon { color: var(--color-purple); }
+.menu-item.fns-category-color-folder .svg-icon { color: var(--color-cyan); }
+.menu-item.fns-category-color-config .svg-icon { color: var(--color-orange); }
+.menu-item.fns-category-color-other .svg-icon { color: var(--color-blue); }
+.menu-item.fns-category-color-send .svg-icon { color: var(--color-orange); }
+.menu-item.fns-category-color-receive .svg-icon { color: var(--color-blue); }
