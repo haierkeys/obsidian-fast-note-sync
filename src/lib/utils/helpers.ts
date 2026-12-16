@@ -150,6 +150,42 @@ export const sanitizeFileName = function (name: string): string {
 }
 
 /**
+ * 跨平台通用非法文件名字符（Windows/Android 合并后的 Obsidian 规则）
+ * Cross-platform portable invalid filename characters (union of Obsidian Windows/Android rules)
+ */
+export const PORTABLE_INVALID_FILENAME_CHARS = '\\/:*?"<>|';
+
+/**
+ * 查找文件名中的跨平台非法字符（去重）
+ * Find portable forbidden characters in a file name (deduplicated)
+ */
+export const findPortableInvalidFileNameChars = function (name: string): string[] {
+  const found = name.match(/[\\/:*?"<>|]/g) ?? [];
+  return Array.from(new Set(found));
+};
+
+/**
+ * 校验文件名是否符合跨平台可用规则
+ * Validate a file name against portable naming rules
+ */
+export const isPortableFileNameValid = function (name: string): boolean {
+  if (!name || name === "." || name === "..") return false;
+  if (findPortableInvalidFileNameChars(name).length > 0) return false;
+  if (/[. ]$/.test(name)) return false;
+  return true;
+};
+
+/**
+ * 去除文件名中的跨平台非法字符与尾部点/空格
+ * Remove portable forbidden characters and trailing dot/space from a file name
+ */
+export const sanitizePortableFileName = function (name: string): string {
+  return name
+    .replace(/[\\/:*?"<>|]/g, "")
+    .replace(/[. ]+$/, "");
+};
+
+/**
  * 清洗完整路径中的非法字符 (Sanitize illegal characters in full path)
  * 保留路径分隔符 /，但清洗每一段的名称
  */

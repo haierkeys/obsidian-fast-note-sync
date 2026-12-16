@@ -713,6 +713,35 @@ export class HttpApiService {
     }
 
     /**
+     * 远端重命名笔记/附件（本地不存在对应文件时使用）
+     * Rename a note/attachment on the server when the file is not present locally
+     * @returns 成功返回 null，失败返回错误信息
+     */
+    async renameRemote(kind: "note" | "attachment", oldPath: string, newPath: string): Promise<string | null> {
+        const endpoint = kind === "note" ? "/api/note/rename" : "/api/file/rename";
+        try {
+            const { status, json } = await this.request(endpoint, {
+                method: "POST",
+                body: JSON.stringify({
+                    vault: this.plugin.settings.vault,
+                    oldPath,
+                    oldPathHash: hashContent(oldPath),
+                    path: newPath,
+                    pathHash: hashContent(newPath)
+                })
+            });
+            if (status !== 200 || !this.isSuccess(json)) {
+                const res = json as ApiResponse<unknown>;
+                return typeof res?.message === "string" && res.message ? res.message : `HTTP ${status}: Failed to rename`;
+            }
+            return null;
+        } catch (e) {
+            dumpError("renameRemote error:", e);
+            return e instanceof Error ? e.message : String(e);
+        }
+    }
+
+    /**
      * 获取服务端文件信息
      * 用于在删除本地文件前核对状态
      */

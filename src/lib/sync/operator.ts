@@ -21,25 +21,8 @@ const OFFLINE_TOMBSTONE_GUARD_MS = 90 * 24 * 60 * 60 * 1000;
 // 串行化离线守护弹窗队列，避免 note 与 file 并发 SyncEnd 时弹窗重叠
 let offlineGuardPromptQueue: Promise<void> = Promise.resolve();
 
-// 模块级状态栏延迟清空定时器，防止新同步或插件卸载时旧定时器误清状态栏
-let statusBarClearTimer: number | null = null;
 // 上一次扫描停滞下载会话的时间戳，节流避免每 100ms 重复遍历
 let lastStallScanTime = 0;
-
-function clearStatusBarTimer(): void {
-  if (statusBarClearTimer !== null) {
-    window.clearTimeout(statusBarClearTimer);
-    statusBarClearTimer = null;
-  }
-}
-
-function scheduleStatusBarClear(plugin: FastSync, delayMs = 10000): void {
-  clearStatusBarTimer();
-  statusBarClearTimer = window.setTimeout(() => {
-    statusBarClearTimer = null;
-    plugin.updateStatusBar("");
-  }, delayMs);
-}
 
 function isOfflineTombstoneGuardDue(plugin: FastSync): boolean {
   const lastSuccess = Number(plugin.localStorageManager.getMetadata("lastSyncSuccessTime"));
@@ -185,7 +168,6 @@ export async function checkSyncCompletion(plugin: FastSync, intervalId?: number,
     plugin.progressTracker.forceComplete();
     // 超时总是未完成，不能因没有附件下载就显示成功。 / Timeout is never success.
     plugin.updateStatusBar($("ui.status.timeout_partial"));
-    scheduleStatusBarClear(plugin, 10000);
     return;
   }
 
@@ -372,7 +354,6 @@ export async function checkSyncCompletion(plugin: FastSync, intervalId?: number,
     // 补发同步期间的本地配置变更。 / Replay local config edits deferred during the round.
     if (!direction) void plugin.configManager.flushPendingChanges().catch(error => dumpError("Deferred config sync failed", error));
 
-    scheduleStatusBarClear(plugin, 10000);
   } else {
     // --- 强制完成逻辑与 90% 补偿 ---
     let statusText = $("ui.status.syncing");
@@ -675,7 +656,6 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
     dump("Sync already in progress, skipping");
     return;
   }
-  clearStatusBarTimer();
   plugin.isSyncing = true;
 
   // Directional deltas compare live inventories, never the two-way sync watermark.
@@ -1378,7 +1358,6 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
       plugin.progressTracker.forceComplete();
       if (direction) showSyncNotice($("ui.status.failed") + " · " + String(error), 10000);
       plugin.updateStatusBar($("ui.status.failed") || "Sync Failed");
-      scheduleStatusBarClear(plugin, 10000);
     } else {
       dump(`[SyncContext] Stale sync session (context=${context}) failed after being superseded; skip clobbering active state.`);
     }
@@ -1393,10 +1372,9 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
 
 /**
  * 取消当前正在进行的同步，并重置所有运行时状态。
- * @param silent 为 true（插件卸载场景）时静默清理，不记录取消日志也不排 10s 状态栏清空定时器
+ * @param silent 为 true（插件卸载场景）时静默清理，不记录取消日志
  */
 export function cancelSync(plugin: FastSync, silent = false): void {
-  clearStatusBarTimer();
   if (plugin.syncState.progressCheckIntervalId !== null) {
     window.clearInterval(plugin.syncState.progressCheckIntervalId);
     plugin.syncState.progressCheckIntervalId = null;
@@ -1456,7 +1434,6 @@ export function cancelSync(plugin: FastSync, silent = false): void {
   }
 
   plugin.updateStatusBar($("ui.status.cancelled") || "Sync Cancelled");
-  scheduleStatusBarClear(plugin, 10000);
 
   // 记录一条“同步取消”的小结日志，供同步日志视图渲染卡片
   const syncType = plugin.syncState.currentSyncType;

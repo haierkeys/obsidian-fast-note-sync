@@ -13,7 +13,7 @@ export function mountStatusControls(app: App, options: {
 }) {
   const document = app.workspace.containerEl.doc;
   const win = app.workspace.containerEl.win;
-  const ball = document.body.createEl("button", { cls: "fns-floating-status", attr: { type: "button" } });
+  const ball = document.body.createEl("button", { cls: "clickable-icon fns-floating-status", attr: { type: "button" } });
   ball.hidden = true;
   const ballIcon = ball.createSpan({ attr: { "aria-hidden": "true" } });
   const ballLabel = ball.createSpan({ cls: "fns-floating-label", attr: { "aria-hidden": "true" } });

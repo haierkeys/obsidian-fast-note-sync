@@ -4,6 +4,9 @@ import { setIcon } from 'obsidian';
 import type FastSync from '../../main';
 import { $, getLocale } from '../../i18n/lang';
 
+type ProgressPhase = 'hash' | 'upload' | 'download' | 'idle';
+type StatusState = 'hidden' | 'syncing' | 'completed' | 'failed' | 'cancelled' | 'timeout' | 'message';
+
 /**
  * Manages the status bar progress indicator.
  * 专门管理状态栏进度指示器。
@@ -15,7 +18,6 @@ export class StatusBarManager {
   private statusBarItem: HTMLElement | null = null;
   private statusBarPhaseLabel: HTMLElement | null = null;
   private statusBarProgressBar: HTMLElement | null = null;
-  private statusBarFill: HTMLElement | null = null;
   private statusBarPct: HTMLElement | null = null;
   private statusBarCheck: HTMLElement | null = null;
   // 失败项红点 / Failed-item red dot badge (现在改用只显示未解决的冲突笔记数量)
@@ -23,6 +25,12 @@ export class StatusBarManager {
 
   // Progress protection / 进度值保护，确保不回退
   private lastPct = 0;
+  private renderedPct = -1;
+  // Explicit UI state / 显式 UI 状态，避免不同更新路径互相覆盖导致闪动
+  private state: StatusState = 'hidden';
+  private currentPhase: ProgressPhase = 'idle';
+  private currentDetail = '';
+  private currentText = '';
 
   constructor(plugin: FastSync) {
     this.plugin = plugin;
@@ -40,11 +48,25 @@ export class StatusBarManager {
     this.statusBarItem.addClass("fast-note-sync-status-bar-progress");
 
     // Create phase label / 创建阶段标签
-    this.statusBarPhaseLabel = this.statusBarItem.createSpan("fns-phase-label");
+    this.statusBarPhaseLabel = this.statusBarItem.createSpan("fns-phase-label fns-hidden");
 
-    // Create progress bar / 创建进度条轨道与填充
-    this.statusBarProgressBar = this.statusBarItem.createDiv("fast-note-sync-progress-bar");
-    this.statusBarFill = this.statusBarProgressBar.createDiv("fast-note-sync-progress-fill");
+    // Create circular progress ring / 创建圆环进度指示器
+    this.statusBarProgressBar = this.statusBarItem.createDiv("fast-note-sync-progress-bar fns-hidden");
+    this.statusBarProgressBar.createSpan({
+      cls: "fns-progress-ring",
+      attr: { "aria-hidden": "true" },
+    });
+    // Windows 7 style moving white sheen clipped to the filled arc / 仅覆盖已填充弧段的 Windows 7 风格白色前进高光
+    const sheenClip = this.statusBarProgressBar.createSpan({
+      cls: "fns-progress-ring-sheen-clip",
+      attr: { "aria-hidden": "true" },
+    });
+    sheenClip.createSpan({ cls: "fns-progress-ring-sheen" });
+    // Pulsing center dot / 中心闪动圆点
+    this.statusBarProgressBar.createSpan({
+      cls: "fns-progress-ring-dot",
+      attr: { "aria-hidden": "true" },
+    });
 
     // Create check icon / 创建完成勾号
     this.statusBarCheck = this.statusBarItem.createSpan("fast-note-sync-progress-check fns-status-bar-check fns-hidden");
@@ -84,10 +106,15 @@ export class StatusBarManager {
     this.statusBarItem = null;
     this.statusBarPhaseLabel = null;
     this.statusBarProgressBar = null;
-    this.statusBarFill = null;
     this.statusBarPct = null;
     this.statusBarCheck = null;
     this.statusBarFailedBadge = null;
+    this.state = 'hidden';
+    this.lastPct = 0;
+    this.renderedPct = -1;
+    this.currentPhase = 'idle';
+    this.currentDetail = '';
+    this.currentText = '';
   }
 
   private localizeProgressDetail(detail: string): string {
@@ -106,6 +133,146 @@ export class StatusBarManager {
       .replace(/页码/g, "#");
   }
 
+  private setText(el: HTMLElement | null, value: string): void {
+    if (!el || el.textContent === value) return;
+    el.setText(value);
+  }
+
+  private showItem(): void {
+    if (!this.statusBarItem) return;
+    this.statusBarItem.removeClass("fns-hidden");
+    this.statusBarItem.addClass("fns-status-bar-progress");
+  }
+
+  private setPhase(phase: ProgressPhase, visible: boolean): void {
+    const label = this.statusBarPhaseLabel;
+    if (!label) return;
+    label.toggleClass("fns-hidden", !visible);
+    if (!visible || phase === 'idle') return;
+    if (this.currentPhase !== phase || label.dataset.phase !== phase) {
+      this.currentPhase = phase;
+      label.dataset.phase = phase;
+      label.empty();
+      setIcon(label, { hash: "search", upload: "cloud-upload", download: "cloud-download" }[phase]);
+    }
+  }
+
+  private setRingVisible(visible: boolean): void {
+    if (!this.statusBarProgressBar) return;
+    this.statusBarProgressBar.toggleClass("fns-hidden", !visible);
+  }
+
+  private setCheckVisible(visible: boolean): void {
+    if (!this.statusBarCheck) return;
+    this.statusBarCheck.toggleClass("fns-hidden", !visible);
+  }
+
+  private applyRingPct(pct: number): void {
+    if (this.renderedPct === pct) return;
+    this.renderedPct = pct;
+    this.statusBarProgressBar?.setCssProps({ "--fns-ring-value": String(pct) });
+  }
+
+  private resetSessionIfNeeded(): void {
+    if (this.state === 'syncing') return;
+    this.lastPct = 0;
+    this.renderedPct = -1;
+    this.currentDetail = '';
+    this.currentPhase = 'idle';
+    this.currentText = '';
+    this.state = 'syncing';
+    this.applyRingPct(0);
+  }
+
+  private clampProgress(pct: number): number {
+    const safe = Number.isFinite(pct) ? pct : 0;
+    const clamped = Math.max(0, Math.min(100, Math.round(safe)));
+    if (clamped < this.lastPct) return this.lastPct;
+    this.lastPct = clamped;
+    return clamped;
+  }
+
+  private setProgressAria(pct: number): void {
+    if (!this.statusBarItem) return;
+    const base = `${$("ui.status.syncing")} ${pct}%`;
+    const label = this.currentDetail ? `${base} · ${this.currentDetail}` : base;
+    if (this.statusBarItem.getAttribute("aria-label") !== label) {
+      this.statusBarItem.setAttribute("aria-label", label);
+    }
+  }
+
+  private applyProgressVisual(pct: number, completed: boolean): void {
+    if (!this.statusBarItem) return;
+    this.showItem();
+    this.statusBarItem.toggleClass("is-syncing", !completed);
+    this.statusBarItem.dataset.state = completed ? "completed" : "syncing";
+    if (completed) this.setPhase('idle', false);
+    this.setRingVisible(!completed);
+    this.setCheckVisible(completed);
+    this.applyRingPct(pct);
+    this.setText(this.statusBarPct, `${pct}%`);
+  }
+
+  private classifyTerminalText(text: string): Exclude<StatusState, 'hidden' | 'syncing'> {
+    const trimmed = text.trim();
+    const lower = trimmed.toLowerCase();
+    const failed = $("ui.status.failed");
+    if (trimmed === failed || trimmed.startsWith(failed) || lower === "sync failed" || lower.startsWith("sync failed")) {
+      return 'failed';
+    }
+    const cancelled = $("ui.status.cancelled");
+    if (trimmed === cancelled || lower === "sync cancelled" || lower.startsWith("sync cancelled")) {
+      return 'cancelled';
+    }
+    const timeout = $("ui.status.timeout_partial");
+    if (
+      trimmed === timeout ||
+      lower.startsWith("sync timed out") ||
+      trimmed.includes("超时") ||
+      trimmed.includes("逾時") ||
+      trimmed.includes("タイムアウト") ||
+      trimmed.includes("시간 초과")
+    ) {
+      return 'timeout';
+    }
+    const completed = $("ui.status.completed");
+    if (trimmed === completed || trimmed.startsWith(completed) || lower.startsWith("sync completed")) {
+      return 'completed';
+    }
+    // Legacy fallback for custom/translated strings, excluding negative phrasing such as 未完成 / not complete
+    // 兼容自定义或第三方译文，同时排除“未完成 / not complete”等否定表述
+    if (
+      (trimmed.includes("完成") || trimmed.includes("完了") || trimmed.includes("완료") || lower.includes("complete")) &&
+      !/(未完成|not\s+complete|incomplete)/i.test(trimmed)
+    ) {
+      return 'completed';
+    }
+    return 'message';
+  }
+
+  private applyTerminalText(text: string): void {
+    if (!this.statusBarItem) return;
+    const tone = this.classifyTerminalText(text);
+    // Avoid redundant DOM writes when state and text have not changed (prevents flicker)
+    // 状态与文本未变化时不重复写 DOM，避免闪烁
+    if (this.state === tone && this.currentText === text && !this.statusBarItem.hasClass("fns-hidden")) {
+      return;
+    }
+    this.state = tone;
+    this.currentText = text;
+    this.currentDetail = '';
+    this.showItem();
+    this.statusBarItem.removeClass("is-syncing");
+    this.statusBarItem.dataset.state = tone;
+    this.setRingVisible(false);
+    this.setPhase('idle', false);
+    this.setCheckVisible(tone === 'completed');
+    this.setText(this.statusBarPct, text);
+    if (this.statusBarItem.getAttribute("aria-label") !== text) {
+      this.statusBarItem.setAttribute("aria-label", text);
+    }
+  }
+
   /**
    * Update the conflict number badge based on unresolved conflictedPaths.
    * 更新状态栏上的未解决冲突数量角标，排重且未解决前绝对不会消失。
@@ -116,7 +283,7 @@ export class StatusBarManager {
     if (count > 0) {
       this.statusBarFailedBadge.removeClass("fns-hidden");
       this.statusBarFailedBadge.setText(count > 99 ? "99+" : String(count));
-      
+
       // Use native HTML title attribute on the badge span itself so it triggers a lightweight hover popup and never covers other icons
       // 在角标 span 自身上使用标准 title 属性，提供轻量级的原生提示，彻底防范 Obsidian 黑色气泡过大覆盖其它邻近按钮
       const tooltip = $("ui.conflict.tooltip", { count });
@@ -143,52 +310,28 @@ export class StatusBarManager {
    * Dynamic rich render called by SyncProgressTracker.
    * 由进度追踪器触发的富渲染。
    */
-  render(pct: number, detail: string, phase: 'hash' | 'upload' | 'download' | 'idle'): void {
+  render(pct: number, detail: string, phase: ProgressPhase): void {
     if (!this.statusBarItem) return;
-
-    this.statusBarItem.removeClass("fns-hidden");
-    this.statusBarItem.addClass("fns-status-bar-progress");
-
-    if (phase !== "idle" && phase !== "hash" && this.plugin.syncState.direction) {
-      phase = this.plugin.syncState.direction === "push" ? "upload" : "download";
+    // Ignore duplicate forced-complete notifications after a terminal status has been rendered
+    // 终态已显示后忽略重复的强制完成通知，防止完成文本被“100%”覆盖
+    if (
+      this.state !== 'syncing' &&
+      this.state !== 'hidden' &&
+      this.state !== 'message' &&
+      phase === 'idle' &&
+      pct >= 100
+    ) {
+      return;
     }
-    // 1. Update Phase Label / 更新阶段标签
-    if (this.statusBarPhaseLabel) {
-      const label = this.statusBarPhaseLabel;
-      label.toggleClass("fns-hidden", phase === "idle");
-      if (label.dataset.phase !== phase) {
-        label.dataset.phase = phase;
-        label.empty();
-        if (phase !== "idle") {
-          setIcon(label, { hash: "search", upload: "cloud-upload", download: "cloud-download" }[phase]);
-        }
-      }
-    }
-
-    // 2. Update Progress Bar / 更新进度条
-    if (pct < this.lastPct) {
-      pct = this.lastPct;
-    } else {
-      this.lastPct = pct;
-    }
-
-    if (this.statusBarFill) {
-      this.statusBarFill.setCssProps({ width: `${pct}%` });
-    }
-
-    if (this.statusBarPct) {
-      this.statusBarPct.setText(`${pct}%`);
-    }
-
-    const localizedDetail = this.localizeProgressDetail(detail);
-    this.statusBarItem.setAttribute("aria-label", localizedDetail || `${$("ui.status.syncing")} ${pct}%`);
-
-    if (pct === 100) {
-      this.showCompleted();
-    } else {
-      if (this.statusBarProgressBar) this.statusBarProgressBar.removeClass("fns-hidden");
-      if (this.statusBarCheck) this.statusBarCheck.addClass("fns-hidden");
-    }
+    this.resetSessionIfNeeded();
+    const value = this.clampProgress(pct);
+    this.currentDetail = this.localizeProgressDetail(detail);
+    this.currentText = '';
+    const completed = value >= 100;
+    this.setPhase(phase, !completed);
+    this.applyProgressVisual(value, completed);
+    this.setProgressAria(value);
+    this.state = completed ? 'completed' : 'syncing';
   }
 
   /**
@@ -203,53 +346,25 @@ export class StatusBarManager {
       return;
     }
 
-    this.statusBarItem.removeClass("fns-hidden");
-
     if (current !== undefined && total !== undefined && total > 0) {
-      this.statusBarItem.addClass("fns-status-bar-progress");
-      if (this.statusBarProgressBar) this.statusBarProgressBar.removeClass("fns-hidden");
-      if (this.statusBarPhaseLabel) this.statusBarPhaseLabel.addClass("fns-hidden");
-
-      let percentage = Math.min(100, Math.round((current / total) * 100));
-      if (percentage < this.lastPct) {
-        percentage = this.lastPct;
-      } else {
-        this.lastPct = percentage;
-      }
-
-      if (this.statusBarFill) this.statusBarFill.setCssProps({ width: `${percentage}%` });
-      if (this.statusBarPct) this.statusBarPct.setText(`${percentage}%`);
-      this.statusBarItem.setAttribute("aria-label", text);
-
-      if (percentage === 100) {
-        if (this.statusBarProgressBar) this.statusBarProgressBar.addClass("fns-hidden");
-        if (this.statusBarCheck) this.statusBarCheck.removeClass("fns-hidden");
-      } else {
-        if (this.statusBarProgressBar) this.statusBarProgressBar.removeClass("fns-hidden");
-        if (this.statusBarCheck) this.statusBarCheck.addClass("fns-hidden");
-      }
-    } else {
-      if (text) {
-        this.statusBarItem.addClass("fns-status-bar-progress");
-        if (this.statusBarProgressBar) this.statusBarProgressBar.addClass("fns-hidden");
-        if (this.statusBarPhaseLabel) this.statusBarPhaseLabel.addClass("fns-hidden");
-
-        const isCompleted = text === $("ui.status.completed")
-          || text.includes("完成")
-          || text.includes("完了")
-          || text.includes("완료")
-          || text.toLowerCase().includes("complete");
-        if (isCompleted) {
-          if (this.statusBarCheck) this.statusBarCheck.removeClass("fns-hidden");
-        } else {
-          if (this.statusBarCheck) this.statusBarCheck.addClass("fns-hidden");
-        }
-        if (this.statusBarPct) this.statusBarPct.setText(text);
-      } else {
-        this.statusBarItem.removeClass("fns-status-bar-progress");
-        if (this.statusBarPct) this.statusBarPct.setText("");
-      }
+      this.resetSessionIfNeeded();
+      const raw = Math.min(100, Math.round((current / total) * 100));
+      const percentage = this.clampProgress(raw);
+      const completed = percentage >= 100;
+      // Numeric progress updates only touch progress visuals; phase label stays owned by render()
+      // 数值进度更新只改进度视觉，阶段标签由 render() 统一维护，避免两条路径交替切换导致闪动
+      this.applyProgressVisual(percentage, completed);
+      this.setProgressAria(percentage);
+      this.state = completed ? 'completed' : 'syncing';
+      return;
     }
+
+    if (text) {
+      this.applyTerminalText(text);
+      return;
+    }
+
+    this.hide();
   }
 
   /**
@@ -258,22 +373,27 @@ export class StatusBarManager {
    */
   hide(): void {
     this.lastPct = 0;
+    this.renderedPct = -1;
+    this.currentPhase = 'idle';
+    this.currentDetail = '';
+    this.currentText = '';
+    this.state = 'hidden';
     if (!this.statusBarItem) return;
+
+    this.setRingVisible(false);
+    this.setCheckVisible(false);
+    this.setPhase('idle', false);
+    this.applyRingPct(0);
+    this.setText(this.statusBarPct, "");
+    this.statusBarItem.removeClass("is-syncing");
+    this.statusBarItem.dataset.state = "hidden";
 
     const conflictCount = this.plugin.syncState.conflictedPaths?.size || 0;
     if (conflictCount > 0) {
       // Keep status bar container visible for the conflict badge, but clear texts and progress metrics
       // 若仍有冲突，仅清除前置文本（如“同步完成”）和进度指示，保证状态栏容器始终可见，使红点角标常驻
-      if (this.statusBarProgressBar) this.statusBarProgressBar.addClass("fns-hidden");
-      if (this.statusBarCheck) this.statusBarCheck.addClass("fns-hidden");
-      if (this.statusBarPhaseLabel) this.statusBarPhaseLabel.addClass("fns-hidden");
-      if (this.statusBarPct) this.statusBarPct.setText("");
       this.statusBarItem.removeClass("fns-status-bar-progress");
-
-      // Stripping aria-label completely to ensure Obsidian's large black bubble doesn't hijack and cover adjacent icons
-      // 彻底擦除大容器的 aria-label，防范其大黑色气泡冒出来遮挡旁边其它功能图标
       this.statusBarItem.removeAttribute("aria-label");
-
       this.updateConflictBadge();
     } else {
       this.statusBarItem.addClass("fns-hidden");
@@ -287,8 +407,7 @@ export class StatusBarManager {
    * 显示已完成状态。
    */
   showCompleted(): void {
-    if (this.statusBarProgressBar) this.statusBarProgressBar.addClass("fns-hidden");
-    if (this.statusBarCheck) this.statusBarCheck.removeClass("fns-hidden");
+    this.applyTerminalText($("ui.status.completed"));
   }
 
   /**
@@ -296,8 +415,6 @@ export class StatusBarManager {
    * 显示同步失败状态。
    */
   showFailed(): void {
-    if (this.statusBarProgressBar) this.statusBarProgressBar.addClass("fns-hidden");
-    if (this.statusBarCheck) this.statusBarCheck.addClass("fns-hidden");
-    if (this.statusBarPct) this.statusBarPct.setText($("ui.status.failed"));
+    this.applyTerminalText($("ui.status.failed"));
   }
 }

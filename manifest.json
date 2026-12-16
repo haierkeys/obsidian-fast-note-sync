@@ -1,7 +1,7 @@
 {
   "id": "fast-note-sync-rev",
   "name": "Fast Note Sync Altered",
-  "version": "2.4.2",
+  "version": "2.4.3",
   "minAppVersion": "1.8.7",
   "description": "Altered fork of Fast Note Sync: real-time vault sync across server, mobile, and web, with modified one-way mirror sync; supports REST and MCP integrations.",
   "author": "lmce72",

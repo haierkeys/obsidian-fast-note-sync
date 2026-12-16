@@ -1,4 +1,4 @@
-import { App, PluginSettingTab, Setting, Platform, SearchComponent, MarkdownRenderer, Component, requestUrl, Modal, setIcon, TextComponent, SliderComponent } from "obsidian";
+import { App, PluginSettingTab, Setting, Platform, SearchComponent, MarkdownRenderer, Component, requestUrl, Modal, setIcon, TextComponent, SliderComponent, Menu } from "obsidian";
 import { createRoot, Root } from "react-dom/client";
 import { unzipSync } from "fflate";
 
@@ -227,6 +227,7 @@ export class SettingTab extends PluginSettingTab {
   private isOpen: boolean = false
   private remoteSaveTimer: number | null = null
   private pendingRemoteSaveType: string | null = null
+  private tabMenu: Menu | null = null
 
   constructor(app: App, plugin: FastSync) {
     super(app, plugin)
@@ -286,6 +287,7 @@ export class SettingTab extends PluginSettingTab {
 
   hide(): void {
     this.isOpen = false
+    this.closeTabMenu()
     this.flushPendingRemoteSave()
     this.unloadInlineEditors()
     this.unmountRoots()
@@ -421,6 +423,67 @@ export class SettingTab extends PluginSettingTab {
         el.removeClass("is-active")
       }
     })
+    const picker = headerEl.querySelector<HTMLElement>(".fns-setting-tab-picker")
+    if (picker) this.updateMobilePicker(picker)
+  }
+
+  private getTabs(): { id: TabId; label: string; icon: string }[] {
+    return [
+      { id: "GENERAL", label: $("setting.tab.general"), icon: "settings" },
+      { id: "DISPLAY", label: $("setting.tab.display"), icon: "palette" },
+      { id: "REMOTE", label: $("setting.tab.remote"), icon: "server" },
+      { id: "SYNC", label: $("setting.tab.sync"), icon: "refresh-cw" },
+      { id: "SHORTCUT", label: $("setting.tab.shortcut"), icon: "keyboard" },
+      { id: "CLOUD", label: $("setting.tab.cloud"), icon: "cloud" },
+      { id: "DEBUG", label: $("setting.tab.debug"), icon: "bug" },
+    ]
+  }
+
+  private selectTab(tabId: TabId) {
+    this.searchQuery = "" // 切换标签时清空搜索 / Clear search when switching tabs
+    if (this.searchComponent) this.searchComponent.setValue("")
+    this.activeTab = tabId
+    this.refresh()
+  }
+
+  private closeTabMenu() {
+    if (this.tabMenu) {
+      this.tabMenu.hide()
+      this.tabMenu = null
+    }
+  }
+
+  private updateMobilePicker(picker: HTMLElement) {
+    const tab = this.getTabs().find((item) => item.id === this.activeTab) ?? this.getTabs()[0]
+    const iconEl = picker.querySelector<HTMLElement>(".fns-setting-tab-icon")
+    if (iconEl) {
+      iconEl.empty()
+      setIcon(iconEl, tab.icon)
+    }
+    const labelEl = picker.querySelector<HTMLElement>(".fns-setting-tab-picker-label")
+    if (labelEl) labelEl.setText(tab.label)
+  }
+
+  private openTabMenu(picker: HTMLElement) {
+    this.closeTabMenu()
+    const menu = new Menu()
+    this.tabMenu = menu
+    menu.onHide(() => {
+      if (this.tabMenu === menu) this.tabMenu = null
+      picker.setAttribute("aria-expanded", "false")
+    })
+    for (const tab of this.getTabs()) {
+      menu.addItem((item) =>
+        item
+          .setTitle(tab.label)
+          .setIcon(tab.icon)
+          .setChecked(!this.searchQuery && this.activeTab === tab.id)
+          .onClick(() => this.selectTab(tab.id))
+      )
+    }
+    picker.setAttribute("aria-expanded", "true")
+    const rect = picker.getBoundingClientRect()
+    menu.showAtPosition({ x: rect.left, y: rect.bottom + 4, width: rect.width })
   }
 
   private unmountRoots() {
@@ -440,25 +503,15 @@ export class SettingTab extends PluginSettingTab {
     const threshold = 50
 
     if (Math.abs(deltaX) > threshold && Math.abs(deltaX) > Math.abs(deltaY) * 1.5) {
-      const tabs: TabId[] = ["GENERAL", "DISPLAY", "REMOTE", "SYNC", "SHORTCUT", "CLOUD", "DEBUG"]
+      const tabs: TabId[] = this.getTabs().map((tab) => tab.id)
       const currentIndex = tabs.indexOf(this.activeTab)
 
       if (deltaX > 0) {
         // Swipe right -> Previous tab
-        if (currentIndex > 0) {
-          this.searchQuery = ""
-          if (this.searchComponent) this.searchComponent.setValue("")
-          this.activeTab = tabs[currentIndex - 1]
-          this.refresh()
-        }
+        if (currentIndex > 0) this.selectTab(tabs[currentIndex - 1])
       } else {
         // Swipe left -> Next tab
-        if (currentIndex < tabs.length - 1) {
-          this.searchQuery = ""
-          if (this.searchComponent) this.searchComponent.setValue("")
-          this.activeTab = tabs[currentIndex + 1]
-          this.refresh()
-        }
+        if (currentIndex < tabs.length - 1) this.selectTab(tabs[currentIndex + 1])
       }
     }
   }
@@ -544,35 +597,43 @@ export class SettingTab extends PluginSettingTab {
   }
 
   private renderHeader(containerEl: HTMLElement) {
-    const headerEl = containerEl.createDiv("fns-setting-tab-header")
+    this.closeTabMenu()
+    const isMobile = Platform.isMobile
+    const headerEl = containerEl.createDiv({ cls: isMobile ? "fns-setting-tab-header fns-setting-tab-header--mobile" : "fns-setting-tab-header" })
 
-    const tabs: { id: TabId; label: string }[] = [
-      { id: "GENERAL", label: $("setting.tab.general") },
-      { id: "DISPLAY", label: $("setting.tab.display") },
-      { id: "REMOTE", label: $("setting.tab.remote") },
-      { id: "SYNC", label: $("setting.tab.sync") },
-      { id: "SHORTCUT", label: $("setting.tab.shortcut") },
-      { id: "CLOUD", label: $("setting.tab.cloud") },
-      { id: "DEBUG", label: $("setting.tab.debug") },
-    ]
+    if (isMobile) {
+      // 移动端使用下拉菜单 / Use a dropdown menu on mobile
+      const picker = headerEl.createEl("button", {
+        cls: "fns-setting-tab-picker",
+        attr: { type: "button", "aria-haspopup": "menu", "aria-expanded": "false" },
+      })
+      picker.createSpan({ cls: "fns-setting-tab-icon", attr: { "aria-hidden": "true" } })
+      picker.createSpan({ cls: "fns-setting-tab-picker-label" })
+      const chevron = picker.createSpan({ cls: "fns-setting-tab-picker-chevron", attr: { "aria-hidden": "true" } })
+      setIcon(chevron, "chevron-down")
+      this.updateMobilePicker(picker)
+      picker.onclick = () => this.openTabMenu(picker)
+      return
+    }
 
+    const tabs = this.getTabs()
     let activeTabEl: HTMLElement | null = null
 
     tabs.forEach((tab) => {
-      const tabEl = headerEl.createEl("button", { cls: "fns-setting-tab-item" })
-      tabEl.setText(tab.label)
+      const tabEl = headerEl.createEl("button", {
+        cls: "fns-setting-tab-item",
+        attr: { type: "button" },
+      })
+      const iconEl = tabEl.createSpan({ cls: "fns-setting-tab-icon", attr: { "aria-hidden": "true" } })
+      setIcon(iconEl, tab.icon)
+      tabEl.createSpan({ cls: "fns-setting-tab-label", text: tab.label })
       tabEl.setAttribute("aria-pressed", String(this.activeTab === tab.id && !this.searchQuery))
       tabEl.dataset.tabId = tab.id // 设置标识用于后续更新状态
       if (this.activeTab === tab.id && !this.searchQuery) {
         tabEl.addClass("is-active")
         activeTabEl = tabEl
       }
-      tabEl.onclick = () => {
-        this.searchQuery = "" // 切换标签时清空搜索
-        if (this.searchComponent) this.searchComponent.setValue("")
-        this.activeTab = tab.id
-        this.refresh()
-      }
+      tabEl.onclick = () => this.selectTab(tab.id)
     })
 
     headerEl.scrollLeft = this.headerScrollLeft
