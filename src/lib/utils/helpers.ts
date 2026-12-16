@@ -101,6 +101,42 @@ export const sanitizeFileName = function (name: string): string {
  * 清洗完整路径中的非法字符 (Sanitize illegal characters in full path)
  * 保留路径分隔符 /，但清洗每一段的名称
  */
+/** 跨平台通用非法文件名字符（Windows/Android 合并后的 Obsidian 规则） */
+export const PORTABLE_INVALID_FILENAME_CHARS = '\\/:*?"<>|';
+
+/** 查找文件名中的跨平台非法字符（去重） */
+export const findPortableInvalidFileNameChars = function (name: string): string[] {
+  const found = name.match(/[\\/:*?"<>|]/g) ?? [];
+  return Array.from(new Set(found));
+};
+
+/** 校验文件名是否符合跨平台可用规则 */
+export const isPortableFileNameValid = function (name: string): boolean {
+  if (!name || name === "." || name === "..") return false;
+  if (findPortableInvalidFileNameChars(name).length > 0) return false;
+  if (/[. ]$/.test(name)) return false;
+  return true;
+};
+
+/** 去除文件名中的跨平台非法字符与尾部点/空格 */
+export const sanitizePortableFileName = function (name: string): string {
+  return name
+    .replace(/[\\/:*?"<>|]/g, "")
+    .replace(/[. ]+$/, "");
+};
+
+/** 取路径最后一段作为文件名 */
+export const getPathBaseName = function (path: string): string {
+  const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
+  const index = normalized.lastIndexOf("/");
+  return index === -1 ? normalized : normalized.slice(index + 1);
+};
+
+/** 判断同步日志中的文件是否需要「修正并重命名」入口 */
+export const needsPortableFileNameFix = function (path: string): boolean {
+  return !isPortableFileNameValid(getPathBaseName(path));
+};
+
 export const sanitizePath = function (path: string): string {
   if (!path) return path;
   // 先统一斜杠

@@ -1,4 +1,4 @@
-import { App, PluginSettingTab, Setting, Platform, SearchComponent, MarkdownRenderer, Component, requestUrl, Modal, setIcon } from "obsidian";
+import { App, PluginSettingTab, Setting, Platform, SearchComponent, MarkdownRenderer, Component, requestUrl, Modal, setIcon, Menu, Notice } from "obsidian";
 import { createRoot, Root } from "react-dom/client";
 import { unzipSync } from "fflate";
 
@@ -15,6 +15,7 @@ import { RuleEditor } from "./views/rule-editor";
 import { $ } from "./i18n/lang";
 import FastSync from "./main";
 import { updateVaultName } from "./lib/settings/vault_name";
+import { FLOATING_ACTIONS, isFloatingActionId } from "./lib/ui/floating_actions";
 
 
 export interface PluginSettings {
@@ -112,6 +113,16 @@ export interface PluginSettings {
   attachmentSyncLimit: number
   /** 是否启用哈希计算数量限制 */
   hashSyncLimitEnabled: boolean
+  /** 启动时打开同步面板 */
+  dashboardOnStartup: boolean
+  /** 同步悬浮球 */
+  floatingStatus: boolean
+  /** 自定义一键操作 */
+  floatingCustomActionEnabled: boolean
+  /** 一键操作行为 */
+  floatingAction: string
+  /** 不限制同步日志记录 */
+  syncLogUnlimited: boolean
   /** 哈希计算数量限制 */
   hashSyncLimit: number
   /** 已提示过大文件跳过同步的 "path|size" 记录，避免同一文件每轮同步重复弹通知 */
@@ -178,6 +189,11 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   attachmentSyncLimit: 50,
   hashSyncLimitEnabled: false,
   hashSyncLimit: 50000,
+  dashboardOnStartup: false,
+  floatingStatus: true,
+  floatingCustomActionEnabled: false,
+  floatingAction: "sync",
+  syncLogUnlimited: false,
   largeFileNoticeShown: [],
 }
 
@@ -215,6 +231,7 @@ export class SettingTab extends PluginSettingTab {
   private lastViewMode: string = "" // 用于记录上次渲染的模式 (TabId 或 "SEARCH")
 
   private component: Component = new Component()
+  private tabMenu: Menu | null = null
 
   constructor(app: App, plugin: FastSync) {
     super(app, plugin)
@@ -226,6 +243,7 @@ export class SettingTab extends PluginSettingTab {
   }
 
   hide(): void {
+    this.closeTabMenu()
     this.roots.forEach((root) => root.unmount())
     this.roots = []
     this.component.unload()
@@ -335,18 +353,87 @@ export class SettingTab extends PluginSettingTab {
     })
   }
 
+  private scrollTabIntoView(el: HTMLElement) {
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
+    el.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", inline: "center", block: "nearest" })
+  }
+
   private updateHeaderSelection(headerEl: HTMLElement) {
     const tabs = headerEl.querySelectorAll(".fns-setting-tab-item")
     tabs.forEach((tabEl) => {
       const el = tabEl as HTMLElement
-      if (el.dataset.tabId === this.activeTab && !this.searchQuery) {
+      const isCurrentTab = el.dataset.tabId === this.activeTab
+      const selected = isCurrentTab && !this.searchQuery
+      el.setAttribute("aria-selected", String(selected))
+      el.tabIndex = selected || (this.searchQuery && isCurrentTab) ? 0 : -1
+      if (selected) {
         el.addClass("is-active")
-        // 确保选中的 Tab 可见
-        el.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" })
+        this.scrollTabIntoView(el)
       } else {
         el.removeClass("is-active")
       }
     })
+    const picker = headerEl.querySelector<HTMLElement>(".fns-setting-tab-picker")
+    if (picker) this.updateMobilePicker(picker)
+  }
+
+  private getTabs(): { id: TabId; label: string; icon: string }[] {
+    return [
+      { id: "GENERAL", label: $("setting.tab.general"), icon: "settings" },
+      { id: "DISPLAY", label: $("setting.tab.display"), icon: "palette" },
+      { id: "REMOTE", label: $("setting.tab.remote"), icon: "server" },
+      { id: "SYNC", label: $("setting.tab.sync"), icon: "refresh-cw" },
+      { id: "SHORTCUT", label: $("setting.tab.shortcut"), icon: "keyboard" },
+      { id: "CLOUD", label: $("setting.tab.cloud"), icon: "cloud" },
+      { id: "DEBUG", label: $("setting.tab.debug"), icon: "bug" },
+    ]
+  }
+
+  private selectTab(tabId: TabId) {
+    this.searchQuery = ""
+    if (this.searchComponent) this.searchComponent.setValue("")
+    this.activeTab = tabId
+    this.refresh()
+  }
+
+  private closeTabMenu() {
+    if (this.tabMenu) {
+      this.tabMenu.hide()
+      this.tabMenu = null
+    }
+  }
+
+  private updateMobilePicker(picker: HTMLElement) {
+    const tab = this.getTabs().find((item) => item.id === this.activeTab) ?? this.getTabs()[0]
+    const iconEl = picker.querySelector<HTMLElement>(".fns-setting-tab-icon")
+    if (iconEl) {
+      iconEl.empty()
+      setIcon(iconEl, tab.icon)
+    }
+    const labelEl = picker.querySelector<HTMLElement>(".fns-setting-tab-picker-label")
+    if (labelEl) labelEl.setText(tab.label)
+  }
+
+  private openTabMenu(picker: HTMLElement) {
+    this.closeTabMenu()
+    const menu = new Menu()
+    this.tabMenu = menu
+    menu.onHide(() => {
+      if (this.tabMenu === menu) this.tabMenu = null
+      picker.setAttribute("aria-expanded", "false")
+    })
+    for (const tab of this.getTabs()) {
+      menu.addItem((item) =>
+        item
+          .setTitle(tab.label)
+          .setIcon(tab.icon)
+          .setChecked(!this.searchQuery && this.activeTab === tab.id)
+          .onClick(() => this.selectTab(tab.id))
+      )
+    }
+    picker.setAttribute("aria-expanded", "true")
+    const rect = picker.getBoundingClientRect()
+    menu.showAtPosition({ x: rect.left, y: rect.bottom + 4, width: rect.width })
   }
 
   private unmountRoots() {
@@ -364,23 +451,13 @@ export class SettingTab extends PluginSettingTab {
     const deltaX = endX - startX
     const deltaY = endY - startY
     const threshold = 50
-
     if (Math.abs(deltaX) > threshold && Math.abs(deltaX) > Math.abs(deltaY) * 1.5) {
-      const tabs: TabId[] = ["GENERAL", "DISPLAY", "REMOTE", "SYNC", "SHORTCUT", "CLOUD", "DEBUG"]
+      const tabs: TabId[] = this.getTabs().map((tab) => tab.id)
       const currentIndex = tabs.indexOf(this.activeTab)
-
       if (deltaX > 0) {
-        // Swipe right -> Previous tab
-        if (currentIndex > 0) {
-          this.activeTab = tabs[currentIndex - 1]
-          this.refresh()
-        }
+        if (currentIndex > 0) this.selectTab(tabs[currentIndex - 1])
       } else {
-        // Swipe left -> Next tab
-        if (currentIndex < tabs.length - 1) {
-          this.activeTab = tabs[currentIndex + 1]
-          this.refresh()
-        }
+        if (currentIndex < tabs.length - 1) this.selectTab(tabs[currentIndex + 1])
       }
     }
   }
@@ -390,6 +467,7 @@ export class SettingTab extends PluginSettingTab {
     const search = new SearchComponent(searchContainer).setPlaceholder($("setting.search.placeholder")).setValue(this.searchQuery)
 
     this.searchComponent = search
+    search.inputEl.setAttribute("aria-label", $("setting.search.placeholder"))
 
     // 优化：使用防抖减少重绘，并提高响应速度 (从 500ms 默认降低到 150ms)
     const debouncedApply = debounce(() => {
@@ -461,50 +539,76 @@ export class SettingTab extends PluginSettingTab {
     containerEl.querySelectorAll(".fns-setting-no-results").forEach((el) => el.remove())
 
     if (!hasVisibleItem) {
-      containerEl.createDiv("fns-setting-no-results").setText("No results found.")
+      containerEl.createDiv({ cls: "fns-setting-no-results", attr: { role: "status" } }).setText($("ui.setting.no_results"))
     }
   }
 
   private renderHeader(containerEl: HTMLElement) {
-    const headerEl = containerEl.createDiv("fns-setting-tab-header")
+    this.closeTabMenu()
+    const isMobile = Platform.isMobile
+    const headerEl = containerEl.createDiv({ cls: isMobile ? "fns-setting-tab-header fns-setting-tab-header--mobile" : "fns-setting-tab-header" })
+    if (!isMobile) {
+      headerEl.setAttribute("role", "tablist")
+      headerEl.setAttribute("aria-label", $("ui.menu.settings"))
+    }
 
-    const tabs: { id: TabId; label: string }[] = [
-      { id: "GENERAL", label: $("setting.tab.general") },
-      { id: "DISPLAY", label: $("setting.tab.display") },
-      { id: "REMOTE", label: $("setting.tab.remote") },
-      { id: "SYNC", label: $("setting.tab.sync") },
-      { id: "SHORTCUT", label: $("setting.tab.shortcut") },
-      { id: "CLOUD", label: $("setting.tab.cloud") },
-      { id: "DEBUG", label: $("setting.tab.debug") },
-    ]
+    if (isMobile) {
+      const picker = headerEl.createEl("button", {
+        cls: "fns-setting-tab-picker",
+        attr: { type: "button", "aria-haspopup": "menu", "aria-expanded": "false" },
+      })
+      picker.createSpan({ cls: "fns-setting-tab-icon", attr: { "aria-hidden": "true" } })
+      picker.createSpan({ cls: "fns-setting-tab-picker-label" })
+      const chevron = picker.createSpan({ cls: "fns-setting-tab-picker-chevron", attr: { "aria-hidden": "true" } })
+      setIcon(chevron, "chevron-down")
+      this.updateMobilePicker(picker)
+      picker.onclick = () => this.openTabMenu(picker)
+      return
+    }
 
+    const tabs = this.getTabs()
     let activeTabEl: HTMLElement | null = null
-
     tabs.forEach((tab) => {
-      const tabEl = headerEl.createDiv("fns-setting-tab-item")
-      tabEl.setText(tab.label)
-      tabEl.dataset.tabId = tab.id // 设置标识用于后续更新状态
-      if (this.activeTab === tab.id) {
+      const tabEl = headerEl.createEl("button", {
+        cls: "fns-setting-tab-item",
+        attr: { type: "button", role: "tab" },
+      })
+      const iconEl = tabEl.createSpan({ cls: "fns-setting-tab-icon", attr: { "aria-hidden": "true" } })
+      setIcon(iconEl, tab.icon)
+      tabEl.createSpan({ cls: "fns-setting-tab-label", text: tab.label })
+      const selected = this.activeTab === tab.id && !this.searchQuery
+      tabEl.setAttribute("aria-selected", String(selected))
+      tabEl.tabIndex = selected ? 0 : -1
+      tabEl.dataset.tabId = tab.id
+      if (selected) {
         tabEl.addClass("is-active")
         activeTabEl = tabEl
       }
-      tabEl.onclick = () => {
-        this.searchQuery = "" // 切换标签时清空搜索
-        if (this.searchComponent) this.searchComponent.setValue("")
-        this.activeTab = tab.id
-        this.refresh()
-      }
+      tabEl.onclick = () => this.selectTab(tab.id)
+    })
+
+    headerEl.addEventListener("keydown", (event) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return
+      const ids = this.getTabs().map((tab) => tab.id)
+      let index = Math.max(0, ids.indexOf(this.activeTab))
+      if (event.key === "ArrowLeft") index = (index - 1 + ids.length) % ids.length
+      else if (event.key === "ArrowRight") index = (index + 1) % ids.length
+      else if (event.key === "Home") index = 0
+      else index = ids.length - 1
+      event.preventDefault()
+      const next = ids[index]
+      this.selectTab(next)
+      headerEl.querySelector<HTMLElement>(`.fns-setting-tab-item[data-tab-id="${next}"]`)?.focus()
     })
 
     headerEl.scrollLeft = this.headerScrollLeft
     headerEl.onscroll = () => {
       this.headerScrollLeft = headerEl.scrollLeft
     }
-
     if (activeTabEl) {
       window.requestAnimationFrame(() => {
         if (!activeTabEl) return
-        activeTabEl.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" })
+        this.scrollTabIntoView(activeTabEl)
       })
     }
   }
@@ -885,6 +989,12 @@ export class SettingTab extends PluginSettingTab {
   }
 
   private renderDebugSettings(set: HTMLElement) {
+    new Setting(set).setName($("setting.debug.unlimited_logs")).setDesc($("setting.debug.unlimited_logs_desc"))
+      .setClass("fns-setting-item-checkbox").addToggle(toggle => toggle.setValue(!!this.plugin.settings.syncLogUnlimited)
+        .onChange(async value => {
+          this.plugin.settings.syncLogUnlimited = value
+          await this.plugin.saveSettings()
+        }))
     new Setting(set).setName($("setting.support.log")).addDropdown((dropdown) =>
       dropdown
         .addOption("off", $("setting.support.log_off"))
@@ -1268,6 +1378,40 @@ export class SettingTab extends PluginSettingTab {
       posDesc += "\n\n" + $("setting.remote.mobile_status_dot_pos_hint")
     }
     this.setDescWithBreaks(set.lastElementChild as HTMLElement, posDesc)
+    let setFloatingActionValue: (value: string) => void = () => {};
+    new Setting(set).setName($("ui.tools.startup")).setClass("fns-setting-item-checkbox")
+      .addToggle(toggle => toggle.setValue(this.plugin.settings.dashboardOnStartup).onChange(async value => {
+        this.plugin.settings.dashboardOnStartup = value
+        await this.plugin.saveSettings()
+      }))
+    new Setting(set).setName($("ui.tools.ball")).setDesc($("ui.tools.ballHint"))
+      .setClass("fns-setting-item-checkbox").addToggle(toggle => toggle.setValue(this.plugin.settings.floatingStatus)
+        .onChange(async value => {
+          this.plugin.settings.floatingStatus = value
+          await this.plugin.saveSettings()
+        }))
+    new Setting(set).setName($("setting.general.floating_custom_action")).setDesc($("setting.general.floating_custom_action_desc"))
+      .setClass("fns-setting-item-checkbox").addToggle(toggle => toggle.setValue(this.plugin.settings.floatingCustomActionEnabled)
+        .onChange(async value => {
+          this.plugin.settings.floatingCustomActionEnabled = value
+          if (value && !isFloatingActionId(this.plugin.settings.floatingAction)) {
+            this.plugin.settings.floatingAction = "sync"
+            setFloatingActionValue("sync")
+          }
+          await this.plugin.saveSettings()
+          if (value) new Notice($("setting.general.floating_custom_action_notice"))
+        }))
+    new Setting(set).setName($("setting.general.floating_action")).setDesc($("setting.general.floating_action_desc"))
+      .addDropdown(dropdown => {
+        for (const action of FLOATING_ACTIONS) dropdown.addOption(action.id, $(action.labelKey))
+        setFloatingActionValue = value => { dropdown.setValue(value) }
+        dropdown.setValue(isFloatingActionId(this.plugin.settings.floatingAction) ? this.plugin.settings.floatingAction : "sync")
+          .onChange(async value => {
+            if (!isFloatingActionId(value)) return
+            this.plugin.settings.floatingAction = value
+            await this.plugin.saveSettings()
+          })
+      })
   }
 
   private renderRemoteSettings(set: HTMLElement) {

@@ -452,6 +452,21 @@ export class MenuManager {
     }
   }
 
+  showSyncModeMenu(anchor: HTMLElement) {
+    const menu = new Menu();
+    const busy = this.plugin.isSyncing || !!this.plugin.syncState.activeSyncContext;
+    menu.addItem(item => item.setTitle($("ui.menu.default_sync"))
+      .setIcon("cloud")
+      .setDisabled(busy)
+      .onClick(() => { void startupSync(this.plugin); }));
+    menu.addItem(item => item.setTitle($("ui.menu.full_sync"))
+      .setIcon("cloudy")
+      .setDisabled(busy)
+      .onClick(() => { void startupFullSync(this.plugin); }));
+    const rect = anchor.getBoundingClientRect();
+    menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
+  }
+
   showRibbonMenu(event?: MouseEvent) {
     if (this.activeMenu) {
       this.activeMenu.hide();

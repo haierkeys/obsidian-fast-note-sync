@@ -89,6 +89,18 @@ export interface FileListResponse {
     pager: Pager;
 }
 
+export interface VaultStatsDTO {
+    id: number;
+    vault: string;
+    noteCount: number;
+    noteSize: number;
+    fileCount: number;
+    fileSize: number;
+    size: number;
+    createdAt?: string;
+    updatedAt?: string;
+}
+
 export interface WSClient {
     uid: number | string;
     username?: string;
@@ -492,6 +504,54 @@ export class HttpApiService {
     /**
      * 获取笔记列表（支持回收站模式）
      */
+    /** 获取当前用户的远端库列表及统计信息 */
+    async getVaultList(signal?: AbortSignal): Promise<VaultStatsDTO[]> {
+        const { status, json } = await this.request("/api/vault", { method: "GET", signal });
+        if (status !== 200) return [];
+        const res = json as ApiResponse<VaultStatsDTO[]>;
+        if (!this.isSuccess(res) || !Array.isArray(res.data)) return [];
+        return res.data.map((item) => {
+            const noteSize = Number(item.noteSize) || 0;
+            const fileSize = Number(item.fileSize) || 0;
+            return {
+                id: Number(item.id) || 0,
+                vault: String(item.vault ?? ""),
+                noteCount: Number(item.noteCount) || 0,
+                noteSize,
+                fileCount: Number(item.fileCount) || 0,
+                fileSize,
+                size: Number(item.size) || noteSize + fileSize,
+                createdAt: item.createdAt,
+                updatedAt: item.updatedAt,
+            };
+        });
+    }
+
+    /** 远端重命名笔记或附件（仅用于本地不存在的远端日志条目） */
+    async renameRemote(kind: "note" | "attachment", oldPath: string, newPath: string): Promise<string | null> {
+        const endpoint = kind === "note" ? "/api/note/rename" : "/api/file/rename";
+        try {
+            const { status, json } = await this.request(endpoint, {
+                method: "POST",
+                body: JSON.stringify({
+                    vault: this.plugin.settings.vault,
+                    oldPath,
+                    oldPathHash: hashContent(oldPath),
+                    path: newPath,
+                    pathHash: hashContent(newPath)
+                })
+            });
+            if (status !== 200 || !this.isSuccess(json)) {
+                const res = json as ApiResponse<unknown>;
+                return typeof res?.message === "string" && res.message ? res.message : `HTTP ${status}: Failed to rename`;
+            }
+            return null;
+        } catch (e) {
+            dumpError("renameRemote error:", e);
+            return e instanceof Error ? e.message : String(e);
+        }
+    }
+
     async getNoteList(page = 1, pageSize = 20, isRecycle = false, keyword = "", signal?: AbortSignal): Promise<NoteListResponse> {
         const params = new URLSearchParams({
             vault: this.plugin.settings.vault,

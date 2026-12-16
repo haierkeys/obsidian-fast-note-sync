@@ -15,6 +15,7 @@ import { FileCloudPreview } from "./lib/storage/file_cloud_preview";
 import { FileHashManager } from "./lib/storage/file_hash_manager";
 import { DebugLogManager } from "./lib/utils/debug_log_manager";
 import { SyncLogManager } from "./lib/sync/sync_log_manager";
+import { installDashboard, Dashboard, DASHBOARD } from "./views/dashboard";
 import { DebugLogModal } from "./views/debug-log-modal";
 import { VersionManager } from "./lib/utils/version_manager";
 import { ConfigManager } from "./lib/sync/config_manager";
@@ -495,6 +496,7 @@ export default class FastSync extends Plugin {
       // 1. 初始化统计和日志 (UI)
       void SyncLogManager.getInstance().init(this)
       this.registerView(SYNC_LOG_VIEW_TYPE, (leaf) => new SyncLogView(leaf, this))
+      this.registerView(DASHBOARD, (leaf) => new Dashboard(leaf, this))
 
       // 2. 注册命令
       this.addCommand({
@@ -516,6 +518,7 @@ export default class FastSync extends Plugin {
       // 3. 初始化 UI 管理器（ribbon 已在 onLayoutReady 之前创建，这里只完成其余初始化）
       // UI manager: ribbon was already created before onLayoutReady; finish the rest here
       this.menuManager.init()
+      installDashboard(this)
 
       // 注册 WebSocket 状态监听 (Register WebSocket status listener)
       this.websocket.addStatusListener((status: boolean) => this.updateRibbonIcon(status))
@@ -998,6 +1001,20 @@ export default class FastSync extends Plugin {
     // 同步更新 WS 地址
     this.runWsApi = cleanUrl.replace(/^http/, "ws");
 
+  }
+
+  async openDashboard() {
+    const workspace = this.app.workspace;
+    const existing = workspace.getLeavesOfType(DASHBOARD);
+    let leaf = existing.find(candidate => candidate.getRoot() === workspace.rootSplit);
+    if (!leaf) {
+      leaf = workspace.getLeaf("tab");
+      await leaf.setViewState({ type: DASHBOARD, active: true });
+    }
+    await workspace.revealLeaf(leaf);
+    for (const old of workspace.getLeavesOfType(DASHBOARD)) {
+      if (old.getRoot() === workspace.leftSplit || old.getRoot() === workspace.rightSplit) old.detach();
+    }
   }
 
   async activateLogView(onlyFailed?: boolean) {
