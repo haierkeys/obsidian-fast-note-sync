@@ -545,6 +545,26 @@ export class SyncLogManager {
         this.doNotify();
     }
 
+    /**
+     * 重命名成功后把日志中仍指向旧路径的记录迁移到新路径，并通知订阅者刷新界面
+     * After a successful rename, move log rows still pointing at oldPath to newPath and notify subscribers
+     */
+    public replaceLogPath(oldPath: string, newPath: string): number {
+        const from = oldPath.replace(/\\/g, "/").replace(/\/+$/, "");
+        const to = newPath.replace(/\\/g, "/").replace(/\/+$/, "");
+        if (!from || !to || from === to) return 0;
+        let changed = 0;
+        for (const [id, log] of this.logs) {
+            if (!log.path) continue;
+            const normalized = log.path.replace(/\\/g, "/").replace(/\/+$/, "");
+            if (normalized !== from) continue;
+            this.logs.set(id, { ...log, path: to });
+            changed++;
+        }
+        if (changed > 0) this.notify();
+        return changed;
+    }
+
     private doNotify() {
         this.listeners.forEach(listener => listener(this.getLogs()));
     }

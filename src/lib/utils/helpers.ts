@@ -186,6 +186,23 @@ export const sanitizePortableFileName = function (name: string): string {
 };
 
 /**
+ * 取路径最后一段作为文件名 / Get the last path segment as the file name
+ */
+export const getPathBaseName = function (path: string): string {
+  const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
+  const index = normalized.lastIndexOf("/");
+  return index === -1 ? normalized : normalized.slice(index + 1);
+};
+
+/**
+ * 判断同步日志中的文件是否需要「修正并重命名」入口
+ * Whether a sync-log path needs the "Fix & rename" entry (portable-name validation would fail)
+ */
+export const needsPortableFileNameFix = function (path: string): boolean {
+  return !isPortableFileNameValid(getPathBaseName(path));
+};
+
+/**
  * 清洗完整路径中的非法字符 (Sanitize illegal characters in full path)
  * 保留路径分隔符 /，但清洗每一段的名称
  */

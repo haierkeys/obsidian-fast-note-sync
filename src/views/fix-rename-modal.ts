@@ -1,57 +1,71 @@
-import { Modal, TFile, setIcon } from "obsidian";
+import { Modal, TFile, normalizePath, setIcon } from "obsidian";
 
 import { $ } from "../i18n/lang";
 import {
     PORTABLE_INVALID_FILENAME_CHARS,
     findPortableInvalidFileNameChars,
     getDirName,
+    getPathBaseName,
     sanitizePortableFileName,
     showSyncNotice,
 } from "../lib/utils/helpers";
+import { SyncLogManager } from "../lib/sync/sync_log_manager";
 import type FastSync from "../main";
 
 type RenameCategory = "note" | "attachment";
+export type RenameMode = "fix" | "rename";
 
 /**
- * 修正并重命名弹窗：自动去除跨平台非法字符，并支持本地/远端重命名
- * Fix & rename modal: auto-strips portable forbidden characters and renames local or remote files
+ * 重命名弹窗：支持「修正并重命名」（清理跨平台非法字符）与普通「重命名」，
+ * 本地存在文件时走 Obsidian fileManager.renameFile，仅远端存在时调用远端重命名 API。
+ * Rename modal supporting "Fix & rename" (strips portable-forbidden characters) and a
+ * plain "Rename" mode. Local files go through Obsidian fileManager.renameFile; remote-only
+ * files use the remote rename API.
  */
 export class FixRenameModal extends Modal {
     private submitting = false;
+    private focusTimer: number | null = null;
+    private focusWin: Window | null = null;
 
     constructor(
         private plugin: FastSync,
         private filePath: string,
-        private category: RenameCategory
+        private category: RenameCategory,
+        private mode: RenameMode = "fix"
     ) {
         super(plugin.app);
     }
 
     onOpen() {
         const { contentEl, titleEl } = this;
-        titleEl.setText($("ui.log.rename_modal_title"));
+        const isFixMode = this.mode === "fix";
+        titleEl.setText($(isFixMode ? "ui.log.rename_modal_title" : "ui.log.rename_modal_title_normal"));
         this.modalEl.addClass("fns-fix-rename-modal");
 
-        const baseName = this.filePath.split("/").pop() || this.filePath;
-        const cleanedName = sanitizePortableFileName(baseName) || $("ui.log.rename_fallback_name");
-        const stripped = cleanedName !== baseName;
+        const baseName = getPathBaseName(this.filePath) || this.filePath;
+        const cleanedName = isFixMode
+            ? (sanitizePortableFileName(baseName) || $("ui.log.rename_fallback_name"))
+            : baseName;
+        const stripped = isFixMode && cleanedName !== baseName;
 
         const pathEl = contentEl.createDiv({ cls: "fns-fix-rename-path" });
         pathEl.createDiv({ cls: "fns-fix-rename-path-label", text: $("ui.log.rename_original_path") });
         pathEl.createDiv({ cls: "fns-fix-rename-path-value", text: this.filePath });
 
-        const noticeEl = contentEl.createDiv({ cls: "fns-fix-rename-notice" });
-        const noticeIcon = noticeEl.createSpan({ cls: "fns-fix-rename-notice-icon", attr: { "aria-hidden": "true" } });
-        setIcon(noticeIcon, "info");
-        const noticeText = noticeEl.createDiv({ cls: "fns-fix-rename-notice-text" });
-        if (stripped) {
-            noticeText.createDiv({ cls: "fns-fix-rename-stripped", text: $("ui.log.rename_illegal_stripped") });
+        if (isFixMode) {
+            const noticeEl = contentEl.createDiv({ cls: "fns-fix-rename-notice" });
+            const noticeIcon = noticeEl.createSpan({ cls: "fns-fix-rename-notice-icon", attr: { "aria-hidden": "true" } });
+            setIcon(noticeIcon, "info");
+            const noticeText = noticeEl.createDiv({ cls: "fns-fix-rename-notice-text" });
+            if (stripped) {
+                noticeText.createDiv({ cls: "fns-fix-rename-stripped", text: $("ui.log.rename_illegal_stripped") });
+            }
+            noticeText.createDiv({
+                text: $("ui.log.rename_forbidden_chars", {
+                    chars: PORTABLE_INVALID_FILENAME_CHARS.split("").join(" "),
+                }),
+            });
         }
-        noticeText.createDiv({
-            text: $("ui.log.rename_forbidden_chars", {
-                chars: PORTABLE_INVALID_FILENAME_CHARS.split("").join(" "),
-            }),
-        });
 
         const fieldEl = contentEl.createDiv({ cls: "fns-fix-rename-field" });
         const inputId = `fns-fix-rename-input-${Date.now()}`;
@@ -112,13 +126,17 @@ export class FixRenameModal extends Modal {
                 return;
             }
             const folder = getDirName(this.filePath);
-            const newPath = folder ? `${folder}/${name}` : name;
+            const newPath = normalizePath(folder ? `${folder}/${name}` : name);
             if (newPath === this.filePath) {
                 setError($("ui.log.rename_error_same"));
                 input.focus();
                 return;
             }
-            if (this.app.vault.getAbstractFileByPath(newPath)) {
+            const localFile = this.app.vault.getFileByPath(this.filePath);
+            const existing = this.app.vault.getAbstractFileByPath(newPath);
+            // 仅大小写不同的重命名在大小写不敏感文件系统上可能命中同一个 TFile，不能误判为“目标已存在”
+            // A case-only rename may resolve to the same TFile on case-insensitive file systems
+            if (existing && existing !== localFile) {
                 setError($("ui.log.rename_error_exists"));
                 input.focus();
                 return;
@@ -129,7 +147,6 @@ export class FixRenameModal extends Modal {
             confirmBtn.disabled = true;
             setError("");
             try {
-                const localFile = this.app.vault.getFileByPath(this.filePath);
                 if (localFile instanceof TFile) {
                     await this.app.fileManager.renameFile(localFile, newPath);
                 } else {
@@ -141,6 +158,9 @@ export class FixRenameModal extends Modal {
                         return;
                     }
                 }
+                // 同步刷新日志中指向旧路径的记录（本地与远端重命名都需要）
+                // Refresh log rows that still reference the old path (needed for both local and remote renames)
+                SyncLogManager.getInstance().replaceLogPath(this.filePath, newPath);
                 showSyncNotice($("ui.log.rename_success"));
                 this.close();
             } catch (e) {
@@ -169,13 +189,25 @@ export class FixRenameModal extends Modal {
         cancelBtn.addEventListener("click", () => this.close());
         confirmBtn.addEventListener("click", () => { void submit(); });
 
-        window.setTimeout(() => {
+        // 使用弹窗所在窗口的定时器并在 onClose 清理，避免关闭后仍对已卸载输入框聚焦
+        // Use the modal's own window timer and clear it on close so a closed modal never focuses a detached input
+        const win = this.contentEl.win;
+        this.focusWin = win;
+        this.focusTimer = win.setTimeout(() => {
+            this.focusTimer = null;
+            if (!input.isConnected) return;
             input.focus();
             input.select();
         }, 0);
     }
 
     onClose() {
+        if (this.focusTimer !== null) {
+            const win = this.focusWin ?? this.contentEl.win;
+            win.clearTimeout(this.focusTimer);
+            this.focusTimer = null;
+        }
+        this.focusWin = null;
         this.contentEl.empty();
     }
 }
