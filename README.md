@@ -4,7 +4,7 @@ If you have any questions, please create a new [issue](https://github.com/lmce72
 
 Use Current Service:[Click here](https://github.com/lmce72/fast-note-sync-service)
 
-> ⚠️ I need to explain that the plugin I've published in Obsidian Community is edited by my coding agent. This version adds one-way upload/download functionality, configuration file rollback, UI interactions (floating ball, log search, version rollback within logs, deletion, illegal filename correction, etc.), and optimizations to the interface's aesthetics. So you also need to use the fast-note-sync-service that I've modified. I haven't found any issues with this plugin in my own use. If you encounter problems, please report them as issues. If you don't trust LLM programming capabilities, I don't recommend putting yourself through the frustration. I stand by my own user experience.
+> ⚠️ I need to explain that the plugin I've published in Obsidian Community is edited by my coding agent, which owings to be convenient for installing the plugin online. This version adds one-way upload/download functionality, configuration file rollback, UI interactions (floating ball, log search, version rollback within logs, deletion, illegal filename correction, etc.), and optimizations to the interface's aesthetics. So you also need to use the fast-note-sync-service that I've modified. I haven't found any issues with this plugin in my own use. If you encounter problems, please report them as issues. If you don't trust LLM programming capabilities, I don't recommend putting yourself through the frustration. I stand by my own user experience.
 
 <h1 align="center">Fast Note Sync For Obsidian</h1>
 
