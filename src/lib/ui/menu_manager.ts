@@ -6,14 +6,14 @@ import { startupSync, startupFullSync, startupInventorySync, resetSettingSyncTim
 import { AppWithInternal, MenuItemWithDom, MenuWithHide, MenuItemWithInternal } from "../utils/types";
 import { NoteHistoryModal } from '../../views/note-history/history-modal';
 import { RecycleBinModal } from '../../views/recycle-bin-modal';
-import { showSyncNotice, getPluginDir, hashContent, dumpError } from '../utils/helpers';
+import { showSyncNotice, dumpError } from '../utils/helpers';
 import { ShareModal } from '../../views/share-modal';
 import { AboutModal } from '../../views/about-modal';
 import { ConflictResolveModal } from '../../views/conflict-resolve-modal';
 import { $ } from "../../i18n/lang";
 import FastSync from "../../main";
 import { StatusBarManager } from './status_bar_manager';
-import { SyncLogManager } from '../sync/sync_log_manager';
+import { loadConflictData } from './conflict_resolution';
 
 
 
@@ -502,6 +502,31 @@ export class MenuManager {
     menu.showAtPosition({x: rect.left, y: rect.bottom});
   }
 
+  /** Combined menu for full/deep-full and one-way sync modes (floating ball mode button). */
+  showSyncModeMenu(anchor: HTMLElement) {
+    const menu = new Menu();
+    const busy = this.plugin.isSyncing || !!this.plugin.syncState.activeSyncContext || this.plugin.websocket.oneWayPending;
+    menu.addItem(item => item.setTitle($("ui.menu.inventory_sync"))
+      .setIcon("list-checks")
+      .setDisabled(busy)
+      .onClick(() => { void startupInventorySync(this.plugin); }));
+    menu.addItem(item => item.setTitle($("ui.menu.full_sync"))
+      .setIcon("layers")
+      .setDisabled(busy)
+      .onClick(() => { void startupFullSync(this.plugin); }));
+    menu.addSeparator();
+    for (const direction of ["pull", "push"] as const) {
+      for (const incremental of [true, false]) {
+        menu.addItem(item => item.setTitle(oneWayLabel(direction, incremental))
+          .setIcon(direction === "pull" ? "cloud-download" : "cloud-upload")
+          .setDisabled(busy || (direction === "push" && this.plugin.settings.readonlySyncEnabled))
+          .onClick(() => this.oneWay(direction, incremental)));
+      }
+    }
+    const rect = anchor.getBoundingClientRect();
+    menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
+  }
+
   oneWay(direction: "pull" | "push", incremental = false) {
     const plugin = this.plugin;
     if (plugin.isSyncing || plugin.syncState.activeSyncContext || plugin.websocket.oneWayPending ||
@@ -819,80 +844,26 @@ export class MenuManager {
       new Notice($("ui.conflict.resolved_notice"));
       return;
     }
-    const file = this.plugin.app.vault.getFileByPath(normalizedPath);
-    if (!file) {
-      this.plugin.syncState.dropConflict(
-        normalizedPath,
-        () => this.plugin.localStorageManager.setConflictedPaths(this.plugin.syncState.conflictedPaths),
-        () => this.plugin.statusBarManager?.updateConflictBadge()
-      );
-      new Notice($("ui.conflict.file_missing"));
-      return;
-    }
-
     try {
-      const adapter = this.plugin.app.vault.adapter;
-      const safeName = normalizedPath.replace(/\.md$/, "").replace(/[/\\]/g, "_");
-      const pathHash = hashContent(normalizedPath);
-      const conflictDir = `${getPluginDir(this.plugin)}/conflict-notes`;
-      const baseBackupPath = `${conflictDir}/${safeName}_${pathHash}.base.md`;
-      const remoteBackupPath = `${conflictDir}/${safeName}_${pathHash}.remote.md`;
-      const metaBackupPath = `${conflictDir}/${safeName}_${pathHash}.meta.json`;
-
-      let baseContent = "";
-      let serverContent = "";
-      let serverHash = "";
-      if (await adapter.exists(baseBackupPath)) {
-        baseContent = await adapter.read(baseBackupPath);
+      const data = await loadConflictData(this.plugin, normalizedPath);
+      if (!data) {
+        this.plugin.syncState.dropConflict(
+          normalizedPath,
+          () => this.plugin.localStorageManager.setConflictedPaths(this.plugin.syncState.conflictedPaths),
+          () => this.plugin.statusBarManager?.updateConflictBadge()
+        );
+        new Notice($("ui.conflict.file_missing"));
+        return;
       }
-      if (await adapter.exists(remoteBackupPath)) {
-        serverContent = await adapter.read(remoteBackupPath);
-      }
-      if (await adapter.exists(metaBackupPath)) {
-        try {
-          const metaRaw = await adapter.read(metaBackupPath);
-          const meta = JSON.parse(metaRaw) as Record<string, unknown>;
-          if (typeof meta.serverHash === "string") {
-            serverHash = meta.serverHash;
-          } else if (typeof meta.serverHash === "number") {
-            serverHash = String(meta.serverHash);
-          }
-        } catch {
-          // Ignore corrupt meta JSON and fall back to SyncLogManager
-        }
-      }
-
-      const localContent = await this.plugin.app.vault.read(file);
-
-      interface SyncLogItem {
-        path?: string;
-        action?: string;
-        message?: string;
-      }
-      const logs = SyncLogManager.getInstance().getLogs();
-      const targetLog = (logs as SyncLogItem[]).find((l) => l.path && normalizePath(l.path) === normalizedPath && l.action === "NoteManualMergeConflict");
-      if (targetLog && targetLog.message) {
-        try {
-          const conflictData = JSON.parse(targetLog.message) as Record<string, unknown>;
-          if (!serverHash) {
-            if (typeof conflictData.serverHash === "string") {
-              serverHash = conflictData.serverHash;
-            } else if (typeof conflictData.serverHash === "number") {
-              serverHash = String(conflictData.serverHash);
-            }
-          }
-          if (!serverContent && typeof conflictData.serverContent === "string") {
-            serverContent = conflictData.serverContent;
-          }
-          if (!baseContent && typeof conflictData.baseContent === "string") {
-            baseContent = conflictData.baseContent;
-          }
-        } catch {
-          // Ignore JSON parse error // 忽略 JSON 解析错误
-        }
-      }
-
-      new ConflictResolveModal(this.plugin.app, this.plugin, file, localContent, serverContent, baseContent, serverHash).open();
+      new ConflictResolveModal(
+        this.plugin.app,
+        this.plugin,
+        data.file,
+        data.localContent,
+        data.serverContent,
+        data.baseContent,
+        data.serverHash
+      ).open();
     } catch (e) {
       console.error("Failed to open conflict resolver for path:", e);
     }

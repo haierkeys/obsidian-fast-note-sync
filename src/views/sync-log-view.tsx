@@ -108,6 +108,12 @@ function TimelineMarker({ log }: { log: SyncLog }) {
     return <span className="fns-timeline-marker" aria-hidden="true"><LucideIcon icon={eventIcon(log)} size={14} /></span>;
 }
 
+function LogActionIcon({ log }: { log: SyncLog }) {
+    return <span className={`fns-log-action-icon fns-log-action-icon-${log.category}`} aria-hidden="true">
+        <LucideIcon icon={eventIcon(log)} size={14} />
+    </span>;
+}
+
 /**
  * 日志卡片底部的文件操作（历史版本 / 放回收站）
  * File actions at the bottom-left of each log card (version history / move to trash)
@@ -424,15 +430,16 @@ const SyncProgressBanner = ({ plugin }: { plugin: FastSync }) => {
     const isComplete = progress.pct === 100;
     const direction = plugin.syncState.direction;
     const upload = direction ? direction === "push" : progress.phase === "upload";
-    const phaseIcon = isComplete ? "check" : progress.phase === "hash" ? "scan-search" : upload ? "cloud-upload" : "cloud-download";
-    const label = isComplete ? $("ui.status.completed") : direction ? oneWayLabel(direction, plugin.currentSyncType === "incremental")
-        : progress.phase === "hash" ? $("ui.tools.checking") : $(upload ? "ui.tools.uploading" : "ui.tools.downloading");
+    const phaseIcon = isComplete ? "circle-check" : progress.phase === "hash" ? "scan-search" : upload ? "cloud-upload" : "cloud-download";
+    const label = isComplete ? "" : progress.phase === "hash"
+        ? $(plugin.currentSyncType === "incremental" ? "ui.status.stage_quick_search" : "ui.status.stage_full_search")
+        : $("ui.status.stage_syncing");
 
     return (
         <div className={`fns-mobile-progress-banner${isComplete ? ' is-complete' : ''}`}>
             <div className="fns-mobile-progress-header">
                 <LucideIcon icon={phaseIcon} className="fns-mobile-progress-phase" size={14} />
-                <span className="fns-progress-label">{label}</span>
+                {label && <span className="fns-progress-label">{label}</span>}
                 <div className="fns-mobile-progress-bar-wrap" role="progressbar" aria-label={label} aria-valuenow={progress.pct} aria-valuemin={0} aria-valuemax={100}>
                     <div className="fns-mobile-progress-fill" style={{ width: `${progress.pct}%` }} />
                 </div>
@@ -508,6 +515,12 @@ export const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
         plugin.versionManager.hasNewVersion()
     );
     const [showUpgradeBadge, setShowUpgradeBadge] = React.useState<boolean>(plugin.settings.showUpgradeBadge);
+    const [unlimitedLogs, setUnlimitedLogs] = React.useState<boolean>(() => !!plugin.settings.syncLogUnlimited);
+    const toggleUnlimitedLogs = async () => {
+        plugin.settings.syncLogUnlimited = !plugin.settings.syncLogUnlimited;
+        setUnlimitedLogs(plugin.settings.syncLogUnlimited);
+        await plugin.saveSettings();
+    };
 
     // 筛选与分页状态
     const [categoryFilter, setCategoryFilter] = React.useState<string>('all');
@@ -793,6 +806,8 @@ export const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
 
         menu.addItem(item => item.setTitle($("ui.log.developer")).setIcon("code-xml")
             .setChecked(developer).onClick(toggleDeveloper));
+        menu.addItem(item => item.setTitle($("setting.debug.unlimited_logs")).setIcon("infinity")
+            .setChecked(!!plugin.settings.syncLogUnlimited).onClick(() => { void toggleUnlimitedLogs(); }));
         if (developer) menu.addItem((item: MenuItem) => {
             const internalItem = item as MenuItemWithInternal;
             internalItem.setTitle($("ui.log.filter_type"))
@@ -971,6 +986,14 @@ export const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                             </button>
                             <button
                                 type="button"
+                                className={`fns-log-filter-chip ${unlimitedLogs ? 'is-active' : ''}`}
+                                aria-pressed={unlimitedLogs}
+                                onClick={() => { void toggleUnlimitedLogs(); }}
+                            >
+                                {$("setting.debug.unlimited_logs")}
+                            </button>
+                            <button
+                                type="button"
                                 className={`fns-log-filter-chip ${onlyFailed ? 'is-active' : ''}`}
                                 aria-pressed={onlyFailed}
                                 onClick={() => setOnlyFailed(prev => !prev)}
@@ -1079,7 +1102,8 @@ export const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                                         <TimelineMarker log={log} />
                                         <span className="fns-sync-log-time">{safeMoment(log.timestamp).format("HH:mm:ss")}</span>
                                         <span className="fns-sync-log-action" style={{ color: 'var(--text-error)', fontWeight: 'bold' }}>
-                                            {rowTitle(log, developer) || "手动合并冲突"}
+                                            <LogActionIcon log={log} />
+                                            <span className="fns-sync-log-action-text">{rowTitle(log, developer) || "手动合并冲突"}</span>
                                         </span>
                                         {developer && <span className="fns-sync-log-type-tag">
                                             <LucideIcon icon="inbox" size={12} />
@@ -1138,7 +1162,10 @@ export const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                                 <div className="fns-sync-log-item-header">
                                     <TimelineMarker log={log} />
                                     <span className="fns-sync-log-time">{safeMoment(log.timestamp).format("HH:mm:ss")}</span>
-                                    <span className="fns-sync-log-action">{rowTitle(log, developer)}</span>
+                                    <span className="fns-sync-log-action">
+                                        <LogActionIcon log={log} />
+                                        <span className="fns-sync-log-action-text">{rowTitle(log, developer)}</span>
+                                    </span>
                                     {developer && <span className="fns-sync-log-type-tag">
                                         {log.type === 'send' ? (
                                             <LucideIcon icon="send" size={12} />

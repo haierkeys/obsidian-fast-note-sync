@@ -1,13 +1,13 @@
-import { oneWayLabel } from "../lib/ui/sync_labels";
 import { ItemView, WorkspaceLeaf, setIcon, Platform } from "obsidian";
 import type FastSync from "../main";
 import { $ } from "../i18n/lang";
 import { mountStatusControls, type SyncDisplay } from "../lib/ui/floating";
-import { cancelSync, startupFullSync, startupInventorySync, startupSync } from "../lib/sync/operator";
+import { cancelSync, startupSync } from "../lib/sync/operator";
 import { SyncLogManager } from "../lib/sync/sync_log_manager";
 import type { AppWithInternal } from "../lib/utils/types";
 import { showSyncNotice } from "../lib/utils/helpers";
 import { formatConnectionTestMessage } from "../lib/ui/connection_test";
+import { floatingActionLabel, runFloatingAction } from "../lib/ui/floating_actions";
 import { WSClientsModal } from "./ws-clients-modal";
 import { ConflictListModal } from "./conflict-list-modal";
 import { ShareManageModal } from "./share-manage-modal";
@@ -18,15 +18,20 @@ export const DASHBOARD = "fns-dashboard";
 
 function display(plugin: FastSync): SyncDisplay {
   if (plugin.isSyncing) {
-    const mode = plugin.syncState.direction;
-    const label = mode ? oneWayLabel(mode, plugin.currentSyncType === "incremental") : $("ui.status.syncing");
-    return { icon: "refresh-cw", tone: "active", label: label + " " + Math.floor(plugin.progressTracker.getOverallPct()) + "%" };
+    const phase = plugin.progressTracker.getPhase();
+    const stage = phase === "hash"
+      ? $(plugin.currentSyncType === "incremental" ? "ui.status.stage_quick_search" : "ui.status.stage_full_search")
+      : $("ui.status.stage_syncing");
+    const pct = Math.floor(plugin.progressTracker.getOverallPct());
+    return { icon: "refresh-cw", tone: "active", label: `${pct}% ${stage}` };
   }
   if (!plugin.websocket.isRegister) return { icon: "pause", tone: "idle", label: $("ui.menu.enable_sync") };
   if (!plugin.websocket.isAuth) return { icon: "wifi-off", tone: "error", label: $("setting.remote.disconnected") };
   if (plugin.syncState.conflictedPaths.size) return { icon: "alert-triangle", tone: "warning", label: $("ui.menu.conflicts") };
+  const barState = plugin.statusBarManager?.getState();
+  if (barState === "failed" || barState === "timeout") return { icon: "circle-alert", tone: "error", label: $("ui.status.failed") };
   if (SyncLogManager.getInstance().getUnreadFailedCount()) return { icon: "circle-alert", tone: "error", label: $("ui.tools.failed") };
-  return { icon: "check", tone: "success", label: $("setting.remote.connected") };
+  return { icon: "circle-check", tone: "success", label: $("setting.remote.connected") };
 }
 
 type Activity = Awaited<ReturnType<FastSync["api"]["latestRemoteActivity"]>>;
@@ -79,24 +84,30 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
     heading.createSpan({ text: $("ui.tools.panel") });
   }
   const bar = el.createDiv("fns-popup-actions");
-  const button = (name: string, icon: string, run: () => void, target = bar) => {
+  const button = (name: string, icon: string, run: () => void, target = bar, opts?: {
+    shortLabel?: string; chevron?: boolean; primary?: boolean; showPopupText?: boolean;
+  }) => {
     const b = target.createEl("button", { cls: "fns-ball-action", attr: { type: "button", "aria-label": name, title: name } });
-    setIcon(b.createSpan(), icon);
-    if (!close || target !== bar) b.createSpan({ text: name });
+    if (opts?.primary) b.addClass("is-primary");
+    const iconEl = b.createSpan({ cls: "fns-ball-action-icon" });
+    setIcon(iconEl, icon);
+    if (opts?.chevron) {
+      const chevron = iconEl.createSpan({ cls: "fns-ball-action-chevron" });
+      setIcon(chevron, "chevron-down");
+    }
+    const showText = !close || target !== bar || opts?.showPopupText;
+    if (showText) b.createSpan({ cls: "fns-ball-action-text", text: close && target === bar && opts?.shortLabel ? opts.shortLabel : name });
     b.onclick = run;
     return b;
   };
-  const sync = button($("ui.menu.default_sync"), "refresh-cw", () => { void startupSync(plugin); });
-  const inventory = button($("ui.menu.inventory_sync"), "list-checks", () => { void startupInventorySync(plugin); });
+  const sync = button($("ui.menu.default_sync"), "refresh-cw", () => { void startupSync(plugin); }, bar, {
+    shortLabel: $("ui.tools.quickShort"), showPopupText: true, primary: true,
+  });
   sync.title = $("ui.menu.default_sync_desc");
-  inventory.title = $("ui.menu.inventory_sync_desc");
-  const full = button($("ui.menu.full_sync"), "layers", () => { void startupFullSync(plugin); });
-  full.title = $("ui.menu.full_sync_desc");
-  if (!close) {
-    sync.addClass("mod-cta");
-    const pull = button($("ui.tools.pull"), "cloud-download", () => plugin.menuManager.showOneWayModes("pull", pull));
-    const push = button($("ui.tools.push"), "cloud-upload", () => plugin.menuManager.showOneWayModes("push", push));
-  }
+  const modes = button($("ui.tools.syncModes"), "layers", () => {
+    plugin.menuManager.showSyncModeMenu(modes);
+  }, bar, { chevron: true });
+  modes.title = $("ui.tools.syncModes");
   const stop = button($("ui.tools.stop"), "square", () => cancelSync(plugin));
   const pause = button($("ui.menu.disable_sync"), "pause", () => {
     cancelSync(plugin);
@@ -107,7 +118,7 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
   // 测试服务连接：结果通过通知返回，按钮保持成功/失败状态
   // Test server connection: report result via notice and keep success/failure state on the button
   let testState: "idle" | "testing" | "success" | "error" = "idle";
-  const test = button($("ui.tools.testConnection"), "server", () => { void runConnectionTest(); });
+  const test = button($("ui.tools.testConnection"), "search-check", () => { void runConnectionTest(); });
   const setTestVisual = () => {
     test.disabled = testState === "testing";
     test.dataset.tone = testState;
@@ -116,7 +127,7 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
     if (iconEl) {
       setIcon(iconEl, testState === "testing" ? "loader-2"
         : testState === "success" ? "circle-check"
-        : testState === "error" ? "circle-alert" : "server");
+        : testState === "error" ? "circle-alert" : "search-check");
     }
   };
   const runConnectionTest = async () => {
@@ -148,10 +159,15 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
     button($("ui.system.websocketClients"), "monitor", () => new WSClientsModal(plugin.app, plugin).open());
     button($("ui.share_manage.title"), "share-2", () => new ShareManageModal(plugin.app, plugin).open());
     button($("ui.recycle_bin.title"), "archive-restore", () => new RecycleBinModal(plugin.app, plugin).open());
+    button($("setting.tab.sync"), "list-filter", open(() => settings(true)));
+  } else {
+    button($("ui.menu.conflicts"), "git-merge", open(() => new ConflictListModal(plugin.app, plugin).open()));
   }
-  button($("setting.tab.sync"), "list-filter", open(() => settings(true)));
   button($("ui.menu.settings"), "settings", open(() => settings(false)));
   button($("ui.log.title"), "scroll-text", open(() => { void plugin.activateLogView(); }));
+  if (close) {
+    button($("ui.tools.viewFailures"), "circle-alert", open(() => { void plugin.activateLogView(true); }));
+  }
 
   const overview = el.createDiv("fns-overview");
   const track = overview.createDiv("fns-track");
@@ -197,23 +213,31 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
   return () => {
     const status = display(plugin);
     const busy = plugin.isSyncing || plugin.websocket.oneWayPending;
-    sync.disabled = inventory.disabled = full.disabled = busy;
+    sync.disabled = modes.disabled = busy;
     stop.hidden = !busy;
     pause.hidden = !plugin.websocket.isRegister;
     resume.hidden = !pause.hidden;
     text(state, status.label);
     state.dataset.tone = status.tone;
-    const pct = busy ? Math.floor(plugin.progressTracker.getOverallPct()) : 0;
+    const barState = plugin.statusBarManager?.getState();
+    const terminalState = !busy && barState === "completed" ? "completed"
+      : !busy && (barState === "failed" || barState === "cancelled" || barState === "timeout") ? "failed"
+      : "idle";
+    const pct = busy ? Math.floor(plugin.progressTracker.getOverallPct())
+      : terminalState === "idle" ? 0 : 100;
+    overview.dataset.state = busy ? "syncing" : terminalState;
     if (progress.value !== pct || !progress.hasAttribute("value")) progress.value = pct;
     text(percent, pct + "%");
     text(device.value, plugin.getClientName() || "—");
     const result = snapshot();
     text(remote.caption, result?.noteOnly ? $("ui.tools.noteFallback") : $("ui.tools.remote"));
     text(remote.value, result?.time || (plugin.websocket.isAuth ? $("ui.tools.na") : $("setting.remote.disconnected")));
-    const devices = result?.devices?.length
+    const selfName = (plugin.getClientName() || "").trim();
+    const rawDevices = result?.devices?.length
       ? result.devices
       : (result?.device ? [result.device] : []);
-    text(source.value, devices.length ? devices.join(", ") : "—");
+    const devices = rawDevices.map(name => (name || "").trim()).filter(name => name && name !== selfName);
+    text(source.value, devices.length ? Array.from(new Set(devices)).join(", ") : "—");
     text(detail, busy ? plugin.progressTracker.getDetailText() : "");
     const time = Number(plugin.localStorageManager.getMetadata("lastSyncSuccessTime"));
     text(last.value, time ? new Date(time).toLocaleString() : "—");
@@ -256,16 +280,20 @@ export function installDashboard(plugin: FastSync) {
   if (plugin.settings.dashboardOnStartup || legacyPanel) void plugin.openDashboard();
   const controls = mountStatusControls(plugin.app, {
     activate: () => {
-      if (plugin.settings.floatingAction === "sync") void startupSync(plugin);
-      else void plugin.openDashboard();
+      if (plugin.settings.floatingCustomActionEnabled) {
+        void runFloatingAction(plugin, plugin.settings.floatingAction);
+      } else {
+        void plugin.openDashboard();
+      }
     },
-    clickOpensPopup: () => plugin.settings.floatingAction === "popup",
+    clickOpensPopup: () => !plugin.settings.floatingCustomActionEnabled,
     renderPopup: (el, close) => renderPanel(el, plugin, close)
   });
   const refresh = () => {
-    const action = plugin.settings.floatingAction;
-    controls.update(display(plugin), plugin.settings.floatingStatus,
-      action === "sync" ? $("ui.menu.default_sync") : action === "panel" ? $("ui.tools.openPanel") : $("ui.tools.popup"));
+    const label = plugin.settings.floatingCustomActionEnabled
+      ? floatingActionLabel(plugin.settings.floatingAction)
+      : $("ui.tools.popup");
+    controls.update(display(plugin), plugin.settings.floatingStatus, label);
   };
   plugin.register(() => controls.dispose());
   plugin.registerInterval(plugin.app.workspace.containerEl.win.setInterval(refresh, 600));

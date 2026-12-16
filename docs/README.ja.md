@@ -1,17 +1,17 @@
-[简体中文](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.zh-CN.md) / [English](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/README.md) / [日本語](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.ja.md) / [한국어](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.ko.md) / [繁體中文](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.zh-TW.md)
+[简体中文](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/docs/README.zh-CN.md) / [English](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/README.md) / [日本語](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/docs/README.ja.md) / [한국어](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/docs/README.ko.md) / [繁體中文](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/docs/README.zh-TW.md)
 
-ご質問がある場合は、新しい [issue](https://github.com/haierkeys/obsidian-fast-note-sync/issues/new) を作成するか、Telegram グループに参加して助けを求めてください: [https://t.me/obsidian_users](https://t.me/obsidian_users)
+ご質問がある場合は、新しい [issue](https://github.com/lmce72/obsidian-fast-note-sync/issues/new) を作成するか、Telegram グループに参加して助けを求めてください: [https://t.me/obsidian_users](https://t.me/obsidian_users)
 
-中国大陸地域では、Tencent `cnb.cool` ミラーリポジトリの使用をお勧めします: [https://cnb.cool/haierkeys/obsidian-fast-note-sync](https://cnb.cool/haierkeys/obsidian-fast-note-sync)
+中国大陸地域では、Tencent `cnb.cool` ミラーリポジトリの使用をお勧めします: [https://cnb.cool/lmce72/obsidian-fast-note-sync](https://cnb.cool/lmce72/obsidian-fast-note-sync)
 
 
 
 <h1 align="center">Fast Note Sync For Obsidian</h1>
 
 <p align="center">
-    <a href="https://github.com/haierkeys/obsidian-fast-note-sync/releases"><img src="https://img.shields.io/github/release/haierkeys/obsidian-fast-note-sync?style=flat-square" alt="release"></a>
-    <a href="https://github.com/haierkeys/obsidian-fast-note-sync/releases"><img src="https://img.shields.io/github/v/tag/haierkeys/obsidian-fast-note-sync?label=release-alpha&style=flat-square" alt="alpha-release"></a>
-    <a href="https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/LICENSE"><img src="https://img.shields.io/github/license/haierkeys/obsidian-fast-note-sync?style=flat-square" alt="license"></a>
+    <a href="https://github.com/lmce72/obsidian-fast-note-sync/releases"><img src="https://img.shields.io/github/release/lmce72/obsidian-fast-note-sync?style=flat-square" alt="release"></a>
+    <a href="https://github.com/lmce72/obsidian-fast-note-sync/releases"><img src="https://img.shields.io/github/v/tag/lmce72/obsidian-fast-note-sync?label=release-alpha&style=flat-square" alt="alpha-release"></a>
+    <a href="https://github.com/lmce72/obsidian-fast-note-sync/blob/master/LICENSE"><img src="https://img.shields.io/github/license/lmce72/obsidian-fast-note-sync?style=flat-square" alt="license"></a>
     <img src="https://img.shields.io/badge/Language-TypeScript-00ADD8?style=flat-square" alt="TypeScript">
 </p>
 
@@ -91,7 +91,7 @@
 **ステップ 1：プラグインの取得**
 
 * **ストア検索：** Obsidian **設定** > **コミュニティプラグイン** > **閲覧** を開き、`Fast Note Sync` を検索してインストールします。 *(注：ストアに掲載されていない場合は、手動インストールを選択してください)*
-* **手動ダウンロード：** [GitHub リリースページ](https://github.com/haierkeys/obsidian-fast-note-sync/releases) から `main.js`, `styles.css`, `manifest.json` などのファイルを取得し、`.obsidian/plugins/fast-note-sync` フォルダに配置します。
+* **手動ダウンロード：** [GitHub リリースページ](https://github.com/lmce72/obsidian-fast-note-sync/releases) から `main.js`, `styles.css`, `manifest.json` などのファイルを取得し、`.obsidian/plugins/fast-note-sync` フォルダに配置します。
 
 **ステップ 2：同期の承認**
 

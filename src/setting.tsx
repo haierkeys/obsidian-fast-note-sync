@@ -1,4 +1,4 @@
-import { App, PluginSettingTab, Setting, Platform, SearchComponent, MarkdownRenderer, Component, requestUrl, Modal, setIcon, TextComponent, SliderComponent, Menu } from "obsidian";
+import { App, PluginSettingTab, Setting, Platform, SearchComponent, MarkdownRenderer, Component, requestUrl, Modal, setIcon, TextComponent, SliderComponent, Menu, Notice } from "obsidian";
 import { createRoot, Root } from "react-dom/client";
 import { unzipSync } from "fflate";
 
@@ -15,6 +15,7 @@ import { RuleEditor } from "./views/rule-editor";
 import { $ } from "./i18n/lang";
 import FastSync from "./main";
 import { updateVaultName } from "./lib/settings/vault_name";
+import { FLOATING_ACTIONS, isFloatingActionId } from "./lib/ui/floating_actions";
 
 
 export interface PluginSettings {
@@ -94,7 +95,9 @@ export interface PluginSettings {
   /** 是否显示同步状态指示器（旋转图标）/ Whether to show sync status indicator (spinning icon) */
   dashboardOnStartup: boolean
   floatingStatus: boolean
-  floatingAction: "popup" | "sync" | "panel"
+  floatingCustomActionEnabled: boolean
+  floatingAction: string
+  syncLogUnlimited: boolean
   showSyncIndicator: boolean
   /** 是否自动检测 API 跳转 (301/302) */
   autoRedirectEnabled: boolean
@@ -172,7 +175,9 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   showConcurrencyIndicator: true,
   dashboardOnStartup: false,
   floatingStatus: true,
-  floatingAction: "popup",
+  floatingCustomActionEnabled: false,
+  floatingAction: "sync",
+  syncLogUnlimited: false,
   showSyncIndicator: false,
   autoRedirectEnabled: true,
   allowedRedirectDomains: "",
@@ -1066,6 +1071,13 @@ export class SettingTab extends PluginSettingTab {
       .addToggle(toggle => toggle.setValue(this.plugin.settings.developerLogOutput)
         .onChange(value => this.plugin.setDeveloperLogOutput(value)))
 
+    new Setting(set).setName($("setting.debug.unlimited_logs")).setDesc($("setting.debug.unlimited_logs_desc"))
+      .setClass("fns-setting-item-checkbox").addToggle(toggle => toggle.setValue(!!this.plugin.settings.syncLogUnlimited)
+        .onChange(async value => {
+          this.plugin.settings.syncLogUnlimited = value
+          await this.plugin.saveSettings()
+        }))
+
     new Setting(set).setName($("setting.support.log")).addDropdown((dropdown) =>
       dropdown
         .addOption("off", $("setting.support.log_off"))
@@ -1416,14 +1428,29 @@ export class SettingTab extends PluginSettingTab {
           this.plugin.settings.floatingStatus = value
           await this.plugin.saveSettings()
         }))
-    new Setting(set).setName($("ui.tools.action")).addDropdown(dropdown => dropdown
-      .addOption("popup", $("ui.tools.popup")).addOption("panel", $("ui.tools.panel"))
-      .addOption("sync", $("ui.menu.default_sync")).setValue(this.plugin.settings.floatingAction)
-      .onChange(async value => {
-        if (value !== "popup" && value !== "panel" && value !== "sync") return
-        this.plugin.settings.floatingAction = value
-        await this.plugin.saveSettings()
-      }))
+    let setFloatingActionValue: (value: string) => void = () => {};
+    new Setting(set).setName($("setting.general.floating_custom_action")).setDesc($("setting.general.floating_custom_action_desc"))
+      .setClass("fns-setting-item-checkbox").addToggle(toggle => toggle.setValue(this.plugin.settings.floatingCustomActionEnabled)
+        .onChange(async value => {
+          this.plugin.settings.floatingCustomActionEnabled = value
+          if (value && !isFloatingActionId(this.plugin.settings.floatingAction)) {
+            this.plugin.settings.floatingAction = "sync"
+            setFloatingActionValue("sync")
+          }
+          await this.plugin.saveSettings()
+          if (value) new Notice($("setting.general.floating_custom_action_notice"))
+        }))
+    new Setting(set).setName($("setting.general.floating_action")).setDesc($("setting.general.floating_action_desc"))
+      .addDropdown(dropdown => {
+        for (const action of FLOATING_ACTIONS) dropdown.addOption(action.id, $(action.labelKey))
+        setFloatingActionValue = value => { dropdown.setValue(value); }
+        dropdown.setValue(isFloatingActionId(this.plugin.settings.floatingAction) ? this.plugin.settings.floatingAction : "sync")
+          .onChange(async value => {
+            if (!isFloatingActionId(value)) return
+            this.plugin.settings.floatingAction = value
+            await this.plugin.saveSettings()
+          })
+      })
 
     // 同步状态指示器 / Sync status indicator
     const syncSetting = new Setting(set).setName($("setting.display.show_sync_indicator")).setClass("fns-setting-item-checkbox").addToggle((toggle) =>

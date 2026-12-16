@@ -1,4 +1,4 @@
-[简体中文](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.zh-CN.md) / [English](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/README.md) / [日本語](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.ja.md) / [한국어](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.ko.md) / [繁體中文](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.zh-TW.md)
+[简体中文](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/docs/README.zh-CN.md) / [English](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/README.md) / [日本語](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/docs/README.ja.md) / [한국어](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/docs/README.ko.md) / [繁體中文](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/docs/README.zh-TW.md)
 
 If you have any questions, please create a new [issue](https://github.com/lmce72/obsidian-fast-note-sync/issues/new), or join the Telegram group for help: [https://t.me/obsidian_users](https://t.me/obsidian_users)
 
@@ -9,9 +9,9 @@ Use Current Service:[Click here](https://github.com/lmce72/fast-note-sync-servic
 <h1 align="center">Fast Note Sync For Obsidian</h1>
 
 <p align="center">
-    <a href="https://github.com/haierkeys/obsidian-fast-note-sync/releases"><img src="https://img.shields.io/github/release/haierkeys/obsidian-fast-note-sync?style=flat-square" alt="release"></a>
-    <a href="https://github.com/haierkeys/obsidian-fast-note-sync/releases"><img src="https://img.shields.io/github/v/tag/haierkeys/obsidian-fast-note-sync?label=release-alpha&style=flat-square" alt="alpha-release"></a>
-    <a href="https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/LICENSE"><img src="https://img.shields.io/github/license/haierkeys/obsidian-fast-note-sync?style=flat-square" alt="license"></a>
+    <a href="https://github.com/lmce72/obsidian-fast-note-sync/releases"><img src="https://img.shields.io/github/release/lmce72/obsidian-fast-note-sync?style=flat-square" alt="release"></a>
+    <a href="https://github.com/lmce72/obsidian-fast-note-sync/releases"><img src="https://img.shields.io/github/v/tag/lmce72/obsidian-fast-note-sync?label=release-alpha&style=flat-square" alt="alpha-release"></a>
+    <a href="https://github.com/lmce72/obsidian-fast-note-sync/blob/master/LICENSE"><img src="https://img.shields.io/github/license/lmce72/obsidian-fast-note-sync?style=flat-square" alt="license"></a>
     <img src="https://img.shields.io/badge/Language-TypeScript-00ADD8?style=flat-square" alt="TypeScript">
 </p>
 
@@ -91,7 +91,7 @@ We are continuously improving, and the following are future development plans:
 **Step 1: Get the Plugin**
 
 * **Store Search:** Open Obsidian **Settings** > **Community Plugins** > **Browse**, search for `Fast Note Sync` to install. *(Note: If not listed in the store, please choose manual installation)*
-* **Manual Download:** Download `main.js`, `styles.css`, `manifest.json` from the [GitHub Releases Page](https://github.com/haierkeys/obsidian-fast-note-sync/releases) and place them in the `.obsidian/plugins/fast-note-sync` folder.
+* **Manual Download:** Download `main.js`, `styles.css`, `manifest.json` from the [GitHub Releases Page](https://github.com/lmce72/obsidian-fast-note-sync/releases) and place them in the `.obsidian/plugins/fast-note-sync` folder.
 
 **Step 2: Authorize Sync**
 

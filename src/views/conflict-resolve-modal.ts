@@ -1,7 +1,7 @@
 import { App, Modal, setIcon, TFile, Platform, Notice } from "obsidian";
 import type FastSync from "../main";
 import { $ } from "../i18n/lang";
-import { hashContent, hashContentAsync, getPluginDir } from "../lib/utils/helpers";
+import { resolveConflictWithContent } from "../lib/ui/conflict_resolution";
 
 /**
  * ConflictResolveModal provides a 3-column diff view for manual note conflict resolution.
@@ -348,54 +348,16 @@ export class ConflictResolveModal extends Modal {
       try {
         // Use raw textarea content directly — no diff markup to clean // 直接使用编辑器纯文本，无需清洗差异标记
         const finalContent = this.editorEl.value;
-        const contentHash = await hashContentAsync(finalContent);
         const filePath = this.file.path;
 
-        type ResolveOutcome = "sent" | "offline" | "locked";
-        const lockResult = await this.plugin.lockManager.withLock<ResolveOutcome>(
-          filePath,
-          async () => {
-            this.plugin.addIgnoredFile(filePath);
-            try {
-              // 1. Overwrite local file // 覆写本地文件
-              await this.app.vault.modify(this.file, finalContent);
-
-              // 2. Repush NoteModify marked as resolved // 向服务器发起携带 resolved 标志的推送
-              const data = {
-                vault: this.plugin.settings.vault,
-                path: filePath,
-                pathHash: hashContent(filePath),
-                baseHash: this.serverHash,
-                content: finalContent,
-                contentHash: contentHash,
-                ctime: this.file.stat.ctime,
-                mtime: this.file.stat.mtime,
-                isConflictResolved: true,
-              };
-
-              this.plugin.pendingNoteModifies.set(filePath, contentHash);
-              this.plugin.localStorageManager.savePending("pendingNoteModifies", this.plugin.pendingNoteModifies);
-
-              const acquired = await this.plugin.concurrencyLimiter.waitForSlot(filePath);
-              if (!acquired) {
-                return "offline";
-              }
-
-              const sent = await this.plugin.websocket.SendMessage("NoteModify", data);
-              if (!sent) {
-                this.plugin.concurrencyLimiter.releaseSlot(filePath);
-                return "offline";
-              }
-
-              return "sent";
-            } finally {
-              window.setTimeout(() => {
-                this.plugin.removeIgnoredFile(filePath);
-              }, 500);
-            }
-          },
-          { maxRetries: 5, retryInterval: 50 }
-        );
+        const lockResult = await resolveConflictWithContent(this.plugin, {
+          path: filePath,
+          file: this.file,
+          localContent: this.localContent,
+          serverContent: this.serverContent,
+          baseContent: this.baseContent,
+          serverHash: this.serverHash,
+        }, finalContent);
 
         if (lockResult !== "sent") {
           new Notice(lockResult === "offline" ? $("ui.conflict.offline_error") : $("ui.conflict.action_failed"));
@@ -405,51 +367,6 @@ export class ConflictResolveModal extends Modal {
           cancelBtn.disabled = false;
           return;
         }
-
-        // Remove path from suppressed collection ONLY after sent === true // 仅在发送成功后解除路径抑制
-        this.plugin.syncState.dropConflict(
-          filePath,
-          () => this.plugin.localStorageManager.setConflictedPaths(this.plugin.syncState.conflictedPaths),
-          () => this.plugin.statusBarManager?.updateConflictBadge()
-        );
-
-        // 清理本地 conflict-notes 中的备份文件 (位于插件目录下，文件名附加路径哈希以防碰撞)
-        try {
-          const adapter = this.app.vault.adapter;
-          const safeName = filePath.replace(/\.md$/, "").replace(/[/\\]/g, "_");
-          const pathHash = hashContent(filePath);
-          const conflictDir = `${getPluginDir(this.plugin)}/conflict-notes`;
-          const baseBackupPath = `${conflictDir}/${safeName}_${pathHash}.base.md`;
-          const remoteBackupPath = `${conflictDir}/${safeName}_${pathHash}.remote.md`;
-          const metaBackupPath = `${conflictDir}/${safeName}_${pathHash}.meta.json`;
-
-          const deletePromises: Promise<void>[] = [];
-          if (await adapter.exists(baseBackupPath)) {
-            deletePromises.push(adapter.remove(baseBackupPath));
-          }
-          if (await adapter.exists(remoteBackupPath)) {
-            deletePromises.push(adapter.remove(remoteBackupPath));
-          }
-          if (await adapter.exists(metaBackupPath)) {
-            deletePromises.push(adapter.remove(metaBackupPath));
-          }
-          await Promise.all(deletePromises);
-
-          // 如果 conflict-notes 文件夹已空，则尝试一并清理（若被 Windows 锁定 busy 则静默忽略）
-          if (await adapter.exists(conflictDir)) {
-            const files = await adapter.list(conflictDir);
-            if (files && files.files.length === 0 && files.folders.length === 0) {
-              try {
-                await adapter.rmdir(conflictDir, true);
-              } catch {
-                // Ignore EBUSY/locked folder error, keeping empty folder is harmless // 忽略文件夹繁忙/锁定错误，保留空文件夹无害
-              }
-            }
-          }
-        } catch (e) {
-          console.error("Failed to clean up conflict-notes files on resolve:", e);
-        }
-
         this.close();
       } catch (err) {
         console.error("Failed to resolve conflict:", err);

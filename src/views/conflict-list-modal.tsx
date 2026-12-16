@@ -1,4 +1,4 @@
-import { App, Modal } from "obsidian";
+import { App, Menu, Modal, Notice, normalizePath } from "obsidian";
 import { createPortal } from "react-dom";
 import { createRoot, Root } from "react-dom/client";
 import * as React from "react";
@@ -6,6 +6,12 @@ import * as React from "react";
 import type FastSync from "../main";
 import { $ } from "../i18n/lang";
 import { LucideIcon } from "./note-history/lucide-icon";
+import {
+    loadConflictData,
+    pickConflictContent,
+    resolveConflictWithContent,
+    type ConflictBatchMode,
+} from "../lib/ui/conflict_resolution";
 
 export class ConflictListModal extends Modal {
     private root: Root | null = null;
@@ -52,9 +58,91 @@ export class ConflictListModal extends Modal {
     }
 }
 
+const BATCH_SCHEMES: Array<{ id: ConflictBatchMode; icon: string; labelKey: Parameters<typeof $>[0] }> = [
+    { id: "local", icon: "monitor", labelKey: "ui.conflict.batch_mode_local" },
+    { id: "remote", icon: "cloud", labelKey: "ui.conflict.batch_mode_remote" },
+    { id: "larger", icon: "file-up", labelKey: "ui.conflict.batch_mode_larger" },
+    { id: "smaller", icon: "file-down", labelKey: "ui.conflict.batch_mode_smaller" },
+];
+
 const ConflictListView = ({ plugin, titleEl }: { plugin: FastSync; titleEl: HTMLElement }) => {
     // 动态同步 conflictedPaths 列表，检测到发生解决或新增时刷新
     const [conflicts, setConflicts] = React.useState<string[]>(() => Array.from(plugin.syncState.conflictedPaths));
+    const [batchMode, setBatchMode] = React.useState<ConflictBatchMode>("local");
+    const [processing, setProcessing] = React.useState(false);
+    const [progress, setProgress] = React.useState<{ done: number; total: number } | null>(null);
+    const selectedScheme = BATCH_SCHEMES.find(scheme => scheme.id === batchMode) ?? BATCH_SCHEMES[0];
+
+    const openSchemeMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
+        const menu = new Menu();
+        for (const scheme of BATCH_SCHEMES) {
+            menu.addItem((item) => {
+                item.setTitle($(scheme.labelKey))
+                    .setIcon(scheme.icon)
+                    .setChecked(batchMode === scheme.id)
+                    .onClick(() => setBatchMode(scheme.id));
+            });
+        }
+        const rect = event.currentTarget.getBoundingClientRect();
+        menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
+    };
+
+    const handleBatchResolve = async () => {
+        if (processing || conflicts.length === 0) return;
+        if (!plugin.websocket?.isAuth || !plugin.websocket?.isConnected()) {
+            new Notice($("ui.conflict.offline_error"));
+            return;
+        }
+        const targets = Array.from(plugin.syncState.conflictedPaths);
+        if (targets.length === 0) return;
+        setProcessing(true);
+        let success = 0;
+        let failed = 0;
+        try {
+            let done = 0;
+            for (const rawPath of targets) {
+                done++;
+                setProgress({ done, total: targets.length });
+                const path = normalizePath(rawPath);
+                if (!plugin.syncState.conflictedPaths.has(path)) continue;
+                try {
+                    const data = await loadConflictData(plugin, path);
+                    if (!data) {
+                        plugin.syncState.dropConflict(
+                            path,
+                            () => plugin.localStorageManager.setConflictedPaths(plugin.syncState.conflictedPaths),
+                            () => plugin.statusBarManager?.updateConflictBadge()
+                        );
+                        failed++;
+                        continue;
+                    }
+                    const finalContent = pickConflictContent(batchMode, data);
+                    const result = await resolveConflictWithContent(plugin, data, finalContent);
+                    if (result === "sent") {
+                        success++;
+                        setConflicts(Array.from(plugin.syncState.conflictedPaths));
+                    } else {
+                        failed++;
+                        if (result === "offline") {
+                            new Notice($("ui.conflict.offline_error"));
+                            break;
+                        }
+                    }
+                } catch (error) {
+                    console.error("Batch conflict resolve failed:", rawPath, error);
+                    failed++;
+                }
+            }
+        } finally {
+            setProcessing(false);
+            setProgress(null);
+        }
+        if (success > 0 || failed > 0) {
+            new Notice(failed > 0
+                ? $("ui.conflict.batch_result_partial", { success: String(success), failed: String(failed) })
+                : $("ui.conflict.batch_result_success", { success: String(success) }));
+        }
+    };
 
     React.useEffect(() => {
         const timer = window.setInterval(() => {
@@ -89,6 +177,39 @@ const ConflictListView = ({ plugin, titleEl }: { plugin: FastSync; titleEl: HTML
                     )}
                 </div>
             </div>, titleEl)}
+
+            {conflicts.length > 0 && (
+                <div className="fns-conflict-batch-bar" role="group" aria-label={$("ui.conflict.batch_group")}>
+                    <div className="fns-conflict-batch-scheme">
+                        <button
+                            type="button"
+                            className="fns-conflict-scheme-trigger"
+                            onClick={openSchemeMenu}
+                            disabled={processing}
+                            aria-haspopup="menu"
+                            title={$("ui.conflict.batch_scheme_label")}
+                        >
+                            <LucideIcon icon={selectedScheme.icon} size={15} className="fns-conflict-scheme-icon" />
+                            <span className="fns-conflict-scheme-text">{$(selectedScheme.labelKey)}</span>
+                            <LucideIcon icon="chevron-down" size={13} />
+                        </button>
+                        <button
+                            type="button"
+                            className="fns-conflict-batch-apply mod-cta"
+                            onClick={() => { void handleBatchResolve(); }}
+                            disabled={processing}
+                            title={$("ui.conflict.batch_process_title")}
+                        >
+                            <LucideIcon icon={processing ? "loader-2" : "check-check"} size={15} className={processing ? "fns-conflict-spin" : ""} />
+                            <span>
+                                {processing && progress
+                                    ? $("ui.conflict.batch_processing_progress", { done: String(progress.done), total: String(progress.total) })
+                                    : $("ui.conflict.batch_process")}
+                            </span>
+                        </button>
+                    </div>
+                </div>
+            )}
 
             <div className="fns-ws-clients-list">
                 {conflicts.length === 0 ? (

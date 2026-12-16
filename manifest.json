@@ -5,6 +5,6 @@
   "minAppVersion": "1.8.7",
   "description": "Altered fork of Fast Note Sync: real-time vault sync across server, mobile, and web, with modified one-way mirror sync; supports REST and MCP integrations.",
   "author": "lmce72",
-  "authorUrl": "https://github.com/lmce72/obsidian-fast-note-sync",
+  "authorUrl": "https://github.com/lmce72",
   "isDesktopOnly": false
 }

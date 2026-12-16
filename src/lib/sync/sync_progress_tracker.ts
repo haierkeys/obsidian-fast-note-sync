@@ -59,8 +59,10 @@ export class SyncProgressTracker {
   private progressMap: Map<SyncType, TypeProgress> = new Map();
   private lastReportedPct = 0; // Prevent progress bar from going backwards / 防退保护，确保百分比不回退
   
-  // Hash progress (0 to 1) / 哈希计算进度 (0-1)
-  private hashProgress = 0;
+  // Search/scan progress (0 to 1), combined across all scan tasks / 多类检索综合进度 (0-1)
+  private searchProgress = 0;
+  // Individual scan tasks registered for the current search phase / 当前检索阶段的多个任务
+  private searchTasks = new Map<string, { total: number; done: number }>();
 
   // Track if synchronization has been officially completed / 标记同步是否已正式完成
   private isForcedComplete = false;
@@ -164,7 +166,8 @@ export class SyncProgressTracker {
     this.activeTypes = new Set(activeTypes);
     this.progressMap.clear();
     this.lastReportedPct = 0;
-    this.hashProgress = 0;
+    this.searchProgress = 0;
+    this.searchTasks.clear();
     this.isForcedComplete = false;
     this.lastActivityTime = Date.now();
     this.lastAckedPage.clear();
@@ -192,11 +195,80 @@ export class SyncProgressTracker {
   }
 
   /**
-   * Record hash calculation progress.
-   * 记录哈希计算进度 (0 to 100).
+   * Register the scan/search tasks for the current sync round. Each task is weighted by
+   * its item total so multiple searches (vault, tracked files, configs, etc.) contribute
+   * proportionally to one uniform 0-100 search percentage.
+   * 注册本轮检索任务。每个任务按条目总数加权，多种检索按实际工作量综合成 0-100 的均匀进度。
+   */
+  beginSearch(tasks: Array<{ id: string; total: number }>): void {
+    this.searchTasks.clear();
+    for (const task of tasks) {
+      this.searchTasks.set(task.id, { total: Math.max(0, Math.floor(task.total)), done: 0 });
+    }
+    this.searchProgress = 0;
+    this.lastActivityTime = Date.now();
+    this.notify();
+  }
+
+  /**
+   * Record processed item count for one weighted search task.
+   * 记录单个加权检索任务已处理的条目数。
+   */
+  recordSearchProgress(id: string, processed: number): void {
+    const task = this.searchTasks.get(id);
+    if (!task) return;
+    const next = Math.max(0, Math.min(task.total, Math.floor(processed)));
+    if (next === task.done) return;
+    task.done = Math.max(task.done, next);
+    let total = 0;
+    let done = 0;
+    for (const entry of this.searchTasks.values()) {
+      total += entry.total;
+      done += entry.done;
+    }
+    this.searchProgress = total > 0 ? Math.min(1, done / total) : 1;
+    this.lastActivityTime = Date.now();
+    this.notify();
+  }
+
+  /**
+   * Mark every registered search task complete when scanning ends.
+   * 扫描结束时将所有检索任务标记完成。
+   */
+  finishSearch(): void {
+    for (const task of this.searchTasks.values()) {
+      task.total = Math.max(task.total, task.done);
+      task.done = task.total;
+    }
+    this.searchProgress = 1;
+    this.lastActivityTime = Date.now();
+    this.notify();
+  }
+
+  /**
+   * Current combined search percentage 0-100.
+   * 当前多任务综合检索百分比 0-100。
+   */
+  getSearchPct(): number {
+    if (this.searchTasks.size > 0) {
+      let total = 0;
+      let done = 0;
+      for (const task of this.searchTasks.values()) {
+        total += task.total;
+        done += task.done;
+      }
+      if (total > 0) return Math.min(100, Math.floor((done / total) * 100));
+      return this.searchProgress >= 1 ? 100 : 0;
+    }
+    return Math.min(100, Math.floor(this.searchProgress * 100));
+  }
+
+  /**
+   * Legacy single-value hash progress (0-100). Kept for compatibility.
+   * 兼容旧接口的单一进度写入 (0-100)。
    */
   recordHashProgress(progress: number): void {
-    this.hashProgress = Math.min(100, Math.max(0, progress)) / 100;
+    this.searchProgress = Math.min(100, Math.max(0, progress)) / 100;
     this.lastActivityTime = Date.now();
     this.notify();
   }
@@ -511,7 +583,8 @@ export class SyncProgressTracker {
     this.lastAckedPage.clear();
     this.isForcedComplete = true;
     this.lastReportedPct = 0;
-    this.hashProgress = 0;
+    this.searchProgress = 0;
+    this.searchTasks.clear();
     this.onPageComplete = undefined;
     this.onChange = undefined;
     this.onProgressChange = undefined;
@@ -536,7 +609,7 @@ export class SyncProgressTracker {
   getPhase(): SyncPhase {
     if (this.isForcedComplete || this.activeTypes.size === 0) return 'idle';
 
-    if (this.hashProgress < 1) {
+    if (this.searchProgress < 1) {
       return 'hash';
     }
 
@@ -563,31 +636,34 @@ export class SyncProgressTracker {
     if (this.activeTypes.size === 0) return 100;
 
     const phase = this.getPhase();
+    const SEARCH_WEIGHT = 50;
     if (phase === 'hash') {
-      const hashPct = this.hashProgress * 5;
-      return Math.min(5, Math.round(hashPct));
+      // Search drives the first 50% of total progress; cap at 49 until search truly finishes.
+      // 检索阶段占整体前 50%，检索完成前最高显示 49%，完成后再进入同步阶段。
+      return Math.min(SEARCH_WEIGHT - 1, Math.floor(this.searchProgress * SEARCH_WEIGHT));
     }
-
-    const hasSetting = this.activeTypes.has('setting');
-    const uploadTotalWeight = hasSetting ? 20 : 15;
 
     const activeUploadComponents = ['folder', 'note', 'file', 'setting'].filter(
       type => this.activeTypes.has(type as SyncType)
     ) as SyncType[];
+    // Upload completion is a coarse per-type step; scale it near the old relative weight.
+    // 上传完成按类型推进为较粗粒度的台阶，占比接近旧版的相对权重。
+    const uploadStep = 3;
+    const uploadTotalWeight = activeUploadComponents.length * uploadStep;
 
     let uploadSum = 0;
     for (const type of activeUploadComponents) {
       const prog = this.progressMap.get(type);
       if (prog && prog.uploadComplete) {
-        uploadSum += 5;
+        uploadSum += uploadStep;
       }
     }
 
     if (phase === 'upload') {
-      return Math.min(5 + uploadTotalWeight, 5 + uploadSum);
+      return Math.min(SEARCH_WEIGHT + uploadTotalWeight, SEARCH_WEIGHT + uploadSum);
     }
 
-    const downloadTotalWeight = hasSetting ? 75 : 80;
+    const downloadTotalWeight = 50 - uploadTotalWeight;
 
     let downloadSum = 0;
     let activeDownloadCount = 0;
@@ -609,7 +685,7 @@ export class SyncProgressTracker {
     const downloadPct = avgDownloadRatio * downloadTotalWeight;
 
     // 任务未全部完成时封顶 99%，仅在 forceComplete 时显示 100%
-    return Math.min(99, Math.round(5 + uploadTotalWeight + downloadPct));
+    return Math.min(99, Math.round(SEARCH_WEIGHT + uploadTotalWeight + downloadPct));
   }
 
   /**
@@ -647,8 +723,8 @@ export class SyncProgressTracker {
       folder: '文件夹'
     };
 
-    if (this.hashProgress < 1) {
-      parts.push(`检查文件: ${Math.round(this.hashProgress * 100)}%`);
+    if (this.searchProgress < 1) {
+      parts.push(`检查文件: ${this.getSearchPct()}%`);
     }
 
     for (const type of this.activeTypes) {

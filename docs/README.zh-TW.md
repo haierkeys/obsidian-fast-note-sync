@@ -1,17 +1,17 @@
-[简体中文](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.zh-CN.md) / [English](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/README.md) / [日本語](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.ja.md) / [한국어](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.ko.md) / [繁體中文](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.zh-TW.md)
+[简体中文](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/docs/README.zh-CN.md) / [English](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/README.md) / [日本語](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/docs/README.ja.md) / [한국어](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/docs/README.ko.md) / [繁體中文](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/docs/README.zh-TW.md)
 
-有問題請新建 [issue](https://github.com/haierkeys/obsidian-fast-note-sync/issues/new) , 或加入電報交流群尋求幫助: [https://t.me/obsidian_users](https://t.me/obsidian_users)
+有問題請新建 [issue](https://github.com/lmce72/obsidian-fast-note-sync/issues/new) , 或加入電報交流群尋求幫助: [https://t.me/obsidian_users](https://t.me/obsidian_users)
 
-中國大陸地區，推薦使用騰訊 `cnb.cool` 鏡像庫: [https://cnb.cool/haierkeys/obsidian-fast-note-sync](https://cnb.cool/haierkeys/obsidian-fast-note-sync)
+中國大陸地區，推薦使用騰訊 `cnb.cool` 鏡像庫: [https://cnb.cool/lmce72/obsidian-fast-note-sync](https://cnb.cool/lmce72/obsidian-fast-note-sync)
 
 
 
 <h1 align="center">Fast Note Sync For Obsidian</h1>
 
 <p align="center">
-    <a href="https://github.com/haierkeys/obsidian-fast-note-sync/releases"><img src="https://img.shields.io/github/release/haierkeys/obsidian-fast-note-sync?style=flat-square" alt="release"></a>
-    <a href="https://github.com/haierkeys/obsidian-fast-note-sync/releases"><img src="https://img.shields.io/github/v/tag/haierkeys/obsidian-fast-note-sync?label=release-alpha&style=flat-square" alt="alpha-release"></a>
-    <a href="https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/LICENSE"><img src="https://img.shields.io/github/license/haierkeys/obsidian-fast-note-sync?style=flat-square" alt="license"></a>
+    <a href="https://github.com/lmce72/obsidian-fast-note-sync/releases"><img src="https://img.shields.io/github/release/lmce72/obsidian-fast-note-sync?style=flat-square" alt="release"></a>
+    <a href="https://github.com/lmce72/obsidian-fast-note-sync/releases"><img src="https://img.shields.io/github/v/tag/lmce72/obsidian-fast-note-sync?label=release-alpha&style=flat-square" alt="alpha-release"></a>
+    <a href="https://github.com/lmce72/obsidian-fast-note-sync/blob/master/LICENSE"><img src="https://img.shields.io/github/license/lmce72/obsidian-fast-note-sync?style=flat-square" alt="license"></a>
     <img src="https://img.shields.io/badge/Language-TypeScript-00ADD8?style=flat-square" alt="TypeScript">
 </p>
 
@@ -91,7 +91,7 @@
 **第一步：獲取插件**
 
 * **商店搜索：** 打開 Obsidian **設置** > **社區插件** > **瀏覽**，搜索 `Fast Note Sync` 進行安裝。 *(註：若商店未上架，請選擇手動安裝)*
-* **手動下載：** 從 [GitHub 發佈頁](https://github.com/haierkeys/obsidian-fast-note-sync/releases) 獲取 `main.js`、`styles.css`、`manifest.json` 等文件，放入 `.obsidian/plugins/fast-note-sync` 文件夾中。
+* **手動下載：** 從 [GitHub 發佈頁](https://github.com/lmce72/obsidian-fast-note-sync/releases) 獲取 `main.js`、`styles.css`、`manifest.json` 等文件，放入 `.obsidian/plugins/fast-note-sync` 文件夾中。
 
 **第二步：授權同步**
 

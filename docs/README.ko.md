@@ -1,17 +1,17 @@
-[简体中文](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.zh-CN.md) / [English](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/README.md) / [日本語](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.ja.md) / [한국어](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.ko.md) / [繁體中文](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.zh-TW.md)
+[简体中文](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/docs/README.zh-CN.md) / [English](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/README.md) / [日本語](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/docs/README.ja.md) / [한국어](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/docs/README.ko.md) / [繁體中文](https://github.com/lmce72/obsidian-fast-note-sync/blob/master/docs/README.zh-TW.md)
 
-문제가 있는 경우 새로운 [issue](https://github.com/haierkeys/obsidian-fast-note-sync/issues/new)를 생성하거나, 텔레그램 그룹에 가입하여 도움을 요청하세요: [https://t.me/obsidian_users](https://t.me/obsidian_users)
+문제가 있는 경우 새로운 [issue](https://github.com/lmce72/obsidian-fast-note-sync/issues/new)를 생성하거나, 텔레그램 그룹에 가입하여 도움을 요청하세요: [https://t.me/obsidian_users](https://t.me/obsidian_users)
 
-중국 본토 지역의 경우, 텐센트 `cnb.cool` 미러 저장소 사용을 권장합니다: [https://cnb.cool/haierkeys/obsidian-fast-note-sync](https://cnb.cool/haierkeys/obsidian-fast-note-sync)
+중국 본토 지역의 경우, 텐센트 `cnb.cool` 미러 저장소 사용을 권장합니다: [https://cnb.cool/lmce72/obsidian-fast-note-sync](https://cnb.cool/lmce72/obsidian-fast-note-sync)
 
 
 
 <h1 align="center">Fast Note Sync For Obsidian</h1>
 
 <p align="center">
-    <a href="https://github.com/haierkeys/obsidian-fast-note-sync/releases"><img src="https://img.shields.io/github/release/haierkeys/obsidian-fast-note-sync?style=flat-square" alt="release"></a>
-    <a href="https://github.com/haierkeys/obsidian-fast-note-sync/releases"><img src="https://img.shields.io/github/v/tag/haierkeys/obsidian-fast-note-sync?label=release-alpha&style=flat-square" alt="alpha-release"></a>
-    <a href="https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/LICENSE"><img src="https://img.shields.io/github/license/haierkeys/obsidian-fast-note-sync?style=flat-square" alt="license"></a>
+    <a href="https://github.com/lmce72/obsidian-fast-note-sync/releases"><img src="https://img.shields.io/github/release/lmce72/obsidian-fast-note-sync?style=flat-square" alt="release"></a>
+    <a href="https://github.com/lmce72/obsidian-fast-note-sync/releases"><img src="https://img.shields.io/github/v/tag/lmce72/obsidian-fast-note-sync?label=release-alpha&style=flat-square" alt="alpha-release"></a>
+    <a href="https://github.com/lmce72/obsidian-fast-note-sync/blob/master/LICENSE"><img src="https://img.shields.io/github/license/lmce72/obsidian-fast-note-sync?style=flat-square" alt="license"></a>
     <img src="https://img.shields.io/badge/Language-TypeScript-00ADD8?style=flat-square" alt="TypeScript">
 </p>
 
@@ -91,7 +91,7 @@
 **첫 번째 단계: 플러그인 받기**
 
 * **스토어 검색:** Obsidian **설정** > **커뮤니티 플러그인** > **탐색**에서 `Fast Note Sync`를 검색하여 설치합니다. *(참고: 스토어에 없는 경우 수동 설치를 선택하세요)*
-* **수동 다운로드:** [GitHub 릴리스 페이지](https://github.com/haierkeys/obsidian-fast-note-sync/releases)에서 `main.js`, `styles.css`, `manifest.json` 등의 파일을 다운로드하여 `.obsidian/plugins/fast-note-sync` 폴더에 넣습니다.
+* **수동 다운로드:** [GitHub 릴리스 페이지](https://github.com/lmce72/obsidian-fast-note-sync/releases)에서 `main.js`, `styles.css`, `manifest.json` 등의 파일을 다운로드하여 `.obsidian/plugins/fast-note-sync` 폴더에 넣습니다.
 
 **두 번째 단계: 동기화 승인**
 

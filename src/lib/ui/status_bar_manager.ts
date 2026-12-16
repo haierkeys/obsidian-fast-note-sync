@@ -68,9 +68,9 @@ export class StatusBarManager {
       attr: { "aria-hidden": "true" },
     });
 
-    // Create check icon / 创建完成勾号
+    // Create check icon / 创建完成图标（圆圈对勾）
     this.statusBarCheck = this.statusBarItem.createSpan("fast-note-sync-progress-check fns-status-bar-check fns-hidden");
-    setIcon(this.statusBarCheck, "check");
+    setIcon(this.statusBarCheck, "circle-check");
 
     // Create percentage or text node / 创建百分比或文本节点
     this.statusBarPct = this.statusBarItem.createDiv("fast-note-sync-progress-text fns-progress-pct");
@@ -145,6 +145,11 @@ export class StatusBarManager {
     el.setText(value);
   }
 
+  private setPctText(value: string): void {
+    this.setText(this.statusBarPct, value);
+    this.statusBarPct?.toggleClass("fns-hidden", value === "");
+  }
+
   private showItem(): void {
     if (!this.statusBarItem) return;
     this.statusBarItem.removeClass("fns-hidden");
@@ -172,6 +177,27 @@ export class StatusBarManager {
   private setCheckVisible(visible: boolean): void {
     if (!this.statusBarCheck) return;
     this.statusBarCheck.toggleClass("fns-hidden", !visible);
+  }
+
+  /** Expose current visual state so the dashboard progress bar can match terminal colors. */
+  getState(): StatusState {
+    return this.state;
+  }
+
+  private stageLabel(phase: ProgressPhase): string {
+    if (phase === 'hash') {
+      return $(this.plugin.currentSyncType === 'incremental'
+        ? "ui.status.stage_quick_search"
+        : "ui.status.stage_full_search");
+    }
+    return $("ui.status.stage_syncing");
+  }
+
+  private progressText(pct: number): string {
+    const activePhase = this.currentPhase === 'idle' && this.plugin.isSyncing
+      ? this.plugin.progressTracker.getPhase()
+      : this.currentPhase;
+    return `${pct}% ${this.stageLabel(activePhase)}`;
   }
 
   private applyRingPct(pct: number): void {
@@ -215,7 +241,7 @@ export class StatusBarManager {
     let base = "";
     if (this.state === "syncing") {
       const pct = this.renderedPct >= 0 ? this.renderedPct : this.lastPct;
-      base = `${$("ui.status.syncing")} ${pct}%`;
+      base = this.progressText(pct);
       if (this.currentDetail) base += ` · ${this.currentDetail}`;
     } else if (this.state !== "hidden" && this.currentText) {
       base = this.currentText;
@@ -243,7 +269,7 @@ export class StatusBarManager {
     this.setRingVisible(!completed);
     this.setCheckVisible(completed);
     this.applyRingPct(pct);
-    this.setText(this.statusBarPct, `${pct}%`);
+    this.setPctText(completed ? "" : this.progressText(pct));
   }
 
   private classifyTerminalText(text: string): Exclude<StatusState, 'hidden' | 'syncing'> {
@@ -267,6 +293,10 @@ export class StatusBarManager {
       trimmed.includes("시간 초과")
     ) {
       return 'timeout';
+    }
+    // Completed-with-failures counts as a failed terminal state for panel color/status.
+    if (/项失败/.test(trimmed) || /\bitems? failed\b/i.test(trimmed)) {
+      return 'failed';
     }
     const completed = $("ui.status.completed");
     if (trimmed === completed || trimmed.startsWith(completed) || lower.startsWith("sync completed")) {
@@ -300,7 +330,9 @@ export class StatusBarManager {
     this.setRingVisible(false);
     this.setPhase('idle', false);
     this.setCheckVisible(tone === 'completed');
-    this.setText(this.statusBarPct, text);
+    // Completed state shows the check-circle icon only, without a text label.
+    // 完成状态只显示圆圈对勾图标，不显示文字标签。
+    this.setPctText(tone === 'completed' ? "" : text);
     this.refreshItemAria();
   }
 
@@ -423,7 +455,7 @@ export class StatusBarManager {
     this.setCheckVisible(false);
     this.setPhase('idle', false);
     this.applyRingPct(0);
-    this.setText(this.statusBarPct, "");
+    this.setPctText("");
     this.statusBarItem.removeClass("is-syncing");
     this.statusBarItem.dataset.state = "hidden";
 
