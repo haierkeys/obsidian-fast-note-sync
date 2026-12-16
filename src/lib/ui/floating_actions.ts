@@ -17,7 +17,7 @@ export interface FloatingActionOption {
 
 export const FLOATING_ACTIONS: readonly FloatingActionOption[] = [
   { id: "sync", labelKey: "ui.menu.default_sync", icon: "refresh-cw" },
-  { id: "fullSync", labelKey: "ui.menu.full_sync", icon: "layers" },
+  { id: "fullSync", labelKey: "ui.menu.full_sync", icon: "cloud-sync" },
   { id: "openPanel", labelKey: "ui.tools.openPanel", icon: "panel-top" },
   { id: "openLog", labelKey: "ui.log.title", icon: "scroll-text" },
   { id: "viewFailures", labelKey: "ui.tools.viewFailures", icon: "circle-alert" },

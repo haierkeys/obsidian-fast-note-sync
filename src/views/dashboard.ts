@@ -138,7 +138,7 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
     shortLabel: $("ui.tools.quickShort"), showPopupText: true, primary: true,
   });
   sync.title = $("ui.menu.default_sync_desc");
-  const modes = button($("ui.tools.syncModes"), "layers", event => {
+  const modes = button($("ui.tools.syncModes"), "cloud-sync", event => {
     plugin.menuManager.showSyncModeMenu(modes, event);
   }, bar, { chevron: true });
   modes.title = $("ui.tools.syncModes");
