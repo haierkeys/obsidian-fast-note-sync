@@ -1,8 +1,8 @@
 [简体中文](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.zh-CN.md) / [English](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/README.md) / [日本語](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.ja.md) / [한국어](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.ko.md) / [繁體中文](https://github.com/haierkeys/obsidian-fast-note-sync/blob/master/docs/README.zh-TW.md)
 
-If you have any questions, please create a new [issue](https://github.com/haierkeys/obsidian-fast-note-sync/issues/new), or join the Telegram group for help: [https://t.me/obsidian_users](https://t.me/obsidian_users)
+If you have any questions, please create a new [issue](https://github.com/lmce72/obsidian-fast-note-sync/issues/new), or join the Telegram group for help: [https://t.me/obsidian_users](https://t.me/obsidian_users)
 
-For users in Mainland China, it is recommended to use the Tencent `cnb.cool` mirror: [https://cnb.cool/haierkeys/obsidian-fast-note-sync](https://cnb.cool/haierkeys/obsidian-fast-note-sync)
+Use Current Service:[Click here](https://github.com/lmce72/fast-note-sync-service)
 
 > [!tip] I need to explain that the plugin I've published in Obsidian Community is edited by my coding agent. This version adds one-way upload/download functionality, configuration file rollback, UI interactions (floating ball, log search, version rollback within logs, deletion, illegal filename correction, etc.), and optimizations to the interface's aesthetics. So you also need to use the fast-note-sync-service that I've modified. I haven't found any issues with this plugin in my own use. If you encounter problems, please report them as issues. If you don't trust LLM programming capabilities, I don't recommend putting yourself through the frustration. I stand by my own user experience.
 
