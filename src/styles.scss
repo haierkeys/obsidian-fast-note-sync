@@ -6111,7 +6111,7 @@ button.fns-floating-status[data-tone="error"] { --fns-ball-tone: var(--color-red
   flex-wrap: nowrap;
   align-items: center;
   gap: 2px;
-  padding-inline: 2px;
+  padding-inline: var(--size-4-2);
 }
 
 .fns-floating-popup .fns-popup-actions button.fns-ball-action.is-primary + button.fns-ball-action {

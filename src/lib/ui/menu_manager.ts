@@ -17,6 +17,9 @@ import { SyncLogManager } from '../sync/sync_log_manager';
 export class MenuManager {
   private plugin: FastSync;
   private activeMenu: Menu | null = null;
+  private syncModeMenu: Menu | null = null;
+  private syncModeMenuAnchor: HTMLElement | null = null;
+  private syncModeMenuHideAt = 0;
 
   public ribbonIcon: HTMLElement;
   public ribbonIconStatus: boolean = false;
@@ -453,7 +456,29 @@ export class MenuManager {
   }
 
   showSyncModeMenu(anchor: HTMLElement, event?: MouseEvent) {
+    if (this.syncModeMenu) {
+      const openMenu = this.syncModeMenu;
+      this.syncModeMenu = null;
+      this.syncModeMenuAnchor = anchor;
+      this.syncModeMenuHideAt = Date.now();
+      openMenu.hide();
+      return;
+    }
+    if (this.syncModeMenuAnchor === anchor && Date.now() - this.syncModeMenuHideAt < 250) {
+      this.syncModeMenuAnchor = null;
+      this.syncModeMenuHideAt = 0;
+      return;
+    }
     const menu = new Menu();
+    this.syncModeMenu = menu;
+    this.syncModeMenuAnchor = anchor;
+    this.syncModeMenuHideAt = 0;
+    menu.onHide(() => {
+      if (this.syncModeMenu === menu) {
+        this.syncModeMenu = null;
+        this.syncModeMenuHideAt = Date.now();
+      }
+    });
     const busy = this.plugin.isSyncing || !!this.plugin.syncState.activeSyncContext;
     menu.addItem(item => item.setTitle($("ui.menu.default_sync"))
       .setIcon("cloud")
