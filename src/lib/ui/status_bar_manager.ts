@@ -79,16 +79,23 @@ export class StatusBarManager {
     // 创建失败项/冲突项红点，冲突数为 0 时隐藏。
     this.statusBarFailedBadge = this.statusBarItem.createSpan("fns-status-bar-failed-badge fns-hidden");
 
-    // Clicking the status bar triggers the Conflict List Modal to resolve conflicts quickly.
-    // 点击状态栏图标直接一键弹出未解决的冲突文件列表窗口。
-    this.statusBarItem.addEventListener("click", () => {
-      const count = this.plugin.syncState.conflictedPaths.size;
+    // Clicking / activating the status bar opens the conflict list when conflicts exist.
+    // 点击或键盘激活状态栏时，若存在冲突则直接弹出冲突文件列表窗口。
+    const activate = () => {
+      const count = this.conflictCount();
       if (count > 0) {
         void (async () => {
           const { ConflictListModal } = await import("../../views/conflict-list-modal");
           new ConflictListModal(this.plugin.app, this.plugin).open();
         })();
       }
+    };
+    this.statusBarItem.addEventListener("click", activate);
+    this.statusBarItem.addEventListener("keydown", (event) => {
+      if (this.conflictCount() <= 0) return;
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      activate();
     });
 
     // Render badge count on init // 初始化时进行一次红点计数更新
@@ -192,13 +199,39 @@ export class StatusBarManager {
     return clamped;
   }
 
-  private setProgressAria(pct: number): void {
+  private conflictCount(): number {
+    return this.plugin.syncState.conflictedPaths?.size || 0;
+  }
+
+  /**
+   * 统一计算状态栏的 aria-label，避免冲突更新时覆盖同步进度/终态文本
+   * Compute the status bar aria-label in one place so conflict updates never wipe progress/terminal text
+   */
+  private refreshItemAria(): void {
     if (!this.statusBarItem) return;
-    const base = `${$("ui.status.syncing")} ${pct}%`;
-    const label = this.currentDetail ? `${base} · ${this.currentDetail}` : base;
-    if (this.statusBarItem.getAttribute("aria-label") !== label) {
-      this.statusBarItem.setAttribute("aria-label", label);
+    const conflict = this.conflictCount() > 0
+      ? $("ui.conflict.tooltip", { count: this.conflictCount() })
+      : "";
+    let base = "";
+    if (this.state === "syncing") {
+      const pct = this.renderedPct >= 0 ? this.renderedPct : this.lastPct;
+      base = `${$("ui.status.syncing")} ${pct}%`;
+      if (this.currentDetail) base += ` · ${this.currentDetail}`;
+    } else if (this.state !== "hidden" && this.currentText) {
+      base = this.currentText;
     }
+    const label = [base, conflict].filter(Boolean).join(" · ");
+    if (label) {
+      if (this.statusBarItem.getAttribute("aria-label") !== label) {
+        this.statusBarItem.setAttribute("aria-label", label);
+      }
+    } else if (this.statusBarItem.hasAttribute("aria-label")) {
+      this.statusBarItem.removeAttribute("aria-label");
+    }
+  }
+
+  private setProgressAria(): void {
+    this.refreshItemAria();
   }
 
   private applyProgressVisual(pct: number, completed: boolean): void {
@@ -268,9 +301,7 @@ export class StatusBarManager {
     this.setPhase('idle', false);
     this.setCheckVisible(tone === 'completed');
     this.setText(this.statusBarPct, text);
-    if (this.statusBarItem.getAttribute("aria-label") !== text) {
-      this.statusBarItem.setAttribute("aria-label", text);
-    }
+    this.refreshItemAria();
   }
 
   /**
@@ -279,7 +310,7 @@ export class StatusBarManager {
    */
   updateConflictBadge(): void {
     if (!this.statusBarFailedBadge) return;
-    const count = this.plugin.syncState.conflictedPaths?.size || 0;
+    const count = this.conflictCount();
     if (count > 0) {
       this.statusBarFailedBadge.removeClass("fns-hidden");
       this.statusBarFailedBadge.setText(count > 99 ? "99+" : String(count));
@@ -291,17 +322,25 @@ export class StatusBarManager {
 
       if (this.statusBarItem) {
         this.statusBarItem.removeClass("fns-hidden");
-        this.statusBarItem.removeAttribute("aria-label");
+        this.statusBarItem.addClass("mod-clickable");
+        this.statusBarItem.setAttribute("role", "button");
+        this.statusBarItem.setAttribute("tabindex", "0");
+        this.statusBarItem.setAttribute("title", tooltip);
+        this.refreshItemAria();
       }
     } else {
       this.statusBarFailedBadge.addClass("fns-hidden");
       this.statusBarFailedBadge.setText("");
       this.statusBarFailedBadge.removeAttribute("title");
       if (this.statusBarItem) {
-        this.statusBarItem.removeAttribute("aria-label");
+        this.statusBarItem.removeClass("mod-clickable");
+        this.statusBarItem.removeAttribute("role");
+        this.statusBarItem.removeAttribute("tabindex");
+        this.statusBarItem.removeAttribute("title");
         if (!this.statusBarItem.hasClass("fns-status-bar-progress")) {
           this.statusBarItem.addClass("fns-hidden");
         }
+        this.refreshItemAria();
       }
     }
   }
@@ -330,7 +369,7 @@ export class StatusBarManager {
     const completed = value >= 100;
     this.setPhase(phase, !completed);
     this.applyProgressVisual(value, completed);
-    this.setProgressAria(value);
+    this.setProgressAria();
     this.state = completed ? 'completed' : 'syncing';
   }
 
@@ -354,7 +393,7 @@ export class StatusBarManager {
       // Numeric progress updates only touch progress visuals; phase label stays owned by render()
       // 数值进度更新只改进度视觉，阶段标签由 render() 统一维护，避免两条路径交替切换导致闪动
       this.applyProgressVisual(percentage, completed);
-      this.setProgressAria(percentage);
+      this.setProgressAria();
       this.state = completed ? 'completed' : 'syncing';
       return;
     }
@@ -388,18 +427,17 @@ export class StatusBarManager {
     this.statusBarItem.removeClass("is-syncing");
     this.statusBarItem.dataset.state = "hidden";
 
-    const conflictCount = this.plugin.syncState.conflictedPaths?.size || 0;
+    const conflictCount = this.conflictCount();
     if (conflictCount > 0) {
       // Keep status bar container visible for the conflict badge, but clear texts and progress metrics
       // 若仍有冲突，仅清除前置文本（如“同步完成”）和进度指示，保证状态栏容器始终可见，使红点角标常驻
       this.statusBarItem.removeClass("fns-status-bar-progress");
-      this.statusBarItem.removeAttribute("aria-label");
       this.updateConflictBadge();
     } else {
       this.statusBarItem.addClass("fns-hidden");
       this.statusBarItem.removeClass("fns-status-bar-progress");
-      this.statusBarItem.removeAttribute("aria-label");
     }
+    this.refreshItemAria();
   }
 
   /**

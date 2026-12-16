@@ -15,8 +15,9 @@ export function mountStatusControls(app: App, options: {
   const win = app.workspace.containerEl.win;
   const ball = document.body.createEl("button", { cls: "clickable-icon fns-floating-status", attr: { type: "button" } });
   ball.hidden = true;
-  const ballIcon = ball.createSpan({ attr: { "aria-hidden": "true" } });
+  const ballIcon = ball.createSpan({ cls: "fns-floating-icon", attr: { "aria-hidden": "true" } });
   const ballLabel = ball.createSpan({ cls: "fns-floating-label", attr: { "aria-hidden": "true" } });
+  const live = document.body.createDiv({ cls: "fns-visually-hidden", attr: { "aria-live": "polite", "aria-atomic": "true" } });
   const popup = document.body.createDiv({ cls: "fns-floating-popup", attr: {
     id: "fns-floating-popup", role: "group", "aria-label": $("ui.tools.popup"),
   } });
@@ -31,9 +32,14 @@ export function mountStatusControls(app: App, options: {
   let y = typeof stored.y === "number" && Number.isFinite(stored.y) ? stored.y : undefined;
   let side = stored.side === "left" || stored.side === "right" ? stored.side : undefined;
   let pointer: { id: number; startX: number; startY: number; centerX: number; top: number;
-    state: "pending" | "held" | "dragging" | "cancelled" } | undefined;
+    state: "pending" | "held" | "dragging" } | undefined;
   let holdTimer: number | undefined;
   let suppressClick = false;
+
+  // 为屏幕阅读器播报落边结果 / Announce the snapped side to screen readers
+  function announceMoved() {
+    live.setText($(side === "left" ? "ui.tools.ballMovedLeft" : "ui.tools.ballMovedRight"));
+  }
 
   function viewportBounds() {
     const viewport = win.visualViewport;
@@ -134,28 +140,32 @@ export function mountStatusControls(app: App, options: {
     }, LONG_PRESS_MS);
   });
   ball.addEventListener("pointermove", event => {
-    if (!pointer || pointer.id !== event.pointerId || pointer.state === "cancelled") return;
+    if (!pointer || pointer.id !== event.pointerId) return;
     const dx = event.clientX - pointer.startX;
     const dy = event.clientY - pointer.startY;
-    if (pointer.state !== "dragging" && Math.hypot(dx, dy) < 5) return;
-    if (pointer.state === "pending") {
-      pointer.state = "cancelled";
-      suppressClick = true;
+    if (pointer.state !== "dragging") {
+      // 超过阈值即从 pending / held 进入拖拽，不再直接取消手势
+      // Past the threshold move from pending/held into dragging instead of cancelling the gesture
+      if (Math.hypot(dx, dy) < 5) return;
       stopHold();
-      return;
+      if (pointer.state === "held") closePopup();
+      pointer.state = "dragging";
+      suppressClick = true;
+      ball.addClass("is-dragging");
     }
-    pointer.state = "dragging";
-    closePopup();
     const viewport = viewportBounds();
     side = pointer.centerX + dx < viewport.middle ? "left" : "right";
     y = pointer.top + dy - viewport.top + EDGE_GAP;
-    ball.addClass("is-dragging");
     place();
   });
   const finish = (event: PointerEvent) => {
     if (!pointer || pointer.id !== event.pointerId) return;
     stopHold();
-    if (pointer.state === "dragging") save();
+    const wasDragging = pointer.state === "dragging";
+    if (wasDragging) {
+      save();
+      announceMoved();
+    }
     if (event.type === "pointercancel") closePopup();
     pointer = undefined;
     ball.removeClass("is-dragging");
@@ -188,6 +198,7 @@ export function mountStatusControls(app: App, options: {
     else y = ball.getBoundingClientRect().top - viewportBounds().top + EDGE_GAP + (key === "ArrowUp" ? -15 : 15);
     place();
     save();
+    announceMoved();
   });
 
   let rendered = "";
@@ -213,6 +224,9 @@ export function mountStatusControls(app: App, options: {
     dispose() {
       stopHold();
       closePopup();
+      pointer = undefined;
+      suppressClick = false;
+      ball.removeClass("is-dragging");
       win.removeEventListener("resize", place);
       win.visualViewport?.removeEventListener("resize", place);
       win.visualViewport?.removeEventListener("scroll", place);
@@ -220,6 +234,7 @@ export function mountStatusControls(app: App, options: {
       document.removeEventListener("keydown", escape, true);
       ball.remove();
       popup.remove();
+      live.remove();
     },
   };
 }

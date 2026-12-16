@@ -186,7 +186,20 @@ export const SettingsView = ({ plugin }: { plugin: FastSync }) => {
     return (
       <div className="fns-setup-methods">
         {bodyRows.map((row, i) => (
-          <div key={i} className="fns-method-card" onClick={event => { if (!(event.target as Element).closest("a")) handleMethodClick(row[1]); }}>
+          <div
+            key={i}
+            className="fns-method-card"
+            role="button"
+            tabIndex={0}
+            aria-label={row[0]}
+            onClick={event => { if (!(event.target as Element).closest("a")) handleMethodClick(row[1]); }}
+            onKeyDown={event => {
+              if (event.target !== event.currentTarget) return;
+              if (event.key !== "Enter" && event.key !== " ") return;
+              event.preventDefault();
+              handleMethodClick(row[1]);
+            }}
+          >
             <div className="fns-method-icon">
               <LucideIcon icon={i === 0 ? "server" : "cloud"} size={20} />
             </div>
@@ -227,7 +240,7 @@ export const SettingsView = ({ plugin }: { plugin: FastSync }) => {
             </div>
 
             {clipboardTip && (
-              <div className="fns-paste-toast">{clipboardTip}</div>
+              <div className="fns-paste-toast" role="status" aria-live="polite">{clipboardTip}</div>
             )}
           </div>
         </div>

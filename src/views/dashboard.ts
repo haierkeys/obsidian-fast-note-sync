@@ -80,7 +80,7 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
   }
   const bar = el.createDiv("fns-popup-actions");
   const button = (name: string, icon: string, run: () => void, target = bar) => {
-    const b = target.createEl("button", { cls: "fns-ball-action", attr: { "aria-label": name, title: name } });
+    const b = target.createEl("button", { cls: "fns-ball-action", attr: { type: "button", "aria-label": name, title: name } });
     setIcon(b.createSpan(), icon);
     if (!close || target !== bar) b.createSpan({ text: name });
     b.onclick = run;

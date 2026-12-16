@@ -409,16 +409,24 @@ export class SettingTab extends PluginSettingTab {
     })
   }
 
+  private scrollTabIntoView(el: HTMLElement) {
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
+    el.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", inline: "center", block: "nearest" })
+  }
+
   private updateHeaderSelection(headerEl: HTMLElement) {
     const tabs = headerEl.querySelectorAll(".fns-setting-tab-item")
     tabs.forEach((tabEl) => {
       const el = tabEl as HTMLElement
-      const selected = el.dataset.tabId === this.activeTab && !this.searchQuery
-      el.setAttribute("aria-pressed", String(selected))
+      const isCurrentTab = el.dataset.tabId === this.activeTab
+      const selected = isCurrentTab && !this.searchQuery
+      el.setAttribute("aria-selected", String(selected))
+      // 搜索模式下保留当前 Tab 的键盘焦点入口 / Keep current tab keyboard-focusable while searching
+      el.tabIndex = selected || (this.searchQuery && isCurrentTab) ? 0 : -1
       if (selected) {
         el.addClass("is-active")
         // 确保选中的 Tab 可见
-        el.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" })
+        this.scrollTabIntoView(el)
       } else {
         el.removeClass("is-active")
       }
@@ -519,6 +527,7 @@ export class SettingTab extends PluginSettingTab {
   private renderSearch(containerEl: HTMLElement) {
     const searchContainer = containerEl.createDiv("fns-setting-search-container")
     const search = new SearchComponent(searchContainer).setPlaceholder($("setting.search.placeholder")).setValue(this.searchQuery)
+    search.inputEl.setAttribute("aria-label", $("setting.search.placeholder"))
 
     this.searchComponent = search
 
@@ -592,7 +601,7 @@ export class SettingTab extends PluginSettingTab {
     containerEl.querySelectorAll(".fns-setting-no-results").forEach((el) => el.remove())
 
     if (!hasVisibleItem) {
-      containerEl.createDiv("fns-setting-no-results").setText($("ui.setting.no_results"))
+      containerEl.createDiv({ cls: "fns-setting-no-results", attr: { role: "status" } }).setText($("ui.setting.no_results"))
     }
   }
 
@@ -600,6 +609,10 @@ export class SettingTab extends PluginSettingTab {
     this.closeTabMenu()
     const isMobile = Platform.isMobile
     const headerEl = containerEl.createDiv({ cls: isMobile ? "fns-setting-tab-header fns-setting-tab-header--mobile" : "fns-setting-tab-header" })
+    if (!isMobile) {
+      headerEl.setAttribute("role", "tablist")
+      headerEl.setAttribute("aria-label", $("ui.menu.settings"))
+    }
 
     if (isMobile) {
       // 移动端使用下拉菜单 / Use a dropdown menu on mobile
@@ -622,18 +635,36 @@ export class SettingTab extends PluginSettingTab {
     tabs.forEach((tab) => {
       const tabEl = headerEl.createEl("button", {
         cls: "fns-setting-tab-item",
-        attr: { type: "button" },
+        attr: { type: "button", role: "tab" },
       })
       const iconEl = tabEl.createSpan({ cls: "fns-setting-tab-icon", attr: { "aria-hidden": "true" } })
       setIcon(iconEl, tab.icon)
       tabEl.createSpan({ cls: "fns-setting-tab-label", text: tab.label })
-      tabEl.setAttribute("aria-pressed", String(this.activeTab === tab.id && !this.searchQuery))
+      const selected = this.activeTab === tab.id && !this.searchQuery
+      tabEl.setAttribute("aria-selected", String(selected))
+      tabEl.tabIndex = selected ? 0 : -1
       tabEl.dataset.tabId = tab.id // 设置标识用于后续更新状态
-      if (this.activeTab === tab.id && !this.searchQuery) {
+      if (selected) {
         tabEl.addClass("is-active")
         activeTabEl = tabEl
       }
       tabEl.onclick = () => this.selectTab(tab.id)
+    })
+
+    // 方向键 / Home / End 在标签间切换，符合 tablist 键盘惯例
+    // Arrow keys / Home / End move between tabs following tablist keyboard conventions
+    headerEl.addEventListener("keydown", (event) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return
+      const ids = this.getTabs().map((tab) => tab.id)
+      let index = Math.max(0, ids.indexOf(this.activeTab))
+      if (event.key === "ArrowLeft") index = (index - 1 + ids.length) % ids.length
+      else if (event.key === "ArrowRight") index = (index + 1) % ids.length
+      else if (event.key === "Home") index = 0
+      else index = ids.length - 1
+      event.preventDefault()
+      const next = ids[index]
+      this.selectTab(next)
+      headerEl.querySelector<HTMLElement>(`.fns-setting-tab-item[data-tab-id="${next}"]`)?.focus()
     })
 
     headerEl.scrollLeft = this.headerScrollLeft
@@ -644,7 +675,7 @@ export class SettingTab extends PluginSettingTab {
     if (activeTabEl) {
       window.requestAnimationFrame(() => {
         if (!activeTabEl) return
-        activeTabEl.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" })
+        this.scrollTabIntoView(activeTabEl)
       })
     }
   }
