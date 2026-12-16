@@ -110,7 +110,7 @@ function TimelineMarker({ log }: { log: SyncLog }) {
 
 function LogActionIcon({ log }: { log: SyncLog }) {
     return <span className={`fns-log-action-icon fns-log-action-icon-${log.category}`} aria-hidden="true">
-        <LucideIcon icon={eventIcon(log)} size={14} />
+        <LucideIcon icon={CATEGORY_ICONS[log.category] ?? "file-text"} size={14} />
     </span>;
 }
 
