@@ -1716,6 +1716,57 @@
 .fns-sync-log-container .fns-sync-log-filter-panel .fns-log-filter-group .fns-log-filter-chips .fns-log-filter-chip span[class^=fns-dot-].fns-dot-receive {
   background-color: var(--color-blue);
 }
+.fns-sync-log-container .fns-sync-log-filter-panel .fns-category-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.fns-sync-log-container .fns-sync-log-filter-panel .fns-category-color-note {
+  color: var(--color-green);
+}
+.fns-sync-log-container .fns-sync-log-filter-panel .fns-category-color-attachment {
+  color: var(--color-purple);
+}
+.fns-sync-log-container .fns-sync-log-filter-panel .fns-category-color-folder {
+  color: var(--color-cyan);
+}
+.fns-sync-log-container .fns-sync-log-filter-panel .fns-category-color-config {
+  color: var(--color-orange);
+}
+.fns-sync-log-container .fns-sync-log-filter-panel .fns-category-color-other {
+  color: var(--color-blue);
+}
+.fns-sync-log-container .fns-sync-log-filter-panel .fns-category-color-send {
+  color: var(--color-orange);
+}
+.fns-sync-log-container .fns-sync-log-filter-panel .fns-category-color-receive {
+  color: var(--color-blue);
+}
+.fns-sync-log-container .fns-sync-log-filter-panel .menu-item[class*=fns-category-color-] .svg-icon {
+  color: inherit;
+}
+.fns-sync-log-container .fns-sync-log-filter-panel .menu-item.fns-category-color-note .svg-icon {
+  color: var(--color-green);
+}
+.fns-sync-log-container .fns-sync-log-filter-panel .menu-item.fns-category-color-attachment .svg-icon {
+  color: var(--color-purple);
+}
+.fns-sync-log-container .fns-sync-log-filter-panel .menu-item.fns-category-color-folder .svg-icon {
+  color: var(--color-cyan);
+}
+.fns-sync-log-container .fns-sync-log-filter-panel .menu-item.fns-category-color-config .svg-icon {
+  color: var(--color-orange);
+}
+.fns-sync-log-container .fns-sync-log-filter-panel .menu-item.fns-category-color-other .svg-icon {
+  color: var(--color-blue);
+}
+.fns-sync-log-container .fns-sync-log-filter-panel .menu-item.fns-category-color-send .svg-icon {
+  color: var(--color-orange);
+}
+.fns-sync-log-container .fns-sync-log-filter-panel .menu-item.fns-category-color-receive .svg-icon {
+  color: var(--color-blue);
+}
 .fns-sync-log-container .fns-sync-log-filter-panel .fns-log-filter-footer {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

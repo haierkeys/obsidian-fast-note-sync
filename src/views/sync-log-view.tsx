@@ -6,7 +6,7 @@ import * as React from "react";
 const safeMoment = moment as unknown as (inp?: unknown) => { format(format: string): string };
 
 import { SyncLogManager, SyncLog } from "../lib/sync/sync_log_manager";
-import { MenuItemWithInternal } from "../lib/utils/types";
+import { MenuItemWithDom, MenuItemWithInternal } from "../lib/utils/types";
 import { logRows } from "../lib/ui/log_rows";
 import { $, logActionLabel } from "../i18n/lang";
 import { LucideIcon } from "./note-history/lucide-icon";
@@ -72,6 +72,18 @@ interface SyncSummaryStats {
 const LocalClientName = React.createContext("");
 
 type LogBehavior = "upload" | "download" | "delete" | "rename" | "conflict";
+
+const CATEGORY_ICONS: Record<string, string> = {
+    note: "notebook-text",
+    attachment: "paperclip",
+    folder: "folder",
+    config: "file-cog",
+    other: "circle-ellipsis",
+};
+const TYPE_ICONS: Record<string, string> = {
+    send: "send",
+    receive: "inbox",
+};
 
 /**
  * 将同步日志归类为行为（上传 / 下载 / 删除 / 重命名 / 冲突）
@@ -780,7 +792,9 @@ export const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                         .onClick(() => setCategoryFilter(cat.id));
                     
                     if (cat.id !== 'all') {
-                        subItem.setIcon(`fns-dot-${cat.id}`);
+                        subItem.setIcon(CATEGORY_ICONS[cat.id] ?? "file-text");
+                        const dom = (subItem as unknown as MenuItemWithDom).dom;
+                        dom?.classList.add(`fns-category-color-${cat.id}`);
                     }
                 });
             });
@@ -822,7 +836,9 @@ export const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                         .onClick(() => setTypeFilter(t.id));
                     
                     if (t.id !== 'all') {
-                        subItem.setIcon(`fns-dot-${t.id}`);
+                        subItem.setIcon(TYPE_ICONS[t.id] ?? "list");
+                        const dom = (subItem as unknown as MenuItemWithDom).dom;
+                        dom?.classList.add(`fns-category-color-${t.id}`);
                     }
                 });
             });
@@ -932,7 +948,7 @@ export const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                                     aria-pressed={categoryFilter === cat.id}
                                     onClick={() => setCategoryFilter(cat.id)}
                                 >
-                                    {cat.id !== 'all' && <span className={`fns-dot-${cat.id}`} />}
+                                    {cat.id !== 'all' && <LucideIcon icon={CATEGORY_ICONS[cat.id] ?? "file-text"} size={15} className={`fns-category-icon fns-category-color-${cat.id}`} />}
                                     {cat.label}
                                 </button>
                             ))}
@@ -968,7 +984,7 @@ export const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                                     aria-pressed={typeFilter === t.id}
                                     onClick={() => setTypeFilter(t.id)}
                                 >
-                                    {t.id !== 'all' && <span className={`fns-dot-${t.id}`} />}
+                                    {t.id !== 'all' && <LucideIcon icon={TYPE_ICONS[t.id] ?? "list"} size={15} className={`fns-category-icon fns-category-color-${t.id}`} />}
                                     {t.label}
                                 </button>
                             ))}
