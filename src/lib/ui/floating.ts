@@ -29,8 +29,6 @@ export function mountStatusControls(app: App, options: {
     id: "fns-floating-popup", role: "group", "aria-label": $("ui.tools.popup"),
   } });
   popup.hidden = true;
-  const nativePopover = typeof popup.showPopover === "function" && typeof popup.hidePopover === "function";
-  if (nativePopover) popup.setAttribute("popover", "manual");
   ball.setAttribute("aria-controls", popup.id);
   ball.setAttribute("aria-expanded", "false");
   const refreshPopup = options.renderPopup(popup, closePopup);
@@ -82,7 +80,6 @@ export function mountStatusControls(app: App, options: {
     if (popup.hidden) {
       refreshPopup();
       popup.hidden = false;
-      if (nativePopover) popup.showPopover();
       ball.setAttribute("aria-expanded", "true");
       ball.addClass("has-active-menu");
     }
@@ -92,7 +89,6 @@ export function mountStatusControls(app: App, options: {
 
   function closePopup() {
     if (popup.hidden) return;
-    if (nativePopover) popup.hidePopover();
     popup.hidden = true;
     ball.setAttribute("aria-expanded", "false");
     ball.removeClass("has-active-menu");
@@ -118,6 +114,7 @@ export function mountStatusControls(app: App, options: {
   const stopHold = () => { win.clearTimeout(holdTimer); holdTimer = undefined; };
   const outside = (event: PointerEvent) => {
     const path = event.composedPath();
+    if (path.some(node => node instanceof Element && node.classList.contains("menu"))) return;
     if (!path.includes(ball) && !path.includes(popup)) closePopup();
   };
   const escape = (event: KeyboardEvent) => {

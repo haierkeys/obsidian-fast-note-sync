@@ -162,7 +162,7 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
     heading.createSpan({ text: $("ui.tools.panel") });
   }
   const bar = el.createDiv("fns-popup-actions");
-  const button = (name: string, icon: string, run: () => void, target = bar, opts?: {
+  const button = (name: string, icon: string, run: (event?: MouseEvent) => void, target = bar, opts?: {
     shortLabel?: string; chevron?: boolean; primary?: boolean; showPopupText?: boolean;
   }) => {
     const b = target.createEl("button", { cls: "fns-ball-action", attr: { type: "button", "aria-label": name, title: name } });
@@ -175,15 +175,15 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
     }
     const showText = !close || target !== bar || opts?.showPopupText;
     if (showText) b.createSpan({ cls: "fns-ball-action-text", text: close && target === bar && opts?.shortLabel ? opts.shortLabel : name });
-    b.onclick = run;
+    b.onclick = event => run(event);
     return b;
   };
   const sync = button($("ui.menu.default_sync"), "refresh-cw", () => { void startupSync(plugin); }, bar, {
     shortLabel: $("ui.tools.quickShort"), showPopupText: true, primary: true,
   });
   sync.title = $("ui.menu.default_sync_desc");
-  const modes = button($("ui.tools.syncModes"), "layers", () => {
-    plugin.menuManager.showSyncModeMenu(modes);
+  const modes = button($("ui.tools.syncModes"), "layers", event => {
+    plugin.menuManager.showSyncModeMenu(modes, event);
   }, bar, { chevron: true });
   modes.title = $("ui.tools.syncModes");
   const stop = button($("ui.tools.stop"), "square", () => cancelSync(plugin));

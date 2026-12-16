@@ -503,7 +503,7 @@ export class MenuManager {
   }
 
   /** Combined menu for full/deep-full and one-way sync modes (floating ball mode button). */
-  showSyncModeMenu(anchor: HTMLElement) {
+  showSyncModeMenu(anchor: HTMLElement, event?: MouseEvent) {
     const menu = new Menu();
     const busy = this.plugin.isSyncing || !!this.plugin.syncState.activeSyncContext || this.plugin.websocket.oneWayPending;
     menu.addItem(item => item.setTitle($("ui.menu.inventory_sync"))
@@ -522,6 +522,10 @@ export class MenuManager {
           .setDisabled(busy || (direction === "push" && this.plugin.settings.readonlySyncEnabled))
           .onClick(() => this.oneWay(direction, incremental)));
       }
+    }
+    if (event && (event.clientX || event.clientY)) {
+      menu.showAtMouseEvent(event);
+      return;
     }
     const rect = anchor.getBoundingClientRect();
     menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
