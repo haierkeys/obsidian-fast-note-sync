@@ -20,6 +20,9 @@ import { loadConflictData } from './conflict_resolution';
 export class MenuManager {
   private plugin: FastSync;
   private activeMenu: Menu | null = null;
+  private syncModeMenu: Menu | null = null;
+  private syncModeMenuAnchor: HTMLElement | null = null;
+  private syncModeMenuHideAt = 0;
 
   public ribbonIcon: HTMLElement;
   public ribbonIconStatus: boolean = false;
@@ -504,7 +507,29 @@ export class MenuManager {
 
   /** Combined menu for full/deep-full and one-way sync modes (floating ball mode button). */
   showSyncModeMenu(anchor: HTMLElement, event?: MouseEvent) {
+    if (this.syncModeMenu) {
+      const openMenu = this.syncModeMenu;
+      this.syncModeMenu = null;
+      this.syncModeMenuAnchor = anchor;
+      this.syncModeMenuHideAt = Date.now();
+      openMenu.hide();
+      return;
+    }
+    if (this.syncModeMenuAnchor === anchor && Date.now() - this.syncModeMenuHideAt < 250) {
+      this.syncModeMenuAnchor = null;
+      this.syncModeMenuHideAt = 0;
+      return;
+    }
     const menu = new Menu();
+    this.syncModeMenu = menu;
+    this.syncModeMenuAnchor = anchor;
+    this.syncModeMenuHideAt = 0;
+    menu.onHide(() => {
+      if (this.syncModeMenu === menu) {
+        this.syncModeMenu = null;
+        this.syncModeMenuHideAt = Date.now();
+      }
+    });
     const busy = this.plugin.isSyncing || !!this.plugin.syncState.activeSyncContext || this.plugin.websocket.oneWayPending;
     menu.addItem(item => item.setTitle($("ui.menu.inventory_sync"))
       .setIcon("list-checks")
