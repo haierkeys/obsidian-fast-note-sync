@@ -452,7 +452,7 @@ export class MenuManager {
     }
   }
 
-  showSyncModeMenu(anchor: HTMLElement) {
+  showSyncModeMenu(anchor: HTMLElement, event?: MouseEvent) {
     const menu = new Menu();
     const busy = this.plugin.isSyncing || !!this.plugin.syncState.activeSyncContext;
     menu.addItem(item => item.setTitle($("ui.menu.default_sync"))
@@ -463,6 +463,10 @@ export class MenuManager {
       .setIcon("cloudy")
       .setDisabled(busy)
       .onClick(() => { void startupFullSync(this.plugin); }));
+    if (event && (event.clientX || event.clientY)) {
+      menu.showAtMouseEvent(event);
+      return;
+    }
     const rect = anchor.getBoundingClientRect();
     menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
   }
