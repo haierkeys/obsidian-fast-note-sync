@@ -2002,7 +2002,34 @@
       }
     }
 
-    .fns-log-filter-footer {
+    .fns-category-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.fns-category-color-note { color: var(--color-green); }
+.fns-category-color-attachment { color: var(--color-purple); }
+.fns-category-color-folder { color: var(--color-cyan); }
+.fns-category-color-config { color: var(--color-orange); }
+.fns-category-color-other { color: var(--color-blue); }
+.fns-category-color-send { color: var(--color-orange); }
+.fns-category-color-receive { color: var(--color-blue); }
+
+.menu-item[class*="fns-category-color-"] .svg-icon {
+  color: inherit;
+}
+
+.menu-item.fns-category-color-note .svg-icon { color: var(--color-green); }
+.menu-item.fns-category-color-attachment .svg-icon { color: var(--color-purple); }
+.menu-item.fns-category-color-folder .svg-icon { color: var(--color-cyan); }
+.menu-item.fns-category-color-config .svg-icon { color: var(--color-orange); }
+.menu-item.fns-category-color-other .svg-icon { color: var(--color-blue); }
+.menu-item.fns-category-color-send .svg-icon { color: var(--color-orange); }
+.menu-item.fns-category-color-receive .svg-icon { color: var(--color-blue); }
+
+.fns-log-filter-footer {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: var(--size-2-2);
