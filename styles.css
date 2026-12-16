@@ -5768,7 +5768,8 @@ button.fns-floating-status[data-tone=error] {
 
 .fns-floating-popup .fns-popup-actions {
   flex-wrap: nowrap;
-  gap: 0;
+  align-items: center;
+  gap: 2px;
   padding-inline: var(--size-4-1);
 }
 
@@ -5776,10 +5777,21 @@ button.fns-floating-status[data-tone=error] {
   flex: 1 1 0;
   min-inline-size: 0;
   inline-size: auto;
-  block-size: 38px;
+  block-size: auto;
+  aspect-ratio: 1/1;
   padding: 0;
   background: transparent;
   box-shadow: none;
+}
+
+.fns-floating-popup .fns-popup-actions button.fns-ball-action.is-primary {
+  flex-direction: column;
+  gap: 1px;
+}
+
+.fns-floating-popup .fns-popup-actions .fns-ball-action-icon > .svg-icon {
+  width: 20px;
+  height: 20px;
 }
 
 .fns-floating-popup .fns-popup-actions button.fns-ball-action[hidden] {
@@ -5817,13 +5829,13 @@ button.fns-floating-status[data-tone=error] {
 .fns-ball-action-chevron {
   display: inline-flex;
   align-items: center;
-  margin-inline-start: -3px;
-  opacity: 0.75;
+  margin-inline-start: 3px;
+  opacity: 0.8;
 }
 
 .fns-ball-action-chevron svg {
-  width: 10px;
-  height: 10px;
+  width: 11px;
+  height: 11px;
 }
 
 .fns-floating-popup .fns-popup-actions button.fns-ball-action {
@@ -5848,7 +5860,8 @@ button.fns-floating-status[data-tone=error] {
     height: 20px;
   }
   .fns-floating-popup .fns-popup-actions button.fns-ball-action {
-    block-size: 44px;
+    aspect-ratio: 1/1;
+    block-size: auto;
   }
 }
 .fns-popup-actions .fns-icon {
