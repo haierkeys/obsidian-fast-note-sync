@@ -1,4 +1,4 @@
-import { Notice, normalizePath, TFolder, Platform, App, PluginManifest } from "obsidian";
+import { setIcon, Notice, normalizePath, TFolder, Platform, App, PluginManifest } from "obsidian";
 import { $ } from "../../i18n/lang";
 
 import FastSync from "../../main";
@@ -101,6 +101,42 @@ export const sanitizeFileName = function (name: string): string {
  * 清洗完整路径中的非法字符 (Sanitize illegal characters in full path)
  * 保留路径分隔符 /，但清洗每一段的名称
  */
+/** 跨平台通用非法文件名字符（Windows/Android 合并后的 Obsidian 规则） */
+export const PORTABLE_INVALID_FILENAME_CHARS = '\\/:*?"<>|';
+
+/** 查找文件名中的跨平台非法字符（去重） */
+export const findPortableInvalidFileNameChars = function (name: string): string[] {
+  const found = name.match(/[\\/:*?"<>|]/g) ?? [];
+  return Array.from(new Set(found));
+};
+
+/** 校验文件名是否符合跨平台可用规则 */
+export const isPortableFileNameValid = function (name: string): boolean {
+  if (!name || name === "." || name === "..") return false;
+  if (findPortableInvalidFileNameChars(name).length > 0) return false;
+  if (/[. ]$/.test(name)) return false;
+  return true;
+};
+
+/** 去除文件名中的跨平台非法字符与尾部点/空格 */
+export const sanitizePortableFileName = function (name: string): string {
+  return name
+    .replace(/[\\/:*?"<>|]/g, "")
+    .replace(/[. ]+$/, "");
+};
+
+/** 取路径最后一段作为文件名 */
+export const getPathBaseName = function (path: string): string {
+  const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
+  const index = normalized.lastIndexOf("/");
+  return index === -1 ? normalized : normalized.slice(index + 1);
+};
+
+/** 判断同步日志中的文件是否需要「修正并重命名」入口 */
+export const needsPortableFileNameFix = function (path: string): boolean {
+  return !isPortableFileNameValid(getPathBaseName(path));
+};
+
 export const sanitizePath = function (path: string): string {
   if (!path) return path;
   // 先统一斜杠
@@ -861,7 +897,7 @@ export function generateUUID(): string {
  * 显示错误消息通知
  */
 export const showErrorDialog = function (message: string): void {
-  showSyncNotice(message)
+  showSyncNotice(message, 2500, { tone: "error" })
 }
 
 /**
@@ -902,25 +938,72 @@ export interface SyncNotice {
   hide(): void
 }
 
+export type NoticeTone = "info" | "success" | "error" | "warning"
+
+const NOTICE_TONE_ICONS: Record<NoticeTone, string> = {
+  info: "info",
+  success: "circle-check",
+  error: "circle-x",
+  warning: "alert-triangle",
+}
+
+export interface SyncNoticeOptions {
+  /** Semantic tone: controls the default icon and color. // 语义类型：决定默认图标与颜色 */
+  tone?: NoticeTone
+  /** Leading icon name; pass null to hide. Defaults to the tone icon. // 左侧图标名；传 null 可隐藏，默认按语义类型取图标 */
+  icon?: string | null
+}
+
+function createNoticeContent(message: string | DocumentFragment, icon: string | null, tone: NoticeTone): { root: HTMLElement; text: HTMLElement } {
+  const root = createDiv({ cls: `fns-notice-content is-${tone}` })
+  if (icon) {
+    const iconEl = createSpan({ cls: "fns-notice-icon", attr: { "aria-hidden": "true" } })
+    setIcon(iconEl, icon)
+    root.appendChild(iconEl)
+  }
+  const text = createSpan({ cls: "fns-notice-text" })
+  if (typeof message === "string") text.textContent = message
+  else text.appendChild(message)
+  root.appendChild(text)
+  return { root, text }
+}
+
 /**
  * 显示同步状态通知（桌面端用标准 Notice，移动端用右上角小型 toast）
  * Show sync status notification (desktop: standard Notice, mobile: compact floating toast)
  */
-export function showSyncNotice(message: string, duration: number = 2500): SyncNotice {
+export function showSyncNotice(
+  message: string | DocumentFragment,
+  duration: number = 2500,
+  options?: SyncNoticeOptions
+): SyncNotice {
+  const tone = options?.tone ?? "info"
+  const icon = options?.icon === null ? null : (options?.icon ?? NOTICE_TONE_ICONS[tone])
   if (!Platform.isMobile) {
-    const notice = new Notice(message, duration)
+    if (typeof activeDocument === "undefined" || !activeDocument) {
+      const notice = new Notice(message, duration)
+      return {
+        setMessage: (msg: string) => notice.setMessage(msg),
+        hide: () => notice.hide(),
+      }
+    }
+    const { root, text } = createNoticeContent(message, icon, tone)
+    const fragment = createFragment()
+    fragment.appendChild(root)
+    const notice = new Notice(fragment, duration)
     return {
-      setMessage: (msg: string) => notice.setMessage(msg),
+      setMessage: (msg: string) => { text.textContent = msg },
       hide: () => notice.hide(),
     }
   }
+  const { root, text } = createNoticeContent(message, icon, tone)
   // 移除已有 toast 避免堆叠 / Remove existing toast to avoid stacking
   const existing = activeDocument.querySelector(".fns-mobile-toast")
   if (existing) existing.remove()
 
   const toast = activeDocument.body.createDiv()
   toast.className = "fns-mobile-toast"
-  toast.textContent = message
+  toast.appendChild(root)
 
   let hideTimeout: number | null = null;
 
@@ -937,7 +1020,7 @@ export function showSyncNotice(message: string, duration: number = 2500): SyncNo
 
   return {
     setMessage: (msg: string) => {
-      toast.textContent = msg
+      text.textContent = msg
     },
     hide: () => {
       if (hideTimeout) window.clearTimeout(hideTimeout)
@@ -1237,7 +1320,7 @@ export const checkAndNotifyCaseConflict = function (
     if (matchedFile && matchedFile.path !== normalizedPath) {
       const typeLabel = typeSync.startsWith('File') ? $('ui.log.category_attachment') : typeSync.startsWith('Config') ? $('ui.log.category_config') : typeSync.startsWith('Folder') ? $('ui.log.category_folder') : $('ui.log.category_note');
       const noticeMsg = $('ui.status.case_conflict.title', { type: typeLabel, expectedPath: normalizedPath, actualPath: matchedFile.path });
-      showSyncNotice(noticeMsg, 15000); // 提示持续 15 秒 / Duration of 15 seconds
+      showSyncNotice(noticeMsg, 15000, { tone: "warning" }); // 提示持续 15 秒 / Duration of 15 seconds
       SyncLogManager.getInstance().addLog('receive', typeSync, $('ui.status.case_conflict.log', { actualPath: matchedFile.path }), 'error', relativePath);
       return true;
     }

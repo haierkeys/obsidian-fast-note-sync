@@ -52,6 +52,16 @@ export interface SyncLog {
     progress?: number;
     message?: string;
     vault?: string;
+    clientName?: string;
+}
+
+// 外部跳转日志视图时携带的筛选条件（未提供的字段会重置为 all）
+// Filter request carried when jumping into the log view externally; omitted fields reset to "all"
+export interface LogFilterRequest {
+    category?: string;
+    behavior?: string;
+    type?: string;
+    onlyFailed?: boolean;
 }
 
 interface SyncSummaryStats {
@@ -88,6 +98,9 @@ export class SyncLogManager {
     // 底层改为 Map<id, SyncLog>，保序用 Map 天然的插入序，upsert 变为 O(1)（原 findIndex 为 O(n)）
     private logs: Map<string, SyncLog> = new Map();
     private readonly MAX_LOGS = 5000;
+    private isUnlimitedLogs(): boolean {
+        return !!this.plugin?.settings?.syncLogUnlimited;
+    }
     // 失败项独立上限：淘汰只清成功项，失败项在自己的上限内单独淘汰，不会被 5000 条总量挤掉
     // Failed entries get their own cap: eviction only reclaims success items; failed items are
     // only trimmed once they exceed their own cap, so they are never pushed out by the 5000 total.
@@ -102,6 +115,7 @@ export class SyncLogManager {
     // Set right before revealing the log view from the status bar; consumed once on mount to
     // switch the view's filter to "failed only"
     private pendingOnlyFailedFilter = false;
+    private pendingLogFilterRequest: LogFilterRequest | null = null;
     private listeners: Set<(logs: SyncLog[]) => void> = new Set();
     private plugin: FastSync | null = null;
     private logFilePath: string = "";
@@ -196,13 +210,12 @@ export class SyncLogManager {
                 this.onStatusTransition(undefined, 'error');
             }
 
-            if (this.logs.size > this.MAX_LOGS) {
-                // 淘汰最早插入的一条非失败记录（失败项不受总量上限淘汰，见 enforceFailedCap）
-                // Evict the oldest non-failed record (failed entries are exempt from the total
-                // cap eviction here, see enforceFailedCap)
-                this.evictOldestNonError();
+            if (!this.isUnlimitedLogs()) {
+                if (this.logs.size > this.MAX_LOGS) {
+                    this.evictOldestNonError();
+                }
+                this.enforceFailedCap();
             }
-            this.enforceFailedCap();
 
             // 新增记录时持久化到文件（除非是 pending 状态的进度条开头，这种通常之后会有 success）
             if (newLog.status !== 'pending' && !opts?.skipPersist) {
@@ -298,6 +311,21 @@ export class SyncLogManager {
         return value;
     }
 
+    /**
+     * 从累计统计胶囊跳转日志视图前调用，携带类别/行为筛选；日志视图挂载或已挂载时消费。
+     * Called before jumping to the log view from cumulative pills with category/behavior filters;
+     * consumed on mount or by an already-mounted view.
+     */
+    public requestLogFilterRequest(request: LogFilterRequest): void {
+        this.pendingLogFilterRequest = request;
+    }
+
+    public consumePendingLogFilterRequest(): LogFilterRequest | null {
+        const value = this.pendingLogFilterRequest;
+        this.pendingLogFilterRequest = null;
+        return value;
+    }
+
     public addLog(type: LogType, action: string, message?: string, status: LogStatus = 'success', path?: string, vault?: string, opts?: { skipPersist?: boolean }) {
         this.addOrUpdateLog({
             id: Math.random().toString(36).substring(2, 11),
@@ -370,7 +398,7 @@ export class SyncLogManager {
             // 高频数据流消息的成功路径跳过磁盘持久化；错误/pending 状态不受影响，仍照常持久化
             // Success path of high-frequency data-stream messages skips disk persistence;
             // error/pending states are unaffected and still persist as before
-            const skipPersist = HIGH_FREQUENCY_RECEIVE_ACTIONS.has(action) && targetStatus === 'success';
+            const skipPersist = !this.isUnlimitedLogs() && HIGH_FREQUENCY_RECEIVE_ACTIONS.has(action) && targetStatus === 'success';
             this.addOrUpdateLog({
                 id: sessionId,
                 type: 'receive',
@@ -384,7 +412,7 @@ export class SyncLogManager {
             // 没有 sessionId 的消息
             const status = (msgData.code !== undefined && (msgData.code === 0 || (msgData.code) > 200)) ? 'error' : 'success';
             const message = msgData.message || (msgData.code !== undefined ? formatErrorCodeMessage(msgData.code) : undefined);
-            const skipPersist = HIGH_FREQUENCY_RECEIVE_ACTIONS.has(action) && status === 'success';
+            const skipPersist = !this.isUnlimitedLogs() && HIGH_FREQUENCY_RECEIVE_ACTIONS.has(action) && status === 'success';
             this.addLog('receive', logAction, message, status, logPath, logVault, { skipPersist });
         }
     }
@@ -470,6 +498,23 @@ export class SyncLogManager {
         this.listeners.add(listener);
         listener(this.getLogs());
         return () => this.listeners.delete(listener);
+    }
+
+    /** 重命名成功后把日志中仍指向旧路径的记录迁移到新路径 */
+    public replaceLogPath(oldPath: string, newPath: string): number {
+        const from = oldPath.replace(/\\/g, "/").replace(/\/+$/, "");
+        const to = newPath.replace(/\\/g, "/").replace(/\/+$/, "");
+        if (!from || !to || from === to) return 0;
+        let changed = 0;
+        for (const [id, log] of this.logs) {
+            if (!log.path) continue;
+            const normalized = log.path.replace(/\\/g, "/").replace(/\/+$/, "");
+            if (normalized !== from) continue;
+            this.logs.set(id, { ...log, path: to });
+            changed++;
+        }
+        if (changed > 0) this.notify();
+        return changed;
     }
 
     private doNotify() {

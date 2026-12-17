@@ -284,7 +284,7 @@ export class VersionManager {
         await plugins.loadManifests();
         await plugins.enablePlugin(id);
 
-        showSyncNotice($("ui.version.upgrade_plugin_success"), 10000);
+        showSyncNotice($("ui.version.upgrade_plugin_success"), 10000, { tone: "success" });
     }
 
     /**
@@ -356,7 +356,7 @@ export class VersionManager {
                                 window.clearTimeout(timeoutId);
                                 // 4. 重连并完成
                                 void plugin.websocket.register();
-                                showSyncNotice($("ui.version.upgrade_success"));
+                                showSyncNotice($("ui.version.upgrade_success"), 2500, { tone: "success" });
                                 resolve();
                             } else {
                                 scheduleNextPoll();

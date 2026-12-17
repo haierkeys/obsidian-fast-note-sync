@@ -162,7 +162,7 @@ export class ShareModal extends Modal {
                 this.loading = false;
                 if (res) {
                     this.shareData = res;
-                    showSyncNotice($("ui.share.success"));
+                    showSyncNotice($("ui.share.success"), 2500, { tone: "success" });
                     void this.plugin.shareIndicatorManager?.addSharedPath(this.path);
                 }
                 this.render();
@@ -201,7 +201,7 @@ export class ShareModal extends Modal {
         linkCopyBtn.buttonEl.addClass("fns-input-action-btn");
         linkCopyBtn.onClick(() => {
             void navigator.clipboard.writeText(shareUrl);
-            showSyncNotice($("ui.share.copy_success"));
+            showSyncNotice($("ui.share.copy_success"), 2500, { tone: "success" });
         });
 
         const externalBtn = new ButtonComponent(linkActionGroup)
@@ -263,7 +263,7 @@ export class ShareModal extends Modal {
             const success = await this.plugin.api.updateSharePassword(this.path, this.passwordValue, expireAt);
             this.loading = false;
             if (success) {
-                showSyncNotice($("ui.common.saveSuccess"));
+                showSyncNotice($("ui.common.saveSuccess"), 2500, { tone: "success" });
                 this.shareData!.isPassword = !!this.passwordValue;
                 this.shareData!.expiresAt = expireAt > 0 ? new Date(expireAt * 1000).toISOString() : undefined;
                 this.isPasswordDirty = false;
@@ -279,7 +279,7 @@ export class ShareModal extends Modal {
 
         savePwdBtn.onClick(async () => {
             if (!this.isPasswordDirty && !this.isExpireDirty) {
-                showSyncNotice($("ui.common.noChange"));
+                showSyncNotice($("ui.common.noChange"), 2500, { tone: "info" });
                 return;
             }
             // 单独修改有效期且未触碰密码框时，服务端会以空密码覆盖现有密码，需先提示确认
@@ -352,7 +352,7 @@ export class ShareModal extends Modal {
             shortCopyBtn.buttonEl.addClass("fns-input-action-btn");
             shortCopyBtn.onClick(() => {
                 void navigator.clipboard.writeText(this.shareData!.shortLink!);
-                showSyncNotice($("ui.share.copy_success"));
+                showSyncNotice($("ui.share.copy_success"), 2500, { tone: "success" });
             });
             
             const refreshBtn = new ButtonComponent(shortActionGroup)
@@ -416,7 +416,7 @@ export class ShareModal extends Modal {
                     this.passwordValue = "";
                     this.isPasswordVisible = false;
                     this.isPasswordDirty = false;
-                    showSyncNotice($("ui.share.cancel_success"));
+                    showSyncNotice($("ui.share.cancel_success"), 2500, { tone: "success" });
                     void this.plugin.shareIndicatorManager?.removeSharedPath(this.path);
                 }
                 this.render();

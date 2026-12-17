@@ -1,12 +1,19 @@
-import { ItemView, WorkspaceLeaf, moment, setIcon, Platform, MenuItem, Menu, TFile, Notice, FileView, normalizePath } from "obsidian";
+import { eventIcon, oneWayLabel } from "../lib/ui/sync_labels";
+import { ItemView, WorkspaceLeaf, moment, Platform, MenuItem, Menu, TFile, FileView, normalizePath } from "obsidian";
 import { createRoot, Root } from "react-dom/client";
 import * as React from "react";
 
 const safeMoment = moment as unknown as (inp?: unknown) => { format(format: string): string };
 
-import { SyncLogManager, SyncLog } from "../lib/sync/sync_log_manager";
-import { MenuItemWithInternal } from "../lib/utils/types";
-import { $ } from "../i18n/lang";
+import { SyncLogManager, SyncLog, type LogFilterRequest } from "../lib/sync/sync_log_manager";
+import { MenuItemWithDom, MenuItemWithInternal } from "../lib/utils/types";
+import { logRows } from "../lib/ui/log_rows";
+import { $, logActionLabel } from "../i18n/lang";
+import { LucideIcon } from "./note-history/lucide-icon";
+import { NoteHistoryModal } from "./note-history/history-modal";
+import { ConfirmModal } from "./confirm-modal";
+import { FixRenameModal } from "./fix-rename-modal";
+import { dumpError, needsPortableFileNameFix, showSyncNotice } from "../lib/utils/helpers";
 import FastSync from "../main";
 
 
@@ -34,6 +41,10 @@ export class SyncLogView extends ItemView {
     }
 
     async onOpen() {
+        if (this.root) {
+            this.root.unmount();
+            this.root = null;
+        }
         this.root = createRoot(this.containerEl.children[1]);
         this.root.render(
             <SyncLogComponent plugin={this.plugin} />
@@ -43,28 +54,168 @@ export class SyncLogView extends ItemView {
     async onClose() {
         if (this.root) {
             this.root.unmount();
+            this.root = null;
         }
     }
 }
 
-const ObsidianIcon = ({ icon, className, style }: { icon: string, className?: string, style?: React.CSSProperties }) => {
-    const ref = React.useRef<HTMLSpanElement>(null);
-    React.useEffect(() => {
-        if (ref.current) {
-            ref.current.empty();
-            setIcon(ref.current, icon);
-        }
-    }, [icon]);
-    return <span ref={ref} className={className} style={{ display: 'flex', alignItems: 'center', ...style }} />;
-};
-
 interface SyncSummaryStats {
+    direction?: "push" | "pull";
     syncType?: string;
     hasChanges?: boolean;
+    foldersDeleted?: number;
     note?: { upload: number; modify: number; delete: number };
     file?: { upload: number; modify: number; delete: number };
     config?: { upload: number; modify: number; delete: number };
 }
+
+type LogBehavior = "upload" | "download" | "delete" | "rename" | "conflict";
+
+const CATEGORY_ICONS: Record<string, string> = {
+    note: "notebook-text",
+    attachment: "paperclip",
+    folder: "folder",
+    config: "file-cog",
+    other: "circle-ellipsis",
+};
+const TYPE_ICONS: Record<string, string> = {
+    send: "send",
+    receive: "inbox",
+};
+
+/**
+ * 将同步日志归类为行为（上传 / 下载 / 删除 / 重命名 / 冲突）
+ * Classify a sync log into an action behavior (upload/download/delete/rename/conflict)
+ */
+function getLogBehavior(log: SyncLog): LogBehavior | "other" {
+    const action = log.action;
+    if (/Conflict/i.test(action)) return "conflict";
+    if (/Delete|Clear/i.test(action)) return "delete";
+    if (/Rename/i.test(action)) return "rename";
+    if (/Upload|NeedPush|RePush/i.test(action)) return "upload";
+    if (/Download/i.test(action)) return "download";
+    if (/Sync(?:Modify|Mtime|Update)/i.test(action)) return "download";
+    if (/Modify|Update|Mtime/i.test(action)) {
+        if (log.type === "receive" && !/Ack$/i.test(action)) return "download";
+        return "upload";
+    }
+    if (log.type === "send") return "upload";
+    if (log.type === "receive") return "download";
+    return "other";
+}
+
+function TimelineMarker({ log }: { log: SyncLog }) {
+    return <span className="fns-timeline-marker" aria-hidden="true"><LucideIcon icon={eventIcon(log)} size={14} /></span>;
+}
+
+function LogActionIcon({ log }: { log: SyncLog }) {
+    return <span className={`fns-log-action-icon fns-log-action-icon-${log.category}`} aria-hidden="true">
+        <LucideIcon icon={CATEGORY_ICONS[log.category] ?? "file-text"} size={14} />
+    </span>;
+}
+
+/**
+ * 日志卡片底部的文件操作（历史版本 / 放回收站）
+ * File actions at the bottom-left of each log card (version history / move to trash)
+ */
+const LogFileFooter = ({ log, plugin }: { log: SyncLog; plugin: FastSync }) => {
+    const isFileLog = !!log.path && ["note", "attachment", "config"].includes(log.category);
+    if (!isFileLog) return null;
+
+    const path = normalizePath(log.path || "");
+    const isMarkdown = path.toLowerCase().endsWith(".md");
+    const isDeleteAction = log.action.toLowerCase().includes("delete");
+    const canHistory = isMarkdown && log.category === "note";
+    const canTrash = log.category === "note" || log.category === "attachment";
+    const canRename = (log.category === "note" || log.category === "attachment") && !isDeleteAction;
+    const needsFixRename = canRename && needsPortableFileNameFix(path);
+
+    const openHistory = (event: React.MouseEvent) => {
+        event.stopPropagation();
+        if (!isMarkdown) {
+            showSyncNotice($("ui.history.md_only"), 2500, { tone: "info" });
+            return;
+        }
+        new NoteHistoryModal(plugin.app, plugin, path).open();
+    };
+
+    const moveToTrash = (event: React.MouseEvent) => {
+        event.stopPropagation();
+        const file = plugin.app.vault.getFileByPath(path);
+        if (!(file instanceof TFile)) {
+            showSyncNotice($("ui.log.file_not_found"), 2500, { tone: "warning" });
+            return;
+        }
+        new ConfirmModal(
+            plugin.app,
+            $("ui.log.action_trash"),
+            $("ui.log.trash_confirm_message", { path }),
+            () => {
+                void (async () => {
+                    try {
+                        await plugin.app.fileManager.trashFile(file);
+                        showSyncNotice($("ui.log.trash_success"), 2500, { tone: "success" });
+                    } catch (error) {
+                        dumpError("Failed to move file to trash from sync log:", error);
+                        showSyncNotice($("ui.log.trash_failed"), 2500, { tone: "error" });
+                    }
+                })();
+            },
+            $("ui.log.action_trash"),
+            $("ui.button.cancel")
+        ).open();
+    };
+
+    const openRename = (event: React.MouseEvent) => {
+        event.stopPropagation();
+        new FixRenameModal(
+            plugin,
+            path,
+            log.category as "note" | "attachment",
+            needsFixRename ? "fix" : "rename"
+        ).open();
+    };
+
+    return (
+        <div className="fns-sync-log-footer">
+            <div className="fns-sync-log-actions">
+                {canHistory && (
+                    <button
+                        type="button"
+                        className="fns-sync-log-action-btn"
+                        title={$("ui.log.action_history")}
+                        aria-label={$("ui.log.action_history")}
+                        onClick={openHistory}
+                    >
+                        <LucideIcon icon="history" size={12} />
+                    </button>
+                )}
+                {canRename && (
+                    <button
+                        type="button"
+                        className="fns-sync-log-action-btn"
+                        title={needsFixRename ? $("ui.log.action_rename_fix") : $("ui.log.action_rename")}
+                        aria-label={needsFixRename ? $("ui.log.action_rename_fix") : $("ui.log.action_rename")}
+                        onClick={openRename}
+                    >
+                        <LucideIcon icon={needsFixRename ? "wrench" : "pencil"} size={12} />
+                    </button>
+                )}
+                {canTrash && (
+                    <button
+                        type="button"
+                        className="fns-sync-log-action-btn is-danger"
+                        title={$("ui.log.action_trash")}
+                        aria-label={$("ui.log.action_trash")}
+                        onClick={moveToTrash}
+                    >
+                        <LucideIcon icon="trash-2" size={12} />
+                    </button>
+                )}
+            </div>
+        </div>
+    );
+};
 
 const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
     let stats: SyncSummaryStats | null = null;
@@ -100,17 +251,17 @@ const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
                     {counts.upload > 0 && (
                         <span 
                             className="fns-summary-badge badge-upload"
-                            title={`${$("ui.log.type_send")}: ${counts.upload}`}
+                            title={`${$("ui.log.upload")}: ${counts.upload}`}
                         >
-                            ↑{counts.upload}
+                            <LucideIcon icon="cloud-upload" size={12} />{counts.upload}
                         </span>
                     )}
                     {counts.modify > 0 && (
                         <span 
                             className="fns-summary-badge badge-modify"
-                            title={`${$("ui.log.type_receive")}: ${counts.modify}`}
+                            title={`${$("ui.log.download")}: ${counts.modify}`}
                         >
-                            ↓{counts.modify}
+                            <LucideIcon icon="cloud-download" size={12} />{counts.modify}
                         </span>
                     )}
                     {counts.delete > 0 && (
@@ -118,7 +269,7 @@ const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
                             className="fns-summary-badge badge-delete"
                             title={`${($("ui.history.deleted") || $("ui.button.delete"))}: ${counts.delete}`}
                         >
-                            ✗{counts.delete}
+                            <LucideIcon icon="trash-2" size={12} />{counts.delete}
                         </span>
                     )}
                 </div>
@@ -137,11 +288,11 @@ const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
             : ($("ui.log.summary.title_inc") || "同步完成 (增量)"));
 
     return (
-        <div className={`fns-sync-summary-card ${isCancelled ? 'is-cancelled-card' : ''} ${(!hasChanges || isCancelled) ? 'no-changes-card' : ''}`}>
+        <div data-log-id={log.id} className={`fns-sync-summary-card ${isCancelled ? 'is-cancelled-card' : ''} ${(!hasChanges || isCancelled) ? 'no-changes-card' : ''}`}>
             <div className={`fns-summary-header ${(hasChanges && !isCancelled) ? 'has-border' : ''}`}>
+                <TimelineMarker log={log} />
                 <div className="fns-summary-title">
-                    <ObsidianIcon icon={isCancelled ? "x-circle" : "check-circle-2"} />
-                    <span>{titleText}</span>
+                    <span>{stats.direction ? oneWayLabel(stats.direction, syncType === "incremental") + " · " + $(isCancelled ? "ui.status.cancelled" : "ui.status.completed") : titleText}</span>
                     {!hasChanges && !isCancelled && (
                         <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 'normal', marginLeft: '6px' }}>
                             ({$("ui.log.summary.no_changes") || "无内容变更"})
@@ -155,6 +306,7 @@ const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
             </div>
             {hasChanges && !isCancelled && (
                 <div className="fns-summary-rows">
+                    {!!stats.foldersDeleted && renderRow("dot-folder", $("ui.log.category_folder"), {upload:0, modify:0, delete:stats.foldersDeleted})}
                     {renderRow("dot-note", $("ui.log.category_note") || "笔记", note)}
                     {renderRow("dot-attachment", $("ui.log.category_attachment") || "附件", file)}
                     {renderRow("dot-config", $("ui.log.category_config") || "配置", config)}
@@ -183,10 +335,10 @@ const VaultScanningSummaryCard = ({ log }: { log: SyncLog }) => {
     const titleText = $(actionKey) || log.action;
 
     return (
-        <div className="fns-sync-summary-card">
+        <div data-log-id={log.id} className="fns-sync-summary-card">
             <div className="fns-summary-header has-border">
+                <TimelineMarker log={log} />
                 <div className="fns-summary-title">
-                    <ObsidianIcon icon="circle-chevron-right" />
                     <span>{titleText}</span>
                 </div>
                 <div className="fns-summary-meta">
@@ -236,7 +388,8 @@ interface SyncProgressPayload {
 
 const SyncProgressBanner = ({ plugin }: { plugin: FastSync }) => {
     const [progress, setProgress] = React.useState<SyncProgressState>({
-        pct: 0, detail: '', phase: 'idle', visible: false
+        pct: plugin.progressTracker.getOverallPct(), detail: plugin.progressTracker.getDetailText(),
+        phase: plugin.progressTracker.getPhase(), visible: plugin.isSyncing
     });
 
     React.useEffect(() => {
@@ -244,7 +397,7 @@ const SyncProgressBanner = ({ plugin }: { plugin: FastSync }) => {
 
         const handler = (data: SyncProgressPayload) => {
             if (hideTimer) window.clearTimeout(hideTimer);
-            setProgress({ ...data, visible: true });
+            setProgress({ ...data, visible: data.phase !== "idle" || data.pct === 100 });
 
             if (data.pct === 100) {
                 // Auto-hide 2s after completion / 完成后 2 秒自动隐藏
@@ -266,14 +419,19 @@ const SyncProgressBanner = ({ plugin }: { plugin: FastSync }) => {
 
     if (!progress.visible) return null;
 
-    const phaseIcon = progress.phase === 'hash' ? '\uD83D\uDD0D' : progress.phase === 'upload' ? '\u2191' : '\u2193';
     const isComplete = progress.pct === 100;
+    const upload = progress.phase === "upload";
+    const phaseIcon = isComplete ? "circle-check" : progress.phase === "hash" ? "scan-search" : upload ? "cloud-upload" : "cloud-download";
+    const label = isComplete ? "" : progress.phase === "hash"
+        ? $(plugin.currentSyncType === "incremental" ? "ui.status.stage_quick_search" : "ui.status.stage_full_search")
+        : $("ui.status.stage_syncing");
 
     return (
         <div className={`fns-mobile-progress-banner${isComplete ? ' is-complete' : ''}`}>
             <div className="fns-mobile-progress-header">
-                <span className="fns-mobile-progress-phase">{isComplete ? '\u2713' : phaseIcon}</span>
-                <div className="fns-mobile-progress-bar-wrap">
+                <LucideIcon icon={phaseIcon} className="fns-mobile-progress-phase" size={14} />
+                {label && <span className="fns-progress-label">{label}</span>}
+                <div className="fns-mobile-progress-bar-wrap" role="progressbar" aria-label={label} aria-valuenow={progress.pct} aria-valuemin={0} aria-valuemax={100}>
                     <div className="fns-mobile-progress-fill" style={{ width: `${progress.pct}%` }} />
                 </div>
                 <span className="fns-mobile-progress-pct">{progress.pct}%</span>
@@ -282,7 +440,19 @@ const SyncProgressBanner = ({ plugin }: { plugin: FastSync }) => {
     );
 };
 
-const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
+function rowTitle(log: SyncLog, developer: boolean) {
+    if (!developer) {
+        if (log.status === "error" && log.action.endsWith("Ack")) return $("ui.log.failed");
+        if (log.action === "FileUpload" || log.action === "FileDownload") {
+            if (log.status === "cancelled") return $("ui.log.cancelled");
+            if (log.status === "error") return $("ui.log.failed");
+            if (log.status === "success") return log.action === "FileUpload" ? $("ui.log.waiting") : $("ui.log.downloaded");
+        }
+    }
+    return logActionLabel(log.action, developer);
+}
+
+export const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
     const [logs, setLogs] = React.useState<SyncLog[]>([]);
 
     const handleConflictLogClick = async (log: SyncLog) => {
@@ -325,7 +495,7 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                 await leaf.openFile(file);
             }
         } else {
-            new Notice($("ui.log.file_not_found"));
+            showSyncNotice($("ui.log.file_not_found"), 2500, { tone: "warning" });
         }
     };
 
@@ -336,15 +506,28 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
         plugin.versionManager.hasNewVersion()
     );
     const [showUpgradeBadge, setShowUpgradeBadge] = React.useState<boolean>(plugin.settings.showUpgradeBadge);
+    const [unlimitedLogs, setUnlimitedLogs] = React.useState<boolean>(() => !!plugin.settings.syncLogUnlimited);
+    const toggleUnlimitedLogs = async () => {
+        plugin.settings.syncLogUnlimited = !plugin.settings.syncLogUnlimited;
+        setUnlimitedLogs(plugin.settings.syncLogUnlimited);
+        await plugin.saveSettings();
+    };
 
-    // 筛选与分页状态
-    const [categoryFilter, setCategoryFilter] = React.useState<string>('all');
-    const [typeFilter, setTypeFilter] = React.useState<string>('all');
+    // 筛选与分页状态；挂载时消费一次外部跳转携带的筛选条件（累计统计胶囊等）
+    // Filter and pagination state; consume external jump filters once on mount (cumulative pills etc.)
+    const initialFilterRef = React.useRef<LogFilterRequest | null | undefined>(undefined);
+    if (initialFilterRef.current === undefined) {
+        initialFilterRef.current = SyncLogManager.getInstance().consumePendingLogFilterRequest();
+    }
+    const initialFilter = initialFilterRef.current ?? null;
+    const [categoryFilter, setCategoryFilter] = React.useState<string>(initialFilter?.category ?? 'all');
+    const [behaviorFilter, setBehaviorFilter] = React.useState<string>(initialFilter?.behavior ?? 'all');
+    const [typeFilter, setTypeFilter] = React.useState<string>(initialFilter?.type ?? 'all');
     // "仅看失败"：懒初始化时消费一次 SyncLogManager 上挂起的标记（状态栏点红点跳转时设置）
     // "Failed only": lazily consume the pending flag set on SyncLogManager once (set when jumping
     // in from the status bar red dot)
     const [onlyFailed, setOnlyFailed] = React.useState<boolean>(
-        () => SyncLogManager.getInstance().consumePendingOnlyFailedFilter()
+        () => initialFilter?.onlyFailed ?? SyncLogManager.getInstance().consumePendingOnlyFailedFilter()
     );
     const [showMobileFilters, setShowMobileFilters] = React.useState<boolean>(false);
     const [currentPage, setCurrentPage] = React.useState<number>(1);
@@ -365,6 +548,27 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
         return () => {
             (plugin.app.workspace as unknown as { off: (name: string, cb: () => void) => void })
                 .off('fns:log-view-set-only-failed', handler);
+        };
+    }, [plugin]);
+
+    React.useEffect(() => {
+        // 累计统计胶囊等跳转：应用类别/上传下载筛选，未提供的字段重置为 all
+        // Cumulative pill jumps: apply category/direction filters; omitted fields reset to "all"
+        const applyFilterRequest = (request: LogFilterRequest) => {
+            setCategoryFilter(request.category ?? 'all');
+            setBehaviorFilter(request.behavior ?? 'all');
+            setTypeFilter(request.type ?? 'all');
+            setOnlyFailed(!!request.onlyFailed);
+        };
+        const pending = SyncLogManager.getInstance().consumePendingLogFilterRequest();
+        if (pending) applyFilterRequest(pending);
+        const ws = plugin.app.workspace as unknown as {
+            on: (name: string, cb: (request: LogFilterRequest) => void) => void;
+            off: (name: string, cb: (request: LogFilterRequest) => void) => void;
+        };
+        ws.on('fns:log-view-set-filters', applyFilterRequest);
+        return () => {
+            ws.off('fns:log-view-set-filters', applyFilterRequest);
         };
     }, [plugin]);
 
@@ -432,11 +636,12 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
         if (scrollRef.current) {
             scrollRef.current.scrollTop = 0; // 切换筛选/分页时回到顶部
         }
-    }, [currentPage, categoryFilter, typeFilter, onlyFailed]);
+    }, [currentPage, categoryFilter, behaviorFilter, typeFilter, onlyFailed]);
 
     // 筛选逻辑
+    const developer = false;
     const filteredLogs = React.useMemo(() => {
-        const list = logs.filter(log => {
+        const list = logRows(logs, developer).filter(log => {
             const matchVault = !log.vault || log.vault === plugin.settings.vault;
             if (!matchVault) return false;
 
@@ -447,8 +652,12 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                 return log.status === 'error';
             }
 
+            if (behaviorFilter !== 'all' && getLogBehavior(log) !== behaviorFilter) {
+                return false;
+            }
+
             if (log.category === 'summary') {
-                const showSummary = (categoryFilter === 'all' || categoryFilter === 'other') && typeFilter === 'all';
+                const showSummary = (categoryFilter === 'all' || categoryFilter === 'other') && typeFilter === 'all' && behaviorFilter === 'all';
                 if (!showSummary) return false;
             } else {
                 const matchCategory = categoryFilter === 'all' || log.category === categoryFilter;
@@ -458,16 +667,37 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
             return true;
         });
 
+        const getEffectiveTimestamp = (log: SyncLog) =>
+            log.category === 'summary' ? log.timestamp + 2000 : log.timestamp;
+
         return list.sort((a, b) => {
-            // 如果两个日志的时间差在 2 秒（2000ms）之内，且其中一个是同步完成小结卡片，则强制将小结卡片排在前面（即降序排序的最上方）
-            // If the time difference is within 2s and one of them is the sync summary card, force summary card to be sorted first
-            if (Math.abs(a.timestamp - b.timestamp) <= 2000) {
-                if (a.category === 'summary' && b.category !== 'summary') return -1;
-                if (b.category === 'summary' && a.category !== 'summary') return 1;
-            }
+            const diff = getEffectiveTimestamp(b) - getEffectiveTimestamp(a);
+            if (diff !== 0) return diff;
             return b.timestamp - a.timestamp;
         });
-    }, [logs, categoryFilter, typeFilter, onlyFailed, plugin.settings.vault]);
+    }, [logs, developer, categoryFilter, behaviorFilter, typeFilter, onlyFailed, plugin.settings.vault]);
+
+    const [query, setQuery] = React.useState("");
+    const [target, setTarget] = React.useState<string>();
+    const needle = query.trim().toLocaleLowerCase();
+    const matches = React.useMemo(() => {
+        if (!needle) return [];
+        const found: { id: string; index: number }[] = [];
+        filteredLogs.forEach((log, index) => {
+            const action = log.action === "SyncSummary" ? $("ui.status.completed") : rowTitle(log, developer);
+            const text = [log.path, log.clientName, log.message, action, log.status,
+                ...(developer ? [log.action, log.type, $(`ui.log.type_${log.type}`)] : []), safeMoment(log.timestamp).format("HH:mm:ss")].join(" ");
+            if (text.toLocaleLowerCase().includes(needle)) found.push({ id: log.id, index });
+        });
+        return found;
+    }, [filteredLogs, needle, developer]);
+    const cursor = Math.max(0, matches.findIndex(hit => hit.id === target));
+    const hit = matches[cursor];
+    const hitId = hit?.id;
+    const hitIndex = hit?.index;
+    const move = (step: number) => {
+        if (matches.length) setTarget(matches[(cursor + step + matches.length) % matches.length].id);
+    };
 
     // 分页逻辑
     const paginatedLogs = React.useMemo(() => {
@@ -480,11 +710,34 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
     // 当筛选条件改变时重置页码
     React.useEffect(() => {
         setCurrentPage(1);
-    }, [categoryFilter, typeFilter, onlyFailed]);
+    }, [categoryFilter, behaviorFilter, typeFilter, onlyFailed, developer]);
+
+    React.useEffect(() => {
+        if (hitIndex === undefined || !hitId) return;
+        if (target !== hitId) setTarget(hitId);
+        const page = Math.floor(hitIndex / pageSize) + 1;
+        if (page !== currentPage) {
+            setCurrentPage(page);
+            return;
+        }
+        const row = Array.from(scrollRef.current?.children ?? []).find(el => el.getAttribute("data-log-id") === hitId);
+        row?.classList.add("is-find-match");
+        row?.scrollIntoView({ block: "nearest" });
+        return () => row?.classList.remove("is-find-match");
+    }, [hitId, hitIndex, currentPage, target]);
 
     const clearLogs = () => {
-        void SyncLogManager.getInstance().clearLogs();
-        setCurrentPage(1);
+        new ConfirmModal(
+            plugin.app,
+            $("ui.log.clear"),
+            $("ui.log.clear_confirm_message"),
+            () => {
+                void SyncLogManager.getInstance().clearLogs();
+                setCurrentPage(1);
+            },
+            $("ui.log.clear"),
+            $("ui.button.cancel")
+        ).open();
     };
 
     const categories = [
@@ -496,11 +749,23 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
         { id: 'other', label: $("ui.log.category_other") },
     ];
 
-    const types = [
-        { id: 'all', label: $("ui.log.filter_all") },
-        { id: 'send', label: $("ui.log.type_send") },
-        { id: 'receive', label: $("ui.log.type_receive") },
+    const behaviors = [
+        { id: 'all', label: $("ui.log.behavior_all"), icon: 'list-filter' },
+        { id: 'upload', label: $("ui.log.behavior_upload"), icon: 'cloud-upload' },
+        { id: 'download', label: $("ui.log.behavior_download"), icon: 'cloud-download' },
+        { id: 'delete', label: $("ui.log.behavior_delete"), icon: 'trash-2' },
+        { id: 'rename', label: $("ui.log.behavior_rename"), icon: 'text-cursor-input' },
+        { id: 'conflict', label: $("ui.log.behavior_conflict"), icon: 'git-merge' },
     ];
+
+    const activeFilterCount =
+        (categoryFilter !== 'all' ? 1 : 0) +
+        (behaviorFilter !== 'all' ? 1 : 0) +
+        (typeFilter !== 'all' ? 1 : 0) +
+        (onlyFailed ? 1 : 0);
+    const filterLabel = activeFilterCount > 0
+        ? $("ui.log.filter_active", { count: activeFilterCount })
+        : $("ui.log.filter");
 
     const showFilterMenu = (e: React.MouseEvent) => {
         if (Platform.isMobile) {
@@ -525,33 +790,34 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                         .onClick(() => setCategoryFilter(cat.id));
                     
                     if (cat.id !== 'all') {
-                        subItem.setIcon(`fns-dot-${cat.id}`);
+                        subItem.setIcon(CATEGORY_ICONS[cat.id] ?? "file-text");
+                        const dom = (subItem as unknown as MenuItemWithDom).dom;
+                        dom?.classList.add(`fns-category-color-${cat.id}`);
                     }
                 });
             });
         });
 
-        // 类型筛选子菜单
+        // 行为筛选子菜单（上传 / 下载 / 删除 / 重命名 / 冲突）
         menu.addItem((item: MenuItem) => {
             const internalItem = item as MenuItemWithInternal;
-            internalItem.setTitle($("ui.log.filter_type"))
-                .setIcon("arrow-up-down")
-                .setSection("type");
-            
+            internalItem.setTitle($("ui.log.filter_behavior"))
+                .setIcon("activity")
+                .setSection("behavior");
+
             const subMenu = internalItem.setSubmenu();
-            types.forEach(t => {
+            behaviors.forEach(behavior => {
                 subMenu.addItem((subItem: MenuItem) => {
-                    subItem.setTitle(t.label)
-                        .setChecked(typeFilter === t.id)
-                        .onClick(() => setTypeFilter(t.id));
-                    
-                    if (t.id !== 'all') {
-                        subItem.setIcon(`fns-dot-${t.id}`);
-                    }
+                    subItem.setTitle(behavior.label)
+                        .setIcon(behavior.icon)
+                        .setChecked(behaviorFilter === behavior.id)
+                        .onClick(() => setBehaviorFilter(behavior.id));
                 });
             });
         });
 
+        menu.addItem(item => item.setTitle($("setting.debug.unlimited_logs")).setIcon("infinity")
+            .setChecked(!!plugin.settings.syncLogUnlimited).onClick(() => { void toggleUnlimitedLogs(); }));
         // "仅看失败"独立开关
         // "Failed only" standalone toggle
         menu.addSeparator();
@@ -568,6 +834,7 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                 .setIcon("rotate-ccw")
                 .onClick(() => {
                     setCategoryFilter('all');
+                    setBehaviorFilter('all');
                     setTypeFilter('all');
                     setOnlyFailed(false);
                 });
@@ -579,105 +846,142 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
     return (
         <div className="fns-sync-log-container">
             <div className="fns-sync-log-header">
-                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <LucideIcon icon="arrow-down-up" size={18} className="fns-sync-log-title-icon" />
                     <h3 style={{ margin: 0 }}>{$("ui.log.title")}</h3>
                     <div
                         className="connection-status-container clickable-icon fns-ribbon-container"
+                        role="button"
+                        tabIndex={0}
+                        aria-label={$("ui.menu.ribbon_title")}
                         onClick={(e) => plugin.menuManager.showRibbonMenu(e.nativeEvent)}
+                        onKeyDown={(e) => {
+                            if (e.key !== "Enter" && e.key !== " ") return;
+                            e.preventDefault();
+                            plugin.menuManager.showRibbonMenu();
+                        }}
                         style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}
                     >
-                        <ObsidianIcon 
+                        <LucideIcon
                             icon={isConnected ? "wifi" : "wifi-off"} 
                             className="connection-status-icon"
-                            style={{ color: isConnected ? '#4caf50' : '#f44336' }}
+                            style={{ color: isConnected ? 'var(--text-success)' : 'var(--text-error)' }}
                         />
                         {hasUpgrade && showUpgradeBadge && <span className="fns-ribbon-badge" style={{ display: 'block', top: '5px', right: '3px' }} />}
                     </div>
                 </div>
                 <div className="fns-sync-log-header-actions" style={{ display: 'flex', gap: '2px' }}>
                     <button
+                        type="button"
                         onClick={() => {
-                        (plugin.app as unknown as { setting: { open: () => void, openTabById: (id: string) => void } }).setting.open();
-                        (plugin.app as unknown as { setting: { open: () => void, openTabById: (id: string) => void } }).setting.openTabById(plugin.manifest.id);
-                    }}
+                            const appWithSetting = plugin.app as unknown as { setting?: { open: () => void; openTabById: (id: string) => void } };
+                            appWithSetting.setting?.open();
+                            appWithSetting.setting?.openTabById(plugin.manifest.id);
+                        }}
                         className="fns-sync-log-clear-btn clickable-icon"
                         title={$("ui.menu.settings")}
+                        aria-label={$("ui.menu.settings")}
                     >
-                        <ObsidianIcon icon="settings" />
+                        <LucideIcon icon="settings" />
                     </button>
                     <button
+                        type="button"
                         onClick={showFilterMenu}
-                        className={`fns-sync-log-clear-btn clickable-icon ${(showMobileFilters || onlyFailed) ? 'is-active' : ''}`}
-                        title={$("ui.log.filter")}
+                        className={`fns-sync-log-clear-btn clickable-icon ${(showMobileFilters || activeFilterCount > 0) ? 'is-active' : ''}`}
+                        title={filterLabel}
+                        aria-label={filterLabel}
+                        aria-expanded={Platform.isMobile ? showMobileFilters : undefined}
                     >
-                        <ObsidianIcon icon="filter" />
+                        <LucideIcon icon="filter" />
+                        {activeFilterCount > 0 && <span className="fns-sync-log-filter-count" aria-hidden="true">{activeFilterCount}</span>}
                     </button>
                     <button
+                        type="button"
                         onClick={clearLogs}
                         className="fns-sync-log-clear-btn clickable-icon"
                         title={$("ui.log.clear")}
+                        aria-label={$("ui.log.clear")}
                     >
-                        <ObsidianIcon icon="brush-cleaning" />
+                        <LucideIcon icon="brush-cleaning" />
                     </button>
                 </div>
             </div>
 
             {/* 移动端筛选面板 */}
             {Platform.isMobile && showMobileFilters && (
-                <div className="fns-sync-log-filter-panel">
-                    <div className="filter-group">
-                        <div className="filter-label">{$("ui.log.filter_category")}</div>
-                        <div className="filter-chips">
+                <div className="fns-sync-log-filter-panel" role="group" aria-label={$("ui.log.filter")}>
+                    <div className="fns-log-filter-group">
+                        <div className="fns-log-filter-label">{$("ui.log.filter_category")}</div>
+                        <div className="fns-log-filter-chips">
                             {categories.map(cat => (
-                                <div
+                                <button
                                     key={cat.id}
-                                    className={`filter-chip ${categoryFilter === cat.id ? 'is-active' : ''}`}
+                                    type="button"
+                                    className={`fns-log-filter-chip ${categoryFilter === cat.id ? 'is-active' : ''}`}
+                                    aria-pressed={categoryFilter === cat.id}
                                     onClick={() => setCategoryFilter(cat.id)}
                                 >
-                                    {cat.id !== 'all' && <span className={`fns-dot-${cat.id}`} style={{ marginRight: '6px' }} />}
+                                    {cat.id !== 'all' && <LucideIcon icon={CATEGORY_ICONS[cat.id] ?? "file-text"} size={15} className={`fns-category-icon fns-category-color-${cat.id}`} />}
                                     {cat.label}
-                                </div>
+                                </button>
                             ))}
                         </div>
                     </div>
-                    <div className="filter-group">
-                        <div className="filter-label">{$("ui.log.filter_type")}</div>
-                        <div className="filter-chips">
-                            {types.map(t => (
-                                <div
-                                    key={t.id}
-                                    className={`filter-chip ${typeFilter === t.id ? 'is-active' : ''}`}
-                                    onClick={() => setTypeFilter(t.id)}
+                    <div className="fns-log-filter-group">
+                        <div className="fns-log-filter-label">{$("ui.log.filter_behavior")}</div>
+                        <div className="fns-log-filter-chips">
+                            {behaviors.map(behavior => (
+                                <button
+                                    key={behavior.id}
+                                    type="button"
+                                    title={behavior.label}
+                                    aria-label={behavior.label}
+                                    className={`fns-log-filter-chip fns-log-filter-icon-chip ${behaviorFilter === behavior.id ? 'is-active' : ''}`}
+                                    aria-pressed={behaviorFilter === behavior.id}
+                                    onClick={() => setBehaviorFilter(behavior.id)}
                                 >
-                                    {t.id !== 'all' && <span className={`fns-dot-${t.id}`} style={{ marginRight: '6px' }} />}
-                                    {t.label}
-                                </div>
+                                    <LucideIcon icon={behavior.icon} size={15} />
+                                    {behavior.label}
+                                </button>
                             ))}
                         </div>
                     </div>
-                    <div className="filter-group">
-                        <div className="filter-chips">
-                            <div
-                                className={`filter-chip ${onlyFailed ? 'is-active' : ''}`}
+                    <div className="fns-log-filter-group">
+                        <div className="fns-log-filter-chips">
+                            <button
+                                type="button"
+                                className={`fns-log-filter-chip ${unlimitedLogs ? 'is-active' : ''}`}
+                                aria-pressed={unlimitedLogs}
+                                onClick={() => { void toggleUnlimitedLogs(); }}
+                            >
+                                {$("setting.debug.unlimited_logs")}
+                            </button>
+                            <button
+                                type="button"
+                                className={`fns-log-filter-chip ${onlyFailed ? 'is-active' : ''}`}
+                                aria-pressed={onlyFailed}
                                 onClick={() => setOnlyFailed(prev => !prev)}
                             >
                                 {$("ui.log.filter_only_failed")}
-                            </div>
+                            </button>
                         </div>
                     </div>
-                    <div className="filter-footer">
+                    <div className="fns-log-filter-footer">
                         <button
-                            className="filter-reset-btn"
+                            type="button"
+                            className="fns-log-filter-reset-btn"
                             onClick={() => {
                                 setCategoryFilter('all');
+                                setBehaviorFilter('all');
                                 setTypeFilter('all');
                                 setOnlyFailed(false);
                             }}
                         >
                             {$("ui.button.reset")}
                         </button>
-                        <button 
-                            className="filter-close-btn"
+                        <button
+                            type="button"
+                            className="fns-log-filter-close-btn"
                             onClick={() => setShowMobileFilters(false)}
                         >
                             {$("ui.button.collapse")}
@@ -686,9 +990,27 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                 </div>
             )}
 
+            <div className="fns-log-find">
+                <LucideIcon icon="search" size={14} />
+                <input type="search" placeholder={$("ui.tools.find")} aria-label={$("ui.tools.find")}
+                    value={query} onChange={e => { setQuery(e.currentTarget.value); setTarget(undefined); }}
+                    onKeyDown={e => {
+                        if (e.nativeEvent.isComposing) return;
+                        if (e.key === "Enter") { e.preventDefault(); move(e.shiftKey ? -1 : 1); }
+                        if (e.key === "Escape") { e.stopPropagation(); setQuery(""); }
+                    }} />
+                {needle && <span role="status">{hit ? cursor + 1 : 0}/{matches.length}</span>}
+                {([-1, 1] as const).map(step => (
+                    <button key={step} className="clickable-icon" disabled={!hit}
+                        aria-label={step < 0 ? $("ui.tools.prev") : $("ui.tools.next")} onClick={() => move(step)}>
+                        <LucideIcon icon={step < 0 ? "chevron-up" : "chevron-down"} />
+                    </button>
+                ))}
+            </div>
+            <SyncProgressBanner plugin={plugin} />
             <div className="fns-sync-log-list" ref={scrollRef}>
                 {paginatedLogs.length === 0 ? (
-                    <div className="fns-sync-log-empty">{$("ui.log.empty")}</div>
+                    <div className="fns-sync-log-empty" role="status">{$("ui.log.empty")}</div>
                 ) : (
                     paginatedLogs.map((log) => {
                         // 如果是同步小结卡片，则就地以卡片形式渲染，使其随时间线滚动
@@ -708,6 +1030,21 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                         const isCopyable = isDeleteType || isConfigType;
                         const isNoteOrAttachment = ['note', 'attachment'].includes(log.category);
                         const isOpenable = isNoteOrAttachment && !isDeleteType;
+                        const isPathClickable = isNoteOrAttachment || isCopyable;
+                        const activatePath = () => {
+                            if (!log.path) return;
+                            if (isCopyable) {
+                                void navigator.clipboard.writeText(log.path)
+                                    .then(() => {
+                                        showSyncNotice($("ui.log.path_copied"), 2500, { tone: "success" });
+                                    })
+                                    .catch((err) => {
+                                        console.error("Failed to copy log path:", err);
+                                    });
+                            } else {
+                                void handlePathClick(log.path, log.category);
+                            }
+                        };
 
                         // 如果是 NoteManualMergeConflict 类型的日志，显示特别样式并支持点击解决
                         if (log.action === 'NoteManualMergeConflict') {
@@ -724,21 +1061,25 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                             }
                             
                             return (
-                                <div key={log.id} className="fns-sync-log-item fns-sync-log-category-note fns-sync-log-status-error fns-sync-log-type-receive">
+                                <div key={log.id} data-log-id={log.id} className="fns-sync-log-item fns-sync-log-category-note fns-sync-log-status-error fns-sync-log-type-receive">
                                     <div className="fns-sync-log-item-header">
+                                        <TimelineMarker log={log} />
                                         <span className="fns-sync-log-time">{safeMoment(log.timestamp).format("HH:mm:ss")}</span>
                                         <span className="fns-sync-log-action" style={{ color: 'var(--text-error)', fontWeight: 'bold' }}>
-                                            {$("ui.log.action.NoteManualMergeConflict") || "手动合并冲突"}
+                                            <LogActionIcon log={log} />
+                                            <span className="fns-sync-log-action-text">{rowTitle(log, developer) || "手动合并冲突"}</span>
                                         </span>
-                                        <span className="fns-sync-log-type-tag">
-                                            <svg viewBox="0 0 24 24" width="10" height="10" stroke="currentColor" strokeWidth="3" fill="none" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12l7 7 7-7" /></svg>
+                                        {developer && <span className="fns-sync-log-type-tag">
+                                            <LucideIcon icon="inbox" size={12} />
                                             {$("ui.log.type_receive")}
-                                        </span>
+                                        </span>}
                                         <div className="fns-sync-log-header-right">
-                                            <span 
-                                                className="fns-sync-log-status-tag status-error clickable" 
-                                                style={{ 
-                                                    background: 'var(--text-error)', 
+                                            <span
+                                                className="fns-sync-log-status-tag status-error clickable"
+                                                role="button"
+                                                tabIndex={0}
+                                                style={{
+                                                    background: 'var(--text-error)',
                                                     color: 'var(--text-on-accent)',
                                                     padding: '2px 8px',
                                                     borderRadius: '4px',
@@ -746,72 +1087,93 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                                                     cursor: 'pointer'
                                                 }}
                                                 onClick={() => { void handleConflictLogClick(log); }}
+                                                onKeyDown={(e) => {
+                                                    if (e.key !== "Enter" && e.key !== " ") return;
+                                                    e.preventDefault();
+                                                    void handleConflictLogClick(log);
+                                                }}
                                             >
                                                 {$("ui.conflict.menu_item") || "解决冲突"}
                                             </span>
                                         </div>
                                     </div>
                                     {log.path && (
-                                        <div 
+                                        <div
                                             className="fns-sync-log-path is-clickable"
+                                            role="button"
+                                            tabIndex={0}
                                             onClick={() => { void handleConflictLogClick(log); }}
+                                            onKeyDown={(e) => {
+                                                if (e.key !== "Enter" && e.key !== " ") return;
+                                                e.preventDefault();
+                                                void handleConflictLogClick(log);
+                                            }}
                                         >
                                             <span style={{ wordBreak: 'break-all', flex: 1, fontWeight: 'bold' }}>{log.path}</span>
-                                            <ObsidianIcon icon="external-link" className="fns-path-open-icon" />
+                                            <LucideIcon icon="external-link" className="fns-path-open-icon" />
                                         </div>
                                     )}
                                     <div className="fns-sync-log-message" style={{ color: 'var(--text-muted)' }}>
                                         {displayMessage}
                                     </div>
+                                    <LogFileFooter log={log} plugin={plugin} />
                                 </div>
                             );
                         }
 
                         return (
-                            <div key={log.id} className={`fns-sync-log-item fns-sync-log-category-${log.category} fns-sync-log-status-${log.status} fns-sync-log-type-${log.type}`}>
+                            <div key={log.id} data-log-id={log.id} className={`fns-sync-log-item fns-sync-log-category-${log.category} fns-sync-log-status-${log.status} fns-sync-log-type-${log.type}`}>
                                 <div className="fns-sync-log-item-header">
+                                    <TimelineMarker log={log} />
                                     <span className="fns-sync-log-time">{safeMoment(log.timestamp).format("HH:mm:ss")}</span>
-                                    <span className="fns-sync-log-action">{$(`ui.log.action.${log.action}` as Parameters<typeof $>[0])}</span>
-                                    <span className="fns-sync-log-type-tag">
+                                    <span className="fns-sync-log-action">
+                                        <LogActionIcon log={log} />
+                                        <span className="fns-sync-log-action-text">{rowTitle(log, developer)}</span>
+                                    </span>
+                                    {developer && <span className="fns-sync-log-type-tag">
                                         {log.type === 'send' ? (
-                                            <svg viewBox="0 0 24 24" width="10" height="10" stroke="currentColor" strokeWidth="3" fill="none" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
+                                            <LucideIcon icon="send" size={12} />
                                         ) : log.type === 'receive' ? (
-                                            <svg viewBox="0 0 24 24" width="10" height="10" stroke="currentColor" strokeWidth="3" fill="none" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12l7 7 7-7" /></svg>
+                                            <LucideIcon icon="inbox" size={12} />
                                         ) : null}
                                         {$(`ui.log.type_${log.type}`)}
-                                    </span>
+                                    </span>}
                                     <div className="fns-sync-log-header-right">
-                                        {log.progress !== undefined && (log.status === 'pending' || (log.status === 'success' && log.progress === 100)) && (
+                                        {log.progress !== undefined && (log.status === 'pending' || (developer && log.status === 'success' && log.progress === 100)) && (
                                             <span className="fns-sync-log-progress-percentage">{log.progress}%</span>
                                         )}
-                                        <span className={`fns-sync-log-status-tag status-${log.status}`}>
-                                            {log.status === 'success' ? '✓' : log.status === 'error' ? '✗' : '...'}
-                                        </span>
+                                        {(log.status === "error" || log.status === "cancelled") && (
+                                            <span className={`fns-sync-log-status-tag status-${log.status}`}>
+                                                <LucideIcon icon={log.status === "error" ? "circle-alert" : "circle-x"} size={14} />
+                                            </span>
+                                        )}
                                     </div>
                                 </div>
                                 {log.path && (
-                                    <div 
-                                        className={`fns-sync-log-path ${(['note', 'attachment'].includes(log.category) || isCopyable) ? 'is-clickable' : ''}`}
-                                        onClick={() => {
-                                            if (!log.path) return;
-                                            if (isCopyable) {
-                                                void navigator.clipboard.writeText(log.path);
-                                                new Notice($("ui.log.path_copied") || "File path copied");
-                                            } else {
-                                                void handlePathClick(log.path, log.category);
-                                            }
+                                    <div
+                                        className={`fns-sync-log-path ${isPathClickable ? 'is-clickable' : ''}`}
+                                        role={isPathClickable ? "button" : undefined}
+                                        tabIndex={isPathClickable ? 0 : undefined}
+                                        onClick={activatePath}
+                                        onKeyDown={(e) => {
+                                            if (!isPathClickable || (e.key !== "Enter" && e.key !== " ")) return;
+                                            e.preventDefault();
+                                            activatePath();
                                         }}
                                     >
                                         <span style={{ wordBreak: 'break-all', flex: 1 }}>{log.path}</span>
                                         {isCopyable && (
-                                            <ObsidianIcon icon="copy" className="fns-path-copy-icon" />
+                                            <LucideIcon icon="copy" className="fns-path-copy-icon" />
                                         )}
                                         {isOpenable && (
-                                            <ObsidianIcon icon="external-link" className="fns-path-open-icon" />
+                                            <LucideIcon icon="external-link" className="fns-path-open-icon" />
                                         )}
                                     </div>
                                 )}
-                                {log.message && !['成功', 'success'].includes(log.message.toLowerCase()) && <div className="fns-sync-log-message">{log.message}</div>}
+                                {log.message && !['成功', 'success'].includes(log.message.toLowerCase()) && <div className="fns-sync-log-message">
+                                    {log.action.startsWith("VaultScanning_") && log.status === "pending" && <LucideIcon icon="search" size={13} />}
+                                    {log.message}</div>}
+                                <LogFileFooter log={log} plugin={plugin} />
                             </div>
                         );
                     })
@@ -822,20 +1184,24 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
             {totalPages > 1 && (
                 <div className="fns-sync-log-pagination">
                     <button
-                        className="pagination-btn clickable-icon"
+                        type="button"
+                        className="pagination-btn clickable-icon" onClickCapture={() => setQuery("")}
                         disabled={currentPage === 1}
                         onClick={() => setCurrentPage(1)}
                         title={$("ui.history.page_first")}
+                        aria-label={$("ui.history.page_first")}
                     >
-                        <ObsidianIcon icon="chevrons-left" />
+                        <LucideIcon icon="chevrons-left" />
                     </button>
                     <button
-                        className="pagination-btn clickable-icon"
+                        type="button"
+                        className="pagination-btn clickable-icon" onClickCapture={() => setQuery("")}
                         disabled={currentPage === 1}
                         onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
                         title={$("ui.history.page_prev")}
+                        aria-label={$("ui.history.page_prev")}
                     >
-                        <ObsidianIcon icon="chevron-left" />
+                        <LucideIcon icon="chevron-left" />
                     </button>
                     <div className="pagination-info">
                         <span className="page-current">{currentPage}</span>
@@ -843,27 +1209,40 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                         <span className="page-total">{totalPages}</span>
                     </div>
                     <button
-                        className="pagination-btn clickable-icon"
+                        type="button"
+                        className="pagination-btn clickable-icon" onClickCapture={() => setQuery("")}
                         disabled={currentPage === totalPages}
                         onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
                         title={$("ui.history.page_next")}
+                        aria-label={$("ui.history.page_next")}
                     >
-                        <ObsidianIcon icon="chevron-right" />
+                        <LucideIcon icon="chevron-right" />
                     </button>
                     <button
-                        className="pagination-btn clickable-icon"
+                        type="button"
+                        className="pagination-btn clickable-icon" onClickCapture={() => setQuery("")}
                         disabled={currentPage === totalPages}
                         onClick={() => setCurrentPage(totalPages)}
                         title={$("ui.history.page_last")}
+                        aria-label={$("ui.history.page_last")}
                     >
-                        <ObsidianIcon icon="chevrons-right" />
+                        <LucideIcon icon="chevrons-right" />
                     </button>
                 </div>
             )}
 
             {/* 移动端同步进度横幅（仅移动端渲染，位于底部）*/}
-            {/* Mobile sync progress banner, only rendered on mobile, at the bottom */}
-            {Platform.isMobile && <SyncProgressBanner plugin={plugin} />}
+
         </div>
     );
 };
+
+/**
+ * 将同步日志 React 组件挂载到指定容器，供同步面板第二列复用
+ * Mount the sync log React component into a container for reuse in the dashboard's second column
+ */
+export function mountSyncLog(container: HTMLElement, plugin: FastSync): Root {
+    const root = createRoot(container);
+    root.render(<SyncLogComponent plugin={plugin} />);
+    return root;
+}

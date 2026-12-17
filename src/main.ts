@@ -14,7 +14,8 @@ import { RecycleBinModal } from "./views/recycle-bin-modal";
 import { FileCloudPreview } from "./lib/storage/file_cloud_preview";
 import { FileHashManager } from "./lib/storage/file_hash_manager";
 import { DebugLogManager } from "./lib/utils/debug_log_manager";
-import { SyncLogManager } from "./lib/sync/sync_log_manager";
+import { SyncLogManager, type LogFilterRequest } from "./lib/sync/sync_log_manager";
+import { installDashboard, Dashboard, DASHBOARD } from "./views/dashboard";
 import { DebugLogModal } from "./views/debug-log-modal";
 import { VersionManager } from "./lib/utils/version_manager";
 import { ConfigManager } from "./lib/sync/config_manager";
@@ -458,7 +459,7 @@ export default class FastSync extends Plugin {
                 this.wsSettingChange = true;
                 this.localStorageManager.clearSyncTime();
                 await this.saveSettings();
-                showSyncNotice($("ui.status.config_imported"), 5000);
+                showSyncNotice($("ui.status.config_imported"), 5000, { tone: "success" });
                 void this.reloadServices();
               })();
             },
@@ -495,6 +496,7 @@ export default class FastSync extends Plugin {
       // 1. 初始化统计和日志 (UI)
       void SyncLogManager.getInstance().init(this)
       this.registerView(SYNC_LOG_VIEW_TYPE, (leaf) => new SyncLogView(leaf, this))
+      this.registerView(DASHBOARD, (leaf) => new Dashboard(leaf, this))
 
       // 2. 注册命令
       this.addCommand({
@@ -516,6 +518,7 @@ export default class FastSync extends Plugin {
       // 3. 初始化 UI 管理器（ribbon 已在 onLayoutReady 之前创建，这里只完成其余初始化）
       // UI manager: ribbon was already created before onLayoutReady; finish the rest here
       this.menuManager.init()
+      installDashboard(this)
 
       // 注册 WebSocket 状态监听 (Register WebSocket status listener)
       this.websocket.addStatusListener((status: boolean) => this.updateRibbonIcon(status))
@@ -1000,10 +1003,25 @@ export default class FastSync extends Plugin {
 
   }
 
-  async activateLogView(onlyFailed?: boolean) {
+  async openDashboard() {
+    const workspace = this.app.workspace;
+    const existing = workspace.getLeavesOfType(DASHBOARD);
+    let leaf = existing.find(candidate => candidate.getRoot() === workspace.rootSplit);
+    if (!leaf) {
+      leaf = workspace.getLeaf("tab");
+      await leaf.setViewState({ type: DASHBOARD, active: true });
+    }
+    await workspace.revealLeaf(leaf);
+    for (const old of workspace.getLeavesOfType(DASHBOARD)) {
+      if (old.getRoot() === workspace.leftSplit || old.getRoot() === workspace.rightSplit) old.detach();
+    }
+  }
+
+  async activateLogView(onlyFailed?: boolean, filters?: LogFilterRequest) {
     const { workspace } = this.app;
     const rightSplit = workspace.rightSplit;
     const leaves = workspace.getLeavesOfType(SYNC_LOG_VIEW_TYPE);
+    const forceOpen = !!onlyFailed || !!filters;
 
     if (onlyFailed) {
       // 供尚未挂载的新日志视图在 onOpen 时消费一次；已挂载的视图则靠下方的 workspace 事件即时切换
@@ -1012,6 +1030,12 @@ export default class FastSync extends Plugin {
       SyncLogManager.getInstance().requestOnlyFailedFilter();
       workspace.trigger('fns:log-view-set-only-failed');
     }
+    if (filters) {
+      // 累计统计胶囊跳转：携带类别/上传下载筛选，并保证面板展开而不是被切换折叠
+      // Cumulative pill jump: carry category/direction filters and always reveal the panel
+      SyncLogManager.getInstance().requestLogFilterRequest(filters);
+      workspace.trigger('fns:log-view-set-filters', filters);
+    }
 
     if (leaves.length > 0) {
       const leaf = leaves[0];
@@ -1019,7 +1043,7 @@ export default class FastSync extends Plugin {
       // Check if the current log panel is fully visible: 1. Right sidebar is not collapsed 2. The log view's container element is shown in the DOM
       const isVisible = !rightSplit.collapsed && leaf.view.containerEl.isShown();
 
-      if (isVisible) {
+      if (isVisible && !forceOpen) {
         // 如果已经显示且处于活动状态，则折叠右侧栏以“隐藏”它，避免销毁视图保留 React 状态
         // If already visible and active, collapse the right sidebar to "hide" it, keeping React state without destroying the view
         rightSplit.collapse();

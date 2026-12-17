@@ -457,7 +457,7 @@ export const receiveConfigSyncEnd = async function (data: unknown, plugin: FastS
 
 export const receiveConfigSyncClear = async function (data: unknown, plugin: FastSync) {
     plugin.localStorageManager.setMetadata("lastConfigSyncTime", 0)
-    showSyncNotice($("ui.status.clear_success"))
+    showSyncNotice($("ui.status.clear_success"), 2500, { tone: "success" })
     plugin.configSyncTasks.completed++
 
     if (plugin.isWaitClearSync) {

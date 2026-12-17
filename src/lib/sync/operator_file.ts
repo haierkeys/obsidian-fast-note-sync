@@ -36,7 +36,7 @@ function notifyLargeFileSkipped(plugin: FastSync, path: string, size: number, me
     dump(`Large file skip notice suppressed (already shown): ${key}`)
     return
   }
-  showSyncNotice(message, 5000)
+  showSyncNotice(message, 5000, { tone: "warning" })
   sessionLargeFileNotified.add(key)
   // 重新赋值而非 push：settings 可能与 DEFAULT_SETTINGS 浅拷贝共享同一数组引用，原地 push 会污染默认值
   const next = [...shown, key]

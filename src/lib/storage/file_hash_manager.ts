@@ -149,7 +149,7 @@ export class FileHashManager {
   }
 
   private async buildFileHashMap(): Promise<void> {
-    const notice = showSyncNotice("正在初始化文件哈希映射...", 0);
+    const notice = showSyncNotice("正在初始化文件哈希映射...", 0, { tone: "info" });
 
     try {
       const files = this.plugin.app.vault.getFiles();
@@ -238,7 +238,7 @@ export class FileHashManager {
     } catch (error) {
       notice.hide();
       const msg = error instanceof Error ? error.message : String(error);
-      showSyncNotice(`文件哈希映射初始化失败: ${msg}`);
+      showSyncNotice(`文件哈希映射初始化失败: ${msg}`, 2500, { tone: "error" });
       dump("FileHashManager: 构建失败", error);
       throw error;
     }
@@ -401,7 +401,7 @@ export class FileHashManager {
     } catch (error) {
       dump("FileHashManager: 保存到 localStorage 失败", error);
       const msg = error instanceof Error ? error.message : String(error);
-      showSyncNotice(`保存文件哈希映射失败: ${msg}`);
+      showSyncNotice(`保存文件哈希映射失败: ${msg}`, 2500, { tone: "error" });
     }
 
     // 即使 localStorage 写入失败 (如配额)，镜像写入也照常进行

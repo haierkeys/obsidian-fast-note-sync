@@ -304,7 +304,7 @@ export class WebSocketManager {
 
     if (msgAction === WSAction.ClientReceiveAuth) {
       if (data.code <= 0 || data.code >= 300) {
-        showSyncNotice(formatAuthorizationError(data), 6000);
+        showSyncNotice(formatAuthorizationError(data), 6000, { tone: "error" });
         return;
       } else {
         this.client.isAuth = true;
@@ -394,7 +394,7 @@ export class WebSocketManager {
       } else {
         const errorMsg = data.message || "";
         const errorDetails = data.details ? " Details=" + data.details : "";
-        showSyncNotice("Service Error: Code=" + data.code + " Message=" + errorMsg + errorDetails);
+        showSyncNotice("Service Error: Code=" + data.code + " Message=" + errorMsg + errorDetails, 2500, { tone: "error" });
         
         // 如果错误数据里含有 sessionID 或 path，也进行释放和清理，防止同步卡死
         // If error payload contains sessionID or path, release slot and increment completed to prevent deadlock
@@ -515,7 +515,7 @@ export class WebSocketManager {
       while (!this.plugin.fileHashManager || !this.plugin.fileHashManager.isReady()) {
         if (Date.now() - startTime > maxWaitTime) {
           dump(`FileHashManager initialization timeout after ${maxWaitTime}ms`);
-          showSyncNotice("文件哈希管理器初始化超时,同步可能不稳定");
+          showSyncNotice("文件哈希管理器初始化超时,同步可能不稳定", 2500, { tone: "warning" });
           break;
         }
         await new Promise((resolve) => window.setTimeout(resolve, 100));
@@ -634,7 +634,7 @@ export class WebSocketManager {
     } else {
       if (typeof path === "string") {
         dump("Conflict detected:", { code: data.code, Path: path, message: data.message });
-        showSyncNotice($("ui.status.conflict", { path: path }), 10000);
+        showSyncNotice($("ui.status.conflict", { path: path }), 10000, { tone: "warning" });
       }
     }
   }
