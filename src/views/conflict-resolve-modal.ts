@@ -1,7 +1,7 @@
-import { App, Modal, setIcon, TFile, Platform, Notice } from "obsidian";
+import { App, Modal, setIcon, TFile, Platform } from "obsidian";
 import type FastSync from "../main";
 import { $ } from "../i18n/lang";
-import { hashContent, hashContentAsync, getPluginDir } from "../lib/utils/helpers";
+import { hashContent, hashContentAsync, getPluginDir, showSyncNotice } from "../lib/utils/helpers";
 
 /**
  * ConflictResolveModal provides a 3-column diff view for manual note conflict resolution.
@@ -540,7 +540,7 @@ export class ConflictResolveModal extends Modal {
     this.triggerFlashEffect();
 
     if (Platform.isMobile) {
-      new Notice($("ui.conflict.applied_line_notice") || "已追加此行到冲突解决版本");
+      showSyncNotice($("ui.conflict.applied_line_notice") || "已追加此行到冲突解决版本", 4000, { tone: "success" });
     }
   }
 

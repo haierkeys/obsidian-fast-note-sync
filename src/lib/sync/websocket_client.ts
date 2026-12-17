@@ -340,7 +340,7 @@ export class WebSocketClient {
 
       if (this.timeConnect === 16 && !this.hasNotifiedReconnectFailure) {
         this.hasNotifiedReconnectFailure = true;
-        showSyncNotice("同步连接持续失败，将继续在后台重试");
+        showSyncNotice("同步连接持续失败，将继续在后台重试", 2500, { tone: "warning" });
       }
 
       // Delay backoff: first 3 times 1s, then exponential growth up to 30 min

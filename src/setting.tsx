@@ -1,4 +1,4 @@
-import { App, PluginSettingTab, Setting, Platform, SearchComponent, MarkdownRenderer, Component, requestUrl, Modal, setIcon, Menu, Notice } from "obsidian";
+import { App, PluginSettingTab, Setting, Platform, SearchComponent, MarkdownRenderer, Component, requestUrl, Modal, setIcon, Menu } from "obsidian";
 import { createRoot, Root } from "react-dom/client";
 import { unzipSync } from "fflate";
 
@@ -807,11 +807,11 @@ export class SettingTab extends PluginSettingTab {
     debugButton.onclick = async () => {
       try {
         await navigator.clipboard.writeText(this.getDebugInfo())
-        showSyncNotice($("setting.support.debug_desc"))
+        showSyncNotice($("setting.support.debug_desc"), 2500, { tone: "info" })
       } catch (e) {
         console.error("[fast-note-sync] copy debug info failed:", e)
         // TODO(i18n): replace with localized key, e.g. $("setting.support.debug_copy_failed")
-        showSyncNotice("Failed to copy debug info.")
+        showSyncNotice("Failed to copy debug info.", 2500, { tone: "error" })
       }
     }
 
@@ -821,11 +821,11 @@ export class SettingTab extends PluginSettingTab {
       issueButton.onclick = async () => {
         try {
           await navigator.clipboard.writeText(this.getDebugInfo())
-          showSyncNotice($("setting.support.debug_desc"))
+          showSyncNotice($("setting.support.debug_desc"), 2500, { tone: "info" })
         } catch (e) {
           console.error("[fast-note-sync] copy debug info failed:", e)
           // TODO(i18n): replace with localized key, e.g. $("setting.support.debug_copy_failed")
-          showSyncNotice("Failed to copy debug info.")
+          showSyncNotice("Failed to copy debug info.", 2500, { tone: "error" })
         }
         new ConfirmModal(
           this.app,
@@ -869,7 +869,7 @@ export class SettingTab extends PluginSettingTab {
             void (async () => {
               await resetSettingSyncTime(this.plugin, true)
               await clearAllHashes(this.plugin)
-              showSyncNotice($("setting.debug.clear_cache_success"))
+              showSyncNotice($("setting.debug.clear_cache_success"), 2500, { tone: "success" })
             })()
           },
           $("ui.button.confirm"),
@@ -970,7 +970,7 @@ export class SettingTab extends PluginSettingTab {
               // 保存设置
               await this.plugin.saveAndReloadServices()
 
-              showSyncNotice($("setting.debug.reset_all_success"))
+              showSyncNotice($("setting.debug.reset_all_success"), 2500, { tone: "success" })
 
               // 重新渲染设置页面以展示变化
               this.refresh()
@@ -1105,7 +1105,7 @@ export class SettingTab extends PluginSettingTab {
     dump("[fast-note-sync] startVersionInstall called with input:", inputVersion);
     let latest = inputVersion.trim();
     if (!latest) {
-      showSyncNotice($("setting.debug.version_install_empty") || "请输入要安装的版本号");
+      showSyncNotice($("setting.debug.version_install_empty") || "请输入要安装的版本号", 2500, { tone: "warning" });
       dump("[fast-note-sync] version input is empty");
       return;
     }
@@ -1119,7 +1119,7 @@ export class SettingTab extends PluginSettingTab {
     // 2. 严格的 x.x.x 格式正则表达式校验 / Strict regex validation for x.x.x format
     const versionRegex = /^\d+\.\d+\.\d+$/;
     if (!versionRegex.test(latest)) {
-      showSyncNotice($("setting.debug.version_install_invalid") || "版本号格式错误，必须为 x.x.x 格式（例如: 2.0.12）");
+      showSyncNotice($("setting.debug.version_install_invalid") || "版本号格式错误，必须为 x.x.x 格式（例如: 2.0.12）", 2500, { tone: "warning" });
       dump("[fast-note-sync] version format check failed:", latest);
       return;
     }
@@ -1155,7 +1155,7 @@ export class SettingTab extends PluginSettingTab {
             }
 
             dump(`[fast-note-sync] preparing download. Source: ${source}, Tag: ${tag}, Zip: ${zipFileName}, Dir: ${pluginDir}, URL: ${url}`);
-            showSyncNotice($("ui.version.downloading_file", { file: zipFileName }) || `正在下载 ${zipFileName}...`);
+            showSyncNotice($("ui.version.downloading_file", { file: zipFileName }) || `正在下载 ${zipFileName}...`, 2500, { tone: "info" });
 
             // 3. 跨域下载 Zip 包 / Download zip with requestUrl to bypass CORS and gain speed
             dump("[fast-note-sync] initiating requestUrl request to:", url);
@@ -1169,7 +1169,7 @@ export class SettingTab extends PluginSettingTab {
               throw new Error(`Failed to download ${zipFileName}: ${response.status}`);
             }
 
-            showSyncNotice("下载成功，正在解密与提取文件...");
+            showSyncNotice("下载成功，正在解密与提取文件...", 2500, { tone: "success" });
             const arrayBuffer = response.arrayBuffer;
             dump("[fast-note-sync] arrayBuffer loaded. size in bytes:", arrayBuffer.byteLength);
 
@@ -1217,7 +1217,7 @@ export class SettingTab extends PluginSettingTab {
             dump("[fast-note-sync] all files successfully extracted and written to filesystem.");
 
             // 6. 热重载插件 / Hot reload plugin
-            showSyncNotice($("setting.debug.version_installing_notice") || "正在安装指定版本插件...");
+            showSyncNotice($("setting.debug.version_installing_notice") || "正在安装指定版本插件...", 2500, { tone: "info" });
             dump("[fast-note-sync] initiating plugin hot reload...");
 
             const app = this.app as AppWithInternal;
@@ -1239,11 +1239,11 @@ export class SettingTab extends PluginSettingTab {
             await plugins.enablePlugin(id);
 
             dump("[fast-note-sync] hot reload finished successfully.");
-            showSyncNotice($("setting.debug.version_install_success") || "插件安装并重载成功", 10000);
+            showSyncNotice($("setting.debug.version_install_success") || "插件安装并重载成功", 10000, { tone: "success" });
           } catch (e) {
             const errorMsg = e instanceof Error ? e.message : String(e);
             dumpError("[fast-note-sync] manual version install failed with error:", e);
-            showSyncNotice(($("setting.debug.version_install_fail") || "插件安装失败") + ": " + errorMsg);
+            showSyncNotice(($("setting.debug.version_install_fail") || "插件安装失败") + ": " + errorMsg, 2500, { tone: "error" });
           } finally {
             dump("[fast-note-sync] startVersionInstall execution completed. Restoring button state.");
             btn.disabled = false;
@@ -1408,7 +1408,7 @@ export class SettingTab extends PluginSettingTab {
             setFloatingActionValue("sync")
           }
           await this.plugin.saveSettings()
-          if (value) new Notice($("setting.general.floating_custom_action_notice"))
+          if (value) showSyncNotice($("setting.general.floating_custom_action_notice"), 5000, { tone: "info" })
         }))
     new Setting(set).setName($("setting.general.floating_action")).setDesc($("setting.general.floating_action_desc"))
       .addDropdown(dropdown => {
@@ -1510,7 +1510,7 @@ export class SettingTab extends PluginSettingTab {
           new VaultNameModal(this.app, this.plugin.settings.vault, async (newValue) => {
             await updateVaultName(this.plugin, newValue);
             text.setValue(newValue);
-            showSyncNotice($("setting.debug.clear_cache_success") || "Sync cache cleared successfully");
+            showSyncNotice($("setting.debug.clear_cache_success") || "Sync cache cleared successfully", 2500, { tone: "success" });
           }).open();
         };
       });
@@ -2176,7 +2176,7 @@ export class InputModal extends Modal {
     if (val) {
       this.onSubmit(val);
     } else {
-      showSyncNotice($("setting.debug.version_install_empty") || "请输入要安装的版本号");
+      showSyncNotice($("setting.debug.version_install_empty") || "请输入要安装的版本号", 2500, { tone: "warning" });
     }
   }
 
@@ -2249,7 +2249,7 @@ export class VaultNameModal extends Modal {
   private async submit() {
     const val = this.inputEl.value.trim();
     if (!val) {
-      showSyncNotice($("setting.remote.vault_name_empty") || "库名不能为空！");
+      showSyncNotice($("setting.remote.vault_name_empty") || "库名不能为空！", 2500, { tone: "warning" });
       return;
     }
     this.close();

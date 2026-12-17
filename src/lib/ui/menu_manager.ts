@@ -1,4 +1,4 @@
-import { Menu, MenuItem, setIcon, Platform, WorkspaceLeaf, normalizePath, Notice } from 'obsidian';
+import { Menu, MenuItem, setIcon, Platform, WorkspaceLeaf, normalizePath } from 'obsidian';
 
 import { startupSync, startupFullSync, resetSettingSyncTime, rebuildAllHashes, clearAllHashes, cancelSync } from '../sync/operator';
 import { AppWithInternal, MenuItemWithDom, MenuWithHide, MenuItemWithInternal } from "../utils/types";
@@ -101,7 +101,7 @@ export class MenuManager {
       if (activeFile && activeFile.extension === "md") {
         new NoteHistoryModal(this.plugin.app, this.plugin, activeFile.path).open();
       } else {
-        showSyncNotice($("ui.history.md_only"));
+        showSyncNotice($("ui.history.md_only"), 2500, { tone: "info" });
       }
     });
 
@@ -115,7 +115,7 @@ export class MenuManager {
       if (activeFile && activeFile.extension === "md") {
         new ShareModal(this.plugin.app, this.plugin, activeFile.path).open();
       } else {
-        showSyncNotice($("ui.history.md_only"));
+        showSyncNotice($("ui.history.md_only"), 2500, { tone: "info" });
       }
     });
 
@@ -171,7 +171,7 @@ export class MenuManager {
         void (async () => {
           await resetSettingSyncTime(this.plugin, true);
           await clearAllHashes(this.plugin);
-          showSyncNotice($("setting.debug.clear_cache_success"));
+          showSyncNotice($("setting.debug.clear_cache_success"), 2500, { tone: "success" });
         })();
       },
     });
@@ -523,7 +523,7 @@ export class MenuManager {
           .onClick(async () => {
             cancelSync(this.plugin);
             void this.plugin.websocket.unRegister(true);
-            showSyncNotice($("ui.menu.disable_sync_desc"));
+            showSyncNotice($("ui.menu.disable_sync_desc"), 2500, { tone: "info" });
           });
         (item as unknown as MenuItemWithDom).dom.setAttribute("aria-label", $("ui.menu.disable_sync_desc"));
       });
@@ -534,7 +534,7 @@ export class MenuManager {
           .setTitle($("ui.menu.enable_sync"))
           .onClick(async () => {
             void this.plugin.websocket.register();
-            showSyncNotice($("ui.menu.enable_sync_desc"));
+            showSyncNotice($("ui.menu.enable_sync_desc"), 2500, { tone: "info" });
           });
         (item as unknown as MenuItemWithDom).dom.setAttribute("aria-label", $("ui.menu.enable_sync_desc"));
       });
@@ -552,7 +552,7 @@ export class MenuManager {
           if (isRunningIncremental) {
             cancelSync(this.plugin);
           } else if (isBlockedByFull) {
-            showSyncNotice($("ui.menu.cancel_full_first"));
+            showSyncNotice($("ui.menu.cancel_full_first"), 2500, { tone: "info" });
           } else {
             void startupSync(this.plugin);
           }
@@ -584,7 +584,7 @@ export class MenuManager {
           if (isRunningFull) {
             cancelSync(this.plugin);
           } else if (isBlockedByIncremental) {
-            showSyncNotice($("ui.menu.cancel_default_first"));
+            showSyncNotice($("ui.menu.cancel_default_first"), 2500, { tone: "info" });
           } else {
             void startupFullSync(this.plugin);
           }
@@ -811,7 +811,7 @@ export class MenuManager {
   async openConflictResolverForPath(path: string) {
     const normalizedPath = normalizePath(path);
     if (!this.plugin.syncState.conflictedPaths.has(normalizedPath)) {
-      new Notice($("ui.conflict.resolved_notice") || "冲突已解决");
+      showSyncNotice($("ui.conflict.resolved_notice") || "冲突已解决", 2500, { tone: "success" });
       return;
     }
     const file = this.plugin.app.vault.getFileByPath(normalizedPath);

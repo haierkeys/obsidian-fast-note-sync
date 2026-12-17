@@ -154,20 +154,20 @@ export class FixRenameModal extends Modal {
                     if (errorMessage) {
                         const message = $("ui.log.rename_failed", { message: errorMessage });
                         setError(message);
-                        showSyncNotice(message);
+                        showSyncNotice(message, 2500, { tone: "error" });
                         return;
                     }
                 }
                 // 同步刷新日志中指向旧路径的记录（本地与远端重命名都需要）
                 // Refresh log rows that still reference the old path (needed for both local and remote renames)
                 SyncLogManager.getInstance().replaceLogPath(this.filePath, newPath);
-                showSyncNotice($("ui.log.rename_success"));
+                showSyncNotice($("ui.log.rename_success"), 2500, { tone: "success" });
                 this.close();
             } catch (e) {
                 const reason = e instanceof Error ? e.message : String(e);
                 const message = $("ui.log.rename_failed", { message: reason });
                 setError(message);
-                showSyncNotice(message);
+                showSyncNotice(message, 2500, { tone: "error" });
             } finally {
                 this.submitting = false;
                 cancelBtn.disabled = false;

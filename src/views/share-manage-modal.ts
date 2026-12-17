@@ -167,7 +167,7 @@ export class ShareManageModal extends Modal {
             .setTooltip($("ui.share.copy"))
             .onClick(() => {
                 void navigator.clipboard.writeText(shareUrl);
-                showSyncNotice($("ui.share.copy_success"));
+                showSyncNotice($("ui.share.copy_success"), 2500, { tone: "success" });
             });
 
         const editBtn = new ButtonComponent(rightDiv)
@@ -200,7 +200,7 @@ export class ShareManageModal extends Modal {
     private async cancelItem(item: ShareListItem) {
         const success = await this.api.cancelShare(item.notePath);
         if (success) {
-            showSyncNotice($("ui.share.cancel_success"));
+            showSyncNotice($("ui.share.cancel_success"), 2500, { tone: "success" });
             void this.plugin.shareIndicatorManager?.removeSharedPath(item.notePath);
             this.page = 1;
             await this.loadData();
@@ -234,7 +234,7 @@ export class ShareManageModal extends Modal {
             if (e instanceof Error && e.name === 'AbortError') {
                 return;
             }
-            showSyncNotice($("ui.history.load_failed"));
+            showSyncNotice($("ui.history.load_failed"), 2500, { tone: "error" });
             dumpError("Failed to load share list", e);
         } finally {
             if (!signal.aborted) {

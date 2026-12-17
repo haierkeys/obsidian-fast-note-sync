@@ -459,7 +459,7 @@ export default class FastSync extends Plugin {
                 this.wsSettingChange = true;
                 this.localStorageManager.clearSyncTime();
                 await this.saveSettings();
-                showSyncNotice($("ui.status.config_imported"), 5000);
+                showSyncNotice($("ui.status.config_imported"), 5000, { tone: "success" });
                 void this.reloadServices();
               })();
             },

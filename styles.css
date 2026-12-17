@@ -6810,3 +6810,19 @@ button.fns-tool-row-action:hover {
   flex: 1;
   min-width: 0;
 }
+
+.fns-notice-content.is-success .fns-notice-icon {
+  color: var(--text-success, var(--color-green));
+}
+
+.fns-notice-content.is-error .fns-notice-icon {
+  color: var(--text-error, var(--color-red));
+}
+
+.fns-notice-content.is-warning .fns-notice-icon {
+  color: var(--text-warning, var(--color-orange));
+}
+
+.fns-notice-content.is-info .fns-notice-icon {
+  color: var(--color-blue, var(--text-accent));
+}

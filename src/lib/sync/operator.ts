@@ -56,7 +56,7 @@ export const startupFullSync = async (plugin: FastSync) => {
 export const resetSettingSyncTime = async (plugin: FastSync, silent = false) => {
   plugin.localStorageManager.clearSyncTime();
   if (!silent) {
-    showSyncNotice($("setting.debug.clear_time_success"));
+    showSyncNotice($("setting.debug.clear_time_success"), 2500, { tone: "success" });
   }
 };
 
@@ -246,7 +246,7 @@ export function checkSyncCompletion(plugin: FastSync, intervalId?: number, syncS
       ? $("ui.status.completed_with_failures", { count: String(totalFailed) })
       : $("ui.status.completed");
     if (plugin.settings.isShowNotice) {
-      showSyncNotice(completionText);
+      showSyncNotice(completionText, 2500, { tone: totalFailed > 0 ? "warning" : "success" });
     }
     plugin.updateStatusBar(completionText);
 
@@ -605,7 +605,7 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
       // WebSocket is disconnected/in backoff, trigger immediate reconnect and auto-sync on connect
       plugin.syncState.pendingSyncType = isLoadLastTime ? 'incremental' : 'full';
       plugin.websocket.triggerReconnect();
-      showSyncNotice($("ui.menu.reconnecting"));
+      showSyncNotice($("ui.menu.reconnecting"), 2500, { tone: "warning" });
       plugin.syncState.activeSyncContext = null; // 早期退出，清空上下文 / Early return, reset the context
       return;
     }
@@ -686,7 +686,7 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
     }
 
     if (plugin.settings.isShowNotice && (plugin.settings.syncEnabled || plugin.settings.configSyncEnabled)) {
-      showSyncNotice($("ui.status.starting"));
+      showSyncNotice($("ui.status.starting"), 2500, { tone: "info" });
     }
     plugin.updateStatusBar($("ui.status.syncing"), 0, 1);
 

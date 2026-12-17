@@ -95,7 +95,7 @@ const AboutView = ({ plugin, type, closeModal }: { plugin: FastSync; type: 'plug
             if (isMounted.current) setUpgradeStatus("");
         } catch (e) {
             dumpError("Upgrade server error:", e);
-            showSyncNotice($("ui.version.upgrade_fail") + ": " + (e instanceof Error ? e.message : String(e)));
+            showSyncNotice($("ui.version.upgrade_fail") + ": " + (e instanceof Error ? e.message : String(e)), 2500, { tone: "error" });
         } finally {
             if (isMounted.current) setIsUpgrading(false);
         }
@@ -113,7 +113,7 @@ const AboutView = ({ plugin, type, closeModal }: { plugin: FastSync; type: 'plug
             }
         } catch (e) {
             dumpError("Upgrade plugin error:", e);
-            showSyncNotice($("ui.version.upgrade_fail") + ": " + (e instanceof Error ? e.message : String(e)));
+            showSyncNotice($("ui.version.upgrade_fail") + ": " + (e instanceof Error ? e.message : String(e)), 2500, { tone: "error" });
         } finally {
             if (isMounted.current) setIsUpgrading(false);
         }

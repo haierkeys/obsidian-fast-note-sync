@@ -408,7 +408,7 @@ export class FileCloudPreview {
       } catch (e) {
         dumpError("PDF Render Error", e);
         const errorMsg = e instanceof Error ? e.message : String(e);
-        showSyncNotice(`Error rendering PDF: ${errorMsg}`);
+        showSyncNotice(`Error rendering PDF: ${errorMsg}`, 2500, { tone: "error" });
       } finally {
         isRendering = false;
       }
