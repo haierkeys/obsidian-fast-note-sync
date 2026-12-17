@@ -372,6 +372,21 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
   };
   const remoteStats = statCard("remote", $("ui.tools.remoteStats"), "cloud");
   const localStats = statCard("local", $("ui.tools.localStats"), Platform.isMobile ? "smartphone" : "monitor");
+  const makePairValue = (node: HTMLElement) => {
+    node.addClass("is-pair");
+    const main = node.createSpan({ cls: "fns-vault-metric-main" });
+    const sub = node.createSpan({ cls: "fns-vault-metric-sub" });
+    return (syncable: string, actual: string) => {
+      if (main.textContent !== syncable) main.textContent = syncable;
+      const subText = $("ui.tools.syncableActualSub", { actual });
+      if (sub.textContent !== subText) sub.textContent = subText;
+    };
+  };
+  const localNotePair = makePairValue(localStats.notes);
+  const localFilePair = makePairValue(localStats.attachments);
+  const localSpacePair = makePairValue(localStats.space);
+  const statsHint = statsBoard.createDiv({ cls: "fns-vault-stats-hint", attr: { role: "note" } });
+  statsHint.hidden = true;
 
   const summary = el.createDiv("fns-popup-summary");
   const row = (icon: string, label: string) => {
@@ -415,16 +430,28 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
     text(percent, pct + "%");
     text(device.value, plugin.getClientName() || "—");
     const formatCount = (value: number) => Math.max(0, Number(value) || 0).toLocaleString();
-    const formatPair = (syncable: number, actual: number, format: (value: number) => string) =>
-      $("ui.tools.syncableActual", { syncable: format(syncable), actual: format(actual) });
     const remoteVault = statsSnapshot();
     text(remoteStats.notes, remoteVault ? formatCount(remoteVault.noteCount) : "—");
     text(remoteStats.attachments, remoteVault ? formatCount(remoteVault.fileCount) : "—");
     text(remoteStats.space, remoteVault ? formatFileSize(remoteVault.size) : "—");
     const local = localVaultStats(plugin);
-    text(localStats.notes, formatPair(local.syncNoteCount, local.noteCount, formatCount));
-    text(localStats.attachments, formatPair(local.syncFileCount, local.fileCount, formatCount));
-    text(localStats.space, formatPair(local.syncTotalSize, local.totalSize, formatFileSize));
+    localNotePair(formatCount(local.syncNoteCount), formatCount(local.noteCount));
+    localFilePair(formatCount(local.syncFileCount), formatCount(local.fileCount));
+    localSpacePair(formatFileSize(local.syncTotalSize), formatFileSize(local.totalSize));
+    // 远端包含已排除/已删除的历史文件时，在组件下方提示差异来源
+    // When remote keeps excluded/deleted leftovers, explain the gap below the component
+    const gapNotes = remoteVault ? Math.max(0, remoteVault.noteCount - local.syncNoteCount) : 0;
+    const gapFiles = remoteVault ? Math.max(0, remoteVault.fileCount - local.syncFileCount) : 0;
+    const gapSize = remoteVault ? Math.max(0, remoteVault.size - local.syncTotalSize) : 0;
+    const gapHint = remoteVault && (gapNotes > 0 || gapFiles > 0 || gapSize > 0)
+      ? $("ui.tools.remoteGapHint", {
+          notes: formatCount(gapNotes),
+          files: formatCount(gapFiles),
+          size: formatFileSize(gapSize),
+        })
+      : "";
+    text(statsHint, gapHint);
+    statsHint.hidden = !gapHint;
     const cumulative = cumulativeStats(plugin);
     for (const direction of ["total", "upload", "download"] as const) {
       const rowRef = cumulativeRows[direction];
