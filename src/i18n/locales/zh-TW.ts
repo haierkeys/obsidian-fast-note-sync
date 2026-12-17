@@ -8,6 +8,8 @@ export default {
   "ui.tools.none": "無",
   "ui.tools.na": "暫不可用",
   "ui.tools.syncableActual": "${syncable}(實際${actual})",
+  "ui.tools.syncableActualSub": "(實際${actual})",
+  "ui.tools.remoteGapHint": "遠端比本機可同步多 ${notes} 篇筆記、${files} 個附件（${size}），通常是已排除或已刪除的遠端歷史檔案",
   "ui.tools.cumulative": "累計",
   "ui.tools.cumulativeUpload": "累計上傳",
   "ui.tools.cumulativeDownload": "累計下載",

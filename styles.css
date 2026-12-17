@@ -6466,6 +6466,43 @@ button.fns-tool-row-action:hover {
   white-space: nowrap;
 }
 
+.fns-vault-metric-value.is-pair {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0;
+  min-width: 0;
+  overflow: visible;
+  line-height: 1.15;
+}
+
+.fns-vault-metric-main {
+  font-weight: 600;
+}
+
+.fns-vault-metric-sub {
+  max-width: 100%;
+  color: var(--text-muted);
+  font-size: 0.9em;
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: end;
+  white-space: nowrap;
+}
+
+.fns-vault-stats-hint {
+  grid-column: 1/-1;
+  margin-top: calc(-1 * var(--size-4-1));
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.fns-vault-stats-hint[hidden] {
+  display: none;
+}
+
 .fns-floating-popup .fns-vault-stats {
   gap: var(--size-2-2);
   margin: 0 var(--size-4-3) var(--size-4-3);
@@ -6486,10 +6523,18 @@ button.fns-tool-row-action:hover {
 }
 
 .fns-floating-popup .fns-vault-metric-value {
-  overflow: visible;
-  white-space: normal;
   line-height: 1.15;
   font-size: 9.5px;
+}
+
+.fns-floating-popup .fns-vault-metric-sub {
+  font-size: 8.5px;
+}
+
+.fns-floating-popup .fns-vault-stats-hint {
+  margin-top: calc(-1 * var(--size-4-1));
+  font-size: 9.5px;
+  line-height: 1.35;
 }
 
 /* ===== 批量处理笔记冲突 / Batch resolve note conflicts ===== */

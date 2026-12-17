@@ -8,6 +8,8 @@ export default {
   "ui.tools.none": "없음",
   "ui.tools.na": "사용 불가",
   "ui.tools.syncableActual": "${syncable}(실제${actual})",
+  "ui.tools.syncableActualSub": "(실제${actual})",
+  "ui.tools.remoteGapHint": "원격이 로컬 동기화 가능보다 노트 ${notes}개, 첨부 ${files}개(${size}) 더 많습니다(제외/삭제된 잔여 파일)",
   "ui.tools.cumulative": "누적",
   "ui.tools.cumulativeUpload": "누적 업로드",
   "ui.tools.cumulativeDownload": "누적 다운로드",

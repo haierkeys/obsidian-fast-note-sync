@@ -8,6 +8,8 @@ export default {
   "ui.tools.none": "なし",
   "ui.tools.na": "取得できません",
   "ui.tools.syncableActual": "${syncable}(実際${actual})",
+  "ui.tools.syncableActualSub": "(実際${actual})",
+  "ui.tools.remoteGapHint": "リモートはローカル同期可能よりノート ${notes} 件、添付 ${files} 件（${size}）多いです（除外・削除済みの残存ファイルが主因）",
   "ui.tools.cumulative": "累計",
   "ui.tools.cumulativeUpload": "累計アップロード",
   "ui.tools.cumulativeDownload": "累計ダウンロード",

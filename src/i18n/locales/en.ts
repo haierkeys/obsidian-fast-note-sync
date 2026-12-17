@@ -8,6 +8,8 @@ export default {
   "ui.tools.none": "None",
   "ui.tools.na": "Unavailable",
   "ui.tools.syncableActual": "${syncable} (actual ${actual})",
+  "ui.tools.syncableActualSub": "(actual ${actual})",
+  "ui.tools.remoteGapHint": "Remote has ${notes} more notes and ${files} more attachments (${size}) than local syncable — usually excluded or deleted leftovers",
   "ui.tools.cumulative": "Total",
   "ui.tools.cumulativeUpload": "Uploaded",
   "ui.tools.cumulativeDownload": "Downloaded",
