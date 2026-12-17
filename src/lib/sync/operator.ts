@@ -690,6 +690,25 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
     }
     plugin.updateStatusBar($("ui.status.syncing"), 0, 1);
 
+    const syncNotesActive = plugin.settings.syncEnabled && shouldSyncNotes;
+    const syncConfigsActive = plugin.settings.configSyncEnabled && shouldSyncConfigs;
+    const vaultList = syncNotesActive ? plugin.app.vault.getAllLoadedFiles() : [];
+    const configDirs = [plugin.app.vault.configDir, ...getConfigSyncCustomDirs(plugin)];
+    const configPaths = syncConfigsActive ? await configAllPaths(configDirs, plugin) : [];
+    const willTrackVaultFiles = syncNotesActive && (plugin.settings.offlineDeleteSyncEnabled || isLoadLastTime);
+    const trackedPathsTotal = willTrackVaultFiles ? plugin.fileHashManager.getAllPaths().length : 0;
+    const trackedFolderPathsTotal = willTrackVaultFiles && plugin.folderSnapshotManager?.isReady()
+      ? plugin.folderSnapshotManager.getAllPaths().length : 0;
+    const willTrackConfig = syncConfigsActive && (plugin.settings.offlineDeleteSyncEnabled || isLoadLastTime) &&
+      !!plugin.configHashManager?.isReady();
+    const trackedConfigPathsTotal = willTrackConfig ? plugin.configHashManager.getAllPaths().length : 0;
+    const searchTasks: Array<{ id: string; total: number }> = [];
+    if (syncNotesActive) searchTasks.push({ id: 'vault', total: vaultList.length });
+    if (trackedPathsTotal + trackedFolderPathsTotal > 0) searchTasks.push({ id: 'tracked', total: trackedPathsTotal + trackedFolderPathsTotal });
+    if (syncConfigsActive) searchTasks.push({ id: 'config', total: configPaths.length });
+    if (trackedConfigPathsTotal > 0) searchTasks.push({ id: 'configTracked', total: trackedConfigPathsTotal });
+    plugin.progressTracker.beginSearch(searchTasks);
+
     // --- 新增：初始化哈希扫描日志 ---
     const hashingLogId = `hashing-${context}`;
     if (plugin.settings.syncEnabled || plugin.settings.configSyncEnabled) {
@@ -720,13 +739,10 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
       plugin.configSyncEnd = true;
     }
 
-    if (plugin.settings.syncEnabled && shouldSyncNotes) {
-      const list = plugin.app.vault.getAllLoadedFiles();
+    if (syncNotesActive) {
+      const list = vaultList;
       let processedCount = 0;
       const totalFiles = list.length;
-      // 简单预估配置数量，用于合并进度条
-      const estimatedConfigCount = plugin.settings.configSyncEnabled ? 100 : 0;
-      const totalToProcess = totalFiles + estimatedConfigCount;
 
       // --- PERF: Limit hash computations per sync cycle ---
       // Prevents V8 heap exhaustion on first full scan of large vaults.
@@ -766,15 +782,14 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
             dump(`[SyncContext] Scan (context=${context}) superseded, aborting vault scan.`);
             return;
           }
-          const pct = Math.floor((processedCount / totalToProcess) * 100);
-          plugin.progressTracker.recordHashProgress(pct);
+          plugin.progressTracker.recordSearchProgress('vault', processedCount);
           if (processedCount % 100 === 0) {
             SyncLogManager.getInstance().addOrUpdateLog({
               id: hashingLogId,
               type: 'info',
               action: `VaultScanning_${plugin.currentSyncType}`,
               status: 'pending',
-              progress: pct,
+              progress: plugin.progressTracker.getSearchPct(),
               message: `${plugin.currentSyncType === 'full' ? '🔍 正在全量扫描' : '🔍 正在增量扫描'}... (${processedCount}/${totalFiles})`
             });
           }
@@ -910,15 +925,22 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
       // Persist any newly computed hashes (breaks the Catch-22)
       commitScannedHashes(plugin.scannedNoteHashes, (m) => plugin.fileHashManager.bulkSetFromScanned(m));
       commitScannedHashes(plugin.scannedFileHashes, (m) => plugin.fileHashManager.bulkSetFromScanned(m));
+      plugin.progressTracker.recordSearchProgress('vault', totalFiles);
       dump(`[ScanPerf] Scan done: ${hashComputeCount}/${MAX_HASH_PER_CYCLE} hashes computed, notes=${notes.length}, files=${files.length}, folders=${folders.length}`);
 
       // 检测被删除的文件 (对比哈希表和本地 Vault)
+      let trackedProcessed = 0;
       if (plugin.settings.offlineDeleteSyncEnabled) {
         const trackedPaths = plugin.fileHashManager.getAllPaths();
         const localPathsSet = new Set(list.map(f => f.path)); // 优化：使用 Set 提高查找效率
         let delCount = 0;
         for (const path of trackedPaths) {
-          if (++delCount % 100 === 0) await yieldToMain();
+          delCount++;
+          trackedProcessed++;
+          if (delCount % 100 === 0) {
+            await yieldToMain();
+            plugin.progressTracker.recordSearchProgress('tracked', trackedProcessed);
+          }
           if (isPathExcluded(path, plugin)) continue;
           if (!localPathsSet.has(path)) {
             const item = { path: path, pathHash: hashContent(path) };
@@ -936,7 +958,12 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
           const localFolderPathsSet = new Set(list.filter(f => f instanceof TFolder).map(f => f.path));
           let folderCount = 0;
           for (const path of trackedFolderPaths) {
-            if (++folderCount % 100 === 0) await yieldToMain();
+            folderCount++;
+            trackedProcessed++;
+            if (folderCount % 100 === 0) {
+              await yieldToMain();
+              plugin.progressTracker.recordSearchProgress('tracked', trackedProcessed);
+            }
             if (isFolderSyncPathExcluded(path, plugin)) continue;
             if (!localFolderPathsSet.has(path)) {
               delFolders.push({ path: path, pathHash: hashContent(path) });
@@ -949,7 +976,12 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
         const localPathsSet = new Set(list.map(f => f.path));
         let missingCount = 0;
         for (const path of trackedPaths) {
-          if (++missingCount % 100 === 0) await yieldToMain();
+          missingCount++;
+          trackedProcessed++;
+          if (missingCount % 100 === 0) {
+            await yieldToMain();
+            plugin.progressTracker.recordSearchProgress('tracked', trackedProcessed);
+          }
           if (isPathExcluded(path, plugin)) continue;
           if (!localPathsSet.has(path)) {
             const item = { path: path, pathHash: hashContent(path) };
@@ -967,7 +999,12 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
           const localFolderPathsSet = new Set(list.filter(f => f instanceof TFolder).map(f => f.path));
           let folderCount = 0;
           for (const path of trackedFolderPaths) {
-            if (++folderCount % 100 === 0) await yieldToMain();
+            folderCount++;
+            trackedProcessed++;
+            if (folderCount % 100 === 0) {
+              await yieldToMain();
+              plugin.progressTracker.recordSearchProgress('tracked', trackedProcessed);
+            }
             if (isFolderSyncPathExcluded(path, plugin)) continue;
             if (!localFolderPathsSet.has(path)) {
               missingFolders.push({ path: path, pathHash: hashContent(path) });
@@ -975,16 +1012,11 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
           }
         }
       }
+      if (trackedProcessed > 0) plugin.progressTracker.recordSearchProgress('tracked', trackedProcessed);
     }
-
-    const configDirs = [plugin.app.vault.configDir, ...getConfigSyncCustomDirs(plugin)]
-    const configPaths = plugin.settings.configSyncEnabled && shouldSyncConfigs ? await configAllPaths(configDirs, plugin) : [];
 
     let configCount = 0;
     const totalConfigs = configPaths.length;
-    // 获取已处理的基础文件数，用于连续进度条
-    const baseProcessedCount = plugin.settings.syncEnabled ? plugin.app.vault.getAllLoadedFiles().length : 0;
-    const overallTotal = baseProcessedCount + totalConfigs;
 
     for (const path of configPaths) {
       if (++configCount % 20 === 0) { // 已将 50 优化为 20
@@ -999,14 +1031,13 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
           dump(`[SyncContext] Scan (context=${context}) superseded, aborting config scan.`);
           return;
         }
-        const pct = overallTotal > 0 ? Math.floor(((baseProcessedCount + configCount) / overallTotal) * 100) : 100;
-        plugin.progressTracker.recordHashProgress(pct);
+        plugin.progressTracker.recordSearchProgress('config', configCount);
         SyncLogManager.getInstance().addOrUpdateLog({
           id: hashingLogId,
           type: 'info',
           action: `VaultScanning_${plugin.currentSyncType}`,
           status: 'pending',
-          progress: pct,
+          progress: plugin.progressTracker.getSearchPct(),
           message: `${plugin.currentSyncType === 'full' ? '⚙️ 正在全量扫描配置' : '⚙️ 正在增量扫描配置'}... (${configCount}/${totalConfigs})`
         });
       }
@@ -1065,6 +1096,8 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
       }
     }
 
+    if (syncConfigsActive) plugin.progressTracker.recordSearchProgress('config', totalConfigs);
+
     // 加入 LocalStorage 同步项
     if (plugin.settings.configSyncEnabled && shouldSyncConfigs) {
       const storageConfigs = await plugin.localStorageManager.getStorageConfigs();
@@ -1074,6 +1107,7 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
     }
 
     // 检测被删除的配置文件 (对比哈希表和本地配置)
+    let trackedConfigProcessed = 0;
     if (plugin.settings.configSyncEnabled && shouldSyncConfigs && plugin.settings.offlineDeleteSyncEnabled) {
       if (plugin.configHashManager && plugin.configHashManager.isReady()) {
         const trackedConfigPaths = plugin.configHashManager.getAllPaths();
@@ -1086,6 +1120,11 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
         }
 
         for (const path of trackedConfigPaths) {
+          trackedConfigProcessed++;
+          if (trackedConfigProcessed % 100 === 0) {
+            await yieldToMain();
+            plugin.progressTracker.recordSearchProgress('configTracked', trackedConfigProcessed);
+          }
           if (configIsPathExcluded(path, plugin)) continue;
           if (!localConfigPathsSet.has(path)) {
             delConfigs.push({ path: path, pathHash: hashContent(path) });
@@ -1105,6 +1144,11 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
         }
 
         for (const path of trackedConfigPaths) {
+          trackedConfigProcessed++;
+          if (trackedConfigProcessed % 100 === 0) {
+            await yieldToMain();
+            plugin.progressTracker.recordSearchProgress('configTracked', trackedConfigProcessed);
+          }
           if (configIsPathExcluded(path, plugin)) continue;
           if (!localConfigPathsSet.has(path)) {
             missingConfigs.push({ path: path, pathHash: hashContent(path) });
@@ -1112,6 +1156,8 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
         }
       }
     }
+
+    if (trackedConfigProcessed > 0) plugin.progressTracker.recordSearchProgress('configTracked', trackedConfigProcessed);
 
     let fileTime = 0, noteTime = 0, configTime = 0, folderTime = 0;
     if (isLoadLastTime) {
@@ -1147,7 +1193,7 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
       });
     }
 
-    plugin.progressTracker.recordHashProgress(100);
+    plugin.progressTracker.finishSearch();
 
     // Yield to let the 100% progress message render before entering WebSocket send phase
     await sleep(0);
