@@ -903,6 +903,26 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
 }
 
 /**
+ * Notes (.md) travel on the note channel, and the outbound attachment handlers already skip them
+ * (fileModify, fileDelete, fileDeleteByPath, fileRename). Inbound attachment messages must skip
+ * them as well: the server can hold an attachment record whose path equals a note's path, and
+ * applying its delete, rename, update or mtime message here moved, overwrote or renamed the note
+ * on every device. Returns true when the message was skipped and its page has been accounted for.
+ */
+const skipNotePathAttachmentMessage = (plugin: FastSync, action: string, paths: string[], pageIndex?: number): boolean => {
+  const notePath = paths.find(path => normalizePath(path).endsWith(".md"))
+  if (notePath === undefined) return false
+  dump(`Skip attachment ${action} for a note path: ${notePath}`)
+  SyncLogManager.getInstance().addLog(
+    "receive", `${action}NotePathSkipped`,
+    "Attachment message for a note (.md) path ignored; notes are synced on the note channel.",
+    "error", notePath,
+  )
+  plugin.recordSyncCompleted('file', pageIndex)
+  return true
+}
+
+/**
  * 接收服务端文件更新通知 (FileSyncUpdate)
  */
 export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdateMessage, plugin: FastSync) {
@@ -915,6 +935,7 @@ export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdate
     plugin.recordSyncCompleted('file', data.pageIndex);
     return
   }
+  if (skipNotePathAttachmentMessage(plugin, "FileUpdate", [data.path], data.pageIndex)) return
   if (isLargeBinarySyncRisk(data.size, plugin)) {
     dump(`Skip file download for large attachment (${describeBinarySyncLimit()} limit): ${data.path}`, data.size)
     notifyLargeFileSkipped(plugin, data.path, data.size, `Fast Note Sync skipped large file download: ${data.path}`)
@@ -1001,6 +1022,8 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
     return
   }
 
+  if (skipNotePathAttachmentMessage(plugin, "FileDelete", [data.path], data.pageIndex)) return
+
   // Cloud preview only avoids downloading attachments. A server deletion must still remove a
   // local copy; skipping it left deleted attachments on the device to be uploaded again.
 
@@ -1057,6 +1080,7 @@ export const receiveFileSyncMtime = async function (data: ReceiveMtimeMessage, p
     plugin.recordSyncCompleted('file', completionPage);
     return
   }
+  if (skipNotePathAttachmentMessage(plugin, "FileMtime", [data.path], completionPage)) return
 
   // Cloud preview does not skip mtime updates: the handler only touches files that already
   // exist locally, and skipping left their mtime stale so every round re-checked them.
@@ -1369,6 +1393,7 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
     plugin.recordSyncCompleted('file', data.pageIndex);
     return
   }
+  if (skipNotePathAttachmentMessage(plugin, "FileRename", [data.oldPath, data.path], data.pageIndex)) return
 
   dump(`Receive file rename:`, data.oldPath, "->", data.path)
 

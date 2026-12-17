@@ -45,7 +45,10 @@ function load(name) {
 let cases = 0;
 async function check(kind, operation, mode, alias = "notes/A\u00a0B.md") {
   logs = []; empty = mode !== "nonempty";
-  const normal = normalizePath(alias), source = "notes/source.md";
+  // Attachment handlers ignore note (.md) paths, so attachment cases use a non-note extension.
+  const ext = kind === "file" ? ".pdf" : ".md";
+  alias = alias.replace(/\.md$/, ext);
+  const normal = normalizePath(alias), source = `notes/source${ext}`;
   const rawTarget = mode === "rawTarget" || (operation === "Delete" && ["raw", "portableRaw"].includes(mode)) ? alias : normal;
   const rawSource = mode === "rawSource" ? alias : mode === "samePath" ? normal : source;
   const sourcePath = operation === "Delete" ? normalizePath(rawTarget) : normalizePath(rawSource);
