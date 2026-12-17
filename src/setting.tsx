@@ -97,6 +97,10 @@ export interface PluginSettings {
   floatingStatus: boolean
   floatingCustomActionEnabled: boolean
   floatingAction: string
+  floatingShowMetrics: boolean
+  floatingShowStats: boolean
+  floatingShowSummary: boolean
+  floatingShowCumulative: boolean
   syncLogUnlimited: boolean
   showSyncIndicator: boolean
   /** 是否自动检测 API 跳转 (301/302) */
@@ -177,6 +181,10 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   floatingStatus: true,
   floatingCustomActionEnabled: false,
   floatingAction: "sync",
+  floatingShowMetrics: true,
+  floatingShowStats: true,
+  floatingShowSummary: true,
+  floatingShowCumulative: true,
   syncLogUnlimited: false,
   showSyncIndicator: false,
   autoRedirectEnabled: true,
@@ -1451,6 +1459,20 @@ export class SettingTab extends PluginSettingTab {
             await this.plugin.saveSettings()
           })
       })
+    const floatingSectionToggles: Array<[keyof typeof this.plugin.settings, string, string]> = [
+      ["floatingShowMetrics", "setting.general.floating_show_metrics", "setting.general.floating_show_metrics_desc"],
+      ["floatingShowCumulative", "setting.general.floating_show_cumulative", "setting.general.floating_show_cumulative_desc"],
+      ["floatingShowStats", "setting.general.floating_show_stats", "setting.general.floating_show_stats_desc"],
+      ["floatingShowSummary", "setting.general.floating_show_summary", "setting.general.floating_show_summary_desc"],
+    ]
+    for (const [key, nameKey, descKey] of floatingSectionToggles) {
+      new Setting(set).setName($(nameKey as Parameters<typeof $>[0])).setDesc($(descKey as Parameters<typeof $>[0]))
+        .setClass("fns-setting-item-checkbox").addToggle(toggle => toggle.setValue(!!this.plugin.settings[key])
+          .onChange(async value => {
+            (this.plugin.settings as unknown as Record<string, unknown>)[key] = value
+            await this.plugin.saveSettings()
+          }))
+    }
 
     // 同步状态指示器 / Sync status indicator
     const syncSetting = new Setting(set).setName($("setting.display.show_sync_indicator")).setClass("fns-setting-item-checkbox").addToggle((toggle) =>

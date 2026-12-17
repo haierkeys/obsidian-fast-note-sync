@@ -147,6 +147,7 @@ export interface PluginTokenInfo {
     createdAt?: string;
     isWsOnline?: boolean;
     activeClients?: string[];
+    onlineClients?: string[];
     isCurrent?: boolean;
     editable?: boolean;
     revocable?: boolean;

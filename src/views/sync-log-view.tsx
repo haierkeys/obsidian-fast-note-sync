@@ -5,7 +5,7 @@ import * as React from "react";
 
 const safeMoment = moment as unknown as (inp?: unknown) => { format(format: string): string };
 
-import { SyncLogManager, SyncLog } from "../lib/sync/sync_log_manager";
+import { SyncLogManager, SyncLog, type LogFilterRequest } from "../lib/sync/sync_log_manager";
 import { MenuItemWithDom, MenuItemWithInternal } from "../lib/utils/types";
 import { logRows } from "../lib/ui/log_rows";
 import { $, logActionLabel } from "../i18n/lang";
@@ -534,15 +534,21 @@ export const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
         await plugin.saveSettings();
     };
 
-    // 筛选与分页状态
-    const [categoryFilter, setCategoryFilter] = React.useState<string>('all');
-    const [behaviorFilter, setBehaviorFilter] = React.useState<string>('all');
-    const [typeFilter, setTypeFilter] = React.useState<string>('all');
+    // 筛选与分页状态；挂载时消费一次外部跳转携带的筛选条件（累计统计胶囊等）
+    // Filter and pagination state; consume external jump filters once on mount (cumulative pills etc.)
+    const initialFilterRef = React.useRef<LogFilterRequest | null | undefined>(undefined);
+    if (initialFilterRef.current === undefined) {
+        initialFilterRef.current = SyncLogManager.getInstance().consumePendingLogFilterRequest();
+    }
+    const initialFilter = initialFilterRef.current ?? null;
+    const [categoryFilter, setCategoryFilter] = React.useState<string>(initialFilter?.category ?? 'all');
+    const [behaviorFilter, setBehaviorFilter] = React.useState<string>(initialFilter?.behavior ?? 'all');
+    const [typeFilter, setTypeFilter] = React.useState<string>(initialFilter?.type ?? 'all');
     // "仅看失败"：懒初始化时消费一次 SyncLogManager 上挂起的标记（状态栏点红点跳转时设置）
     // "Failed only": lazily consume the pending flag set on SyncLogManager once (set when jumping
     // in from the status bar red dot)
     const [onlyFailed, setOnlyFailed] = React.useState<boolean>(
-        () => SyncLogManager.getInstance().consumePendingOnlyFailedFilter()
+        () => initialFilter?.onlyFailed ?? SyncLogManager.getInstance().consumePendingOnlyFailedFilter()
     );
     const [showMobileFilters, setShowMobileFilters] = React.useState<boolean>(false);
     const [currentPage, setCurrentPage] = React.useState<number>(1);
@@ -563,6 +569,27 @@ export const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
         return () => {
             (plugin.app.workspace as unknown as { off: (name: string, cb: () => void) => void })
                 .off('fns:log-view-set-only-failed', handler);
+        };
+    }, [plugin]);
+
+    React.useEffect(() => {
+        // 累计统计胶囊等跳转：应用类别/上传下载筛选，未提供的字段重置为 all
+        // Cumulative pill jumps: apply category/direction filters; omitted fields reset to "all"
+        const applyFilterRequest = (request: LogFilterRequest) => {
+            setCategoryFilter(request.category ?? 'all');
+            setBehaviorFilter(request.behavior ?? 'all');
+            setTypeFilter(request.type ?? 'all');
+            setOnlyFailed(!!request.onlyFailed);
+        };
+        const pending = SyncLogManager.getInstance().consumePendingLogFilterRequest();
+        if (pending) applyFilterRequest(pending);
+        const ws = plugin.app.workspace as unknown as {
+            on: (name: string, cb: (request: LogFilterRequest) => void) => void;
+            off: (name: string, cb: (request: LogFilterRequest) => void) => void;
+        };
+        ws.on('fns:log-view-set-filters', applyFilterRequest);
+        return () => {
+            ws.off('fns:log-view-set-filters', applyFilterRequest);
         };
     }, [plugin]);
 

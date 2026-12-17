@@ -15,7 +15,7 @@ import { FileCloudPreview } from "./lib/storage/file_cloud_preview";
 import { FileHashManager } from "./lib/storage/file_hash_manager";
 import { DebugLogManager } from "./lib/utils/debug_log_manager";
 import { installDashboard, Dashboard, DASHBOARD } from "./views/dashboard";
-import { SyncLogManager } from "./lib/sync/sync_log_manager";
+import { SyncLogManager, type LogFilterRequest } from "./lib/sync/sync_log_manager";
 import { DebugLogModal } from "./views/debug-log-modal";
 import { VersionManager } from "./lib/utils/version_manager";
 import { ConfigManager } from "./lib/sync/config_manager";
@@ -1302,10 +1302,11 @@ export default class FastSync extends Plugin {
     }
   }
 
-  async activateLogView(onlyFailed?: boolean) {
+  async activateLogView(onlyFailed?: boolean, filters?: LogFilterRequest) {
     const { workspace } = this.app;
     const rightSplit = workspace.rightSplit;
     const leaves = workspace.getLeavesOfType(SYNC_LOG_VIEW_TYPE);
+    const forceOpen = !!onlyFailed || !!filters;
 
     if (onlyFailed) {
       // 供尚未挂载的新日志视图在 onOpen 时消费一次；已挂载的视图则靠下方的 workspace 事件即时切换
@@ -1314,6 +1315,12 @@ export default class FastSync extends Plugin {
       SyncLogManager.getInstance().requestOnlyFailedFilter();
       workspace.trigger('fns:log-view-set-only-failed');
     }
+    if (filters) {
+      // 累计统计胶囊跳转：携带类别/上传下载筛选，并保证面板展开而不是被切换折叠
+      // Cumulative pill jump: carry category/direction filters and always reveal the panel
+      SyncLogManager.getInstance().requestLogFilterRequest(filters);
+      workspace.trigger('fns:log-view-set-filters', filters);
+    }
 
     if (leaves.length > 0) {
       const leaf = leaves[0];
@@ -1321,7 +1328,7 @@ export default class FastSync extends Plugin {
       // Check if the current log panel is fully visible: 1. Right sidebar is not collapsed 2. The log view's container element is shown in the DOM
       const isVisible = !rightSplit?.collapsed && leaf.view.containerEl.isShown();
 
-      if (isVisible && !onlyFailed) {
+      if (isVisible && !forceOpen) {
         // 如果已经显示且处于活动状态，则折叠右侧栏以“隐藏”它，避免销毁视图保留 React 状态
         // If already visible and active, collapse the right sidebar to "hide" it, keeping React state without destroying the view
         rightSplit?.collapse();

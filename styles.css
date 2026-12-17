@@ -6249,6 +6249,139 @@ button.fns-tool-row-action:hover {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+/* ===== 累计同步统计胶囊 / Cumulative sync stat pills ===== */
+.fns-sync-cumulative {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-2-2);
+  margin: 0 0 var(--size-4-3);
+}
+
+.fns-cumulative-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) repeat(3, minmax(0, 1fr));
+  gap: var(--size-2-2);
+}
+
+.fns-sync-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  min-height: 24px;
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+  box-shadow: none;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  transition: filter 120ms ease;
+}
+
+.fns-sync-pill:hover {
+  filter: brightness(1.08);
+}
+
+.fns-sync-pill:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+
+.fns-sync-pill.is-upload {
+  color: var(--color-orange);
+  background: color-mix(in srgb, var(--color-orange) 14%, transparent);
+  border-color: color-mix(in srgb, var(--color-orange) 26%, transparent);
+}
+
+.fns-sync-pill.is-download {
+  color: var(--color-blue);
+  background: color-mix(in srgb, var(--color-blue) 14%, transparent);
+  border-color: color-mix(in srgb, var(--color-blue) 26%, transparent);
+}
+
+.fns-sync-pill.is-total {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+  border-color: var(--background-modifier-border);
+}
+
+.fns-sync-pill.is-type {
+  justify-content: center;
+  color: var(--text-muted);
+  background: color-mix(in srgb, currentcolor 12%, transparent);
+  border-color: color-mix(in srgb, currentcolor 22%, transparent);
+}
+
+.fns-sync-pill.is-type.fns-category-color-note {
+  color: var(--color-green);
+}
+
+.fns-sync-pill.is-type.fns-category-color-attachment {
+  color: var(--color-purple);
+}
+
+.fns-sync-pill.is-type.fns-category-color-config {
+  color: var(--color-orange);
+}
+
+.fns-sync-pill-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.fns-sync-pill-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.fns-sync-pill-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fns-sync-pill-count {
+  margin-inline-start: auto;
+  font-weight: 600;
+}
+
+.fns-sync-pill.is-type .fns-sync-pill-count {
+  margin-inline-start: 0;
+}
+
+/* 面板/卡片自带 display，需用更高优先级让 fns-hidden 生效
+   Sections define their own display; bump specificity so fns-hidden wins */
+.fns-overview.fns-hidden,
+.fns-sync-cumulative.fns-hidden,
+.fns-vault-stats.fns-hidden,
+.fns-popup-summary.fns-hidden {
+  display: none;
+}
+
+.fns-floating-popup .fns-sync-cumulative {
+  margin: 0 var(--size-4-3) var(--size-4-3);
+}
+
+.fns-floating-popup .fns-cumulative-row {
+  gap: 3px;
+}
+
+.fns-floating-popup .fns-sync-pill {
+  gap: 3px;
+  padding-inline: 5px;
+}
+
 /* ===== 远端/本机库统计卡片 / Remote & local vault stats cards ===== */
 .fns-vault-stats {
   display: grid;
@@ -6350,6 +6483,13 @@ button.fns-tool-row-action:hover {
 .fns-floating-popup .fns-vault-metric {
   gap: var(--size-2-2);
   font-size: 10px;
+}
+
+.fns-floating-popup .fns-vault-metric-value {
+  overflow: visible;
+  white-space: normal;
+  line-height: 1.15;
+  font-size: 9.5px;
 }
 
 /* ===== 批量处理笔记冲突 / Batch resolve note conflicts ===== */
