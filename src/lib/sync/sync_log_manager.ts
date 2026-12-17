@@ -55,6 +55,15 @@ export interface SyncLog {
     clientName?: string;
 }
 
+// 外部跳转日志视图时携带的筛选条件（未提供的字段会重置为 all）
+// Filter request carried when jumping into the log view externally; omitted fields reset to "all"
+export interface LogFilterRequest {
+    category?: string;
+    behavior?: string;
+    type?: string;
+    onlyFailed?: boolean;
+}
+
 interface SyncSummaryStats {
     syncType?: string;
     note?: { upload: number; modify: number; delete: number };
@@ -106,6 +115,7 @@ export class SyncLogManager {
     // Set right before revealing the log view from the status bar; consumed once on mount to
     // switch the view's filter to "failed only"
     private pendingOnlyFailedFilter = false;
+    private pendingLogFilterRequest: LogFilterRequest | null = null;
     private listeners: Set<(logs: SyncLog[]) => void> = new Set();
     private plugin: FastSync | null = null;
     private logFilePath: string = "";
@@ -298,6 +308,21 @@ export class SyncLogManager {
     public consumePendingOnlyFailedFilter(): boolean {
         const value = this.pendingOnlyFailedFilter;
         this.pendingOnlyFailedFilter = false;
+        return value;
+    }
+
+    /**
+     * 从累计统计胶囊跳转日志视图前调用，携带类别/行为筛选；日志视图挂载或已挂载时消费。
+     * Called before jumping to the log view from cumulative pills with category/behavior filters;
+     * consumed on mount or by an already-mounted view.
+     */
+    public requestLogFilterRequest(request: LogFilterRequest): void {
+        this.pendingLogFilterRequest = request;
+    }
+
+    public consumePendingLogFilterRequest(): LogFilterRequest | null {
+        const value = this.pendingLogFilterRequest;
+        this.pendingLogFilterRequest = null;
         return value;
     }
 

@@ -7,7 +7,9 @@ const EDGE_GAP = 8;
 const LONG_PRESS_MS = 450;
 const TERMINAL_LOGO_DELAY_MS = 1000;
 let fnsLogoRegistered = false;
-const FNS_LOGO_MARKUP = '<g transform="translate(0,-2.0834) scale(4.1667)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13a10 10 0 0 1 14 0"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></g>';
+// 将 FNS 标志在 100×100 viewBox 中居中并放大，避免贴在底部显得过小或被裁切
+// Center and enlarge the FNS mark inside the 100×100 viewBox so it fills the ball properly
+const FNS_LOGO_MARKUP = '<g transform="translate(-12.4,-28) scale(5.2)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13a10 10 0 0 1 14 0"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></g>';
 
 export function mountStatusControls(app: App, options: {
   activate: () => void;

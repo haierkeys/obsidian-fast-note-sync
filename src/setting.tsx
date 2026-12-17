@@ -121,6 +121,11 @@ export interface PluginSettings {
   floatingCustomActionEnabled: boolean
   /** 一键操作行为 */
   floatingAction: string
+  /** 悬浮快捷面板各区域显示开关 */
+  floatingShowMetrics: boolean
+  floatingShowStats: boolean
+  floatingShowSummary: boolean
+  floatingShowCumulative: boolean
   /** 不限制同步日志记录 */
   syncLogUnlimited: boolean
   /** 哈希计算数量限制 */
@@ -193,6 +198,10 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   floatingStatus: true,
   floatingCustomActionEnabled: false,
   floatingAction: "sync",
+  floatingShowMetrics: true,
+  floatingShowStats: true,
+  floatingShowSummary: true,
+  floatingShowCumulative: true,
   syncLogUnlimited: false,
   largeFileNoticeShown: [],
 }
@@ -1412,6 +1421,20 @@ export class SettingTab extends PluginSettingTab {
             await this.plugin.saveSettings()
           })
       })
+    const floatingSectionToggles: Array<[keyof typeof this.plugin.settings, string, string]> = [
+      ["floatingShowMetrics", "setting.general.floating_show_metrics", "setting.general.floating_show_metrics_desc"],
+      ["floatingShowCumulative", "setting.general.floating_show_cumulative", "setting.general.floating_show_cumulative_desc"],
+      ["floatingShowStats", "setting.general.floating_show_stats", "setting.general.floating_show_stats_desc"],
+      ["floatingShowSummary", "setting.general.floating_show_summary", "setting.general.floating_show_summary_desc"],
+    ]
+    for (const [key, nameKey, descKey] of floatingSectionToggles) {
+      new Setting(set).setName($(nameKey as Parameters<typeof $>[0])).setDesc($(descKey as Parameters<typeof $>[0]))
+        .setClass("fns-setting-item-checkbox").addToggle(toggle => toggle.setValue(!!this.plugin.settings[key])
+          .onChange(async value => {
+            (this.plugin.settings as unknown as Record<string, unknown>)[key] = value
+            await this.plugin.saveSettings()
+          }))
+    }
   }
 
   private renderRemoteSettings(set: HTMLElement) {

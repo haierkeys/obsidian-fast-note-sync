@@ -5,7 +5,7 @@ import { mountStatusControls, type SyncDisplay } from "../lib/ui/floating";
 import { cancelSync, startupSync } from "../lib/sync/operator";
 import { SyncLogManager } from "../lib/sync/sync_log_manager";
 import type { AppWithInternal } from "../lib/utils/types";
-import { formatFileSize } from "../lib/utils/helpers";
+import { formatFileSize, isPathExcluded } from "../lib/utils/helpers";
 import { floatingActionLabel, runFloatingAction } from "../lib/ui/floating_actions";
 import { WSClientsModal } from "./ws-clients-modal";
 import { ConflictListModal } from "./conflict-list-modal";
@@ -39,6 +39,11 @@ interface LocalVaultStats {
   fileCount: number;
   fileSize: number;
   totalSize: number;
+  syncNoteCount: number;
+  syncNoteSize: number;
+  syncFileCount: number;
+  syncFileSize: number;
+  syncTotalSize: number;
 }
 
 const localStatsCache = new WeakMap<FastSync, { at: number; stats: LocalVaultStats }>();
@@ -47,23 +52,106 @@ function localVaultStats(plugin: FastSync): LocalVaultStats {
   const now = Date.now();
   const cached = localStatsCache.get(plugin);
   if (cached && now - cached.at < 2000) return cached.stats;
-  const stats: LocalVaultStats = { noteCount: 0, noteSize: 0, fileCount: 0, fileSize: 0, totalSize: 0 };
+  const stats: LocalVaultStats = {
+    noteCount: 0, noteSize: 0, fileCount: 0, fileSize: 0, totalSize: 0,
+    syncNoteCount: 0, syncNoteSize: 0, syncFileCount: 0, syncFileSize: 0, syncTotalSize: 0,
+  };
   try {
     for (const file of plugin.app.vault.getFiles()) {
       const size = file.stat?.size || 0;
-      if (file.extension === "md") {
+      const isNote = file.extension === "md";
+      if (isNote) {
         stats.noteCount++;
         stats.noteSize += size;
       } else {
         stats.fileCount++;
         stats.fileSize += size;
       }
+      if (!isPathExcluded(file.path, plugin)) {
+        if (isNote) {
+          stats.syncNoteCount++;
+          stats.syncNoteSize += size;
+        } else {
+          stats.syncFileCount++;
+          stats.syncFileSize += size;
+        }
+      }
     }
   } catch {
     // Fall through with whatever was counted
   }
   stats.totalSize = stats.noteSize + stats.fileSize;
+  stats.syncTotalSize = stats.syncNoteSize + stats.syncFileSize;
   localStatsCache.set(plugin, { at: now, stats });
+  return stats;
+}
+
+const CUMULATIVE_TYPES = ["note", "attachment", "config"] as const;
+type CumulativeType = (typeof CUMULATIVE_TYPES)[number];
+const CUMULATIVE_ICONS: Record<CumulativeType, string> = {
+  note: "notebook-text",
+  attachment: "paperclip",
+  config: "file-cog",
+};
+const CUMULATIVE_LABEL_KEYS: Record<CumulativeType, "ui.log.category_note" | "ui.log.category_attachment" | "ui.log.category_config"> = {
+  note: "ui.log.category_note",
+  attachment: "ui.log.category_attachment",
+  config: "ui.log.category_config",
+};
+
+interface CumulativeDirection {
+  all: number;
+  note: number;
+  attachment: number;
+  config: number;
+}
+
+interface CumulativeStats {
+  total: CumulativeDirection;
+  upload: CumulativeDirection;
+  download: CumulativeDirection;
+}
+
+const cumulativeCache = new WeakMap<FastSync, { key: string; stats: CumulativeStats }>();
+
+function emptyDirection(): CumulativeDirection {
+  return { all: 0, note: 0, attachment: 0, config: 0 };
+}
+
+function cumulativeStats(plugin: FastSync): CumulativeStats {
+  const logs = SyncLogManager.getInstance().getLogs();
+  const newest = logs[0];
+  const oldest = logs[logs.length - 1];
+  const key = [logs.length, newest?.id ?? "", newest?.timestamp ?? 0, oldest?.id ?? ""].join("|");
+  const cached = cumulativeCache.get(plugin);
+  if (cached && cached.key === key) return cached.stats;
+  const stats: CumulativeStats = { total: emptyDirection(), upload: emptyDirection(), download: emptyDirection() };
+  const add = (type: CumulativeType, counts?: { upload?: number; modify?: number }) => {
+    const upload = Math.max(0, Math.trunc(Number(counts?.upload) || 0));
+    const download = Math.max(0, Math.trunc(Number(counts?.modify) || 0));
+    stats.upload[type] += upload;
+    stats.upload.all += upload;
+    stats.download[type] += download;
+    stats.download.all += download;
+    stats.total[type] += upload + download;
+    stats.total.all += upload + download;
+  };
+  for (const log of logs) {
+    if (log.action !== "SyncSummary" || log.status !== "success" || !log.message) continue;
+    try {
+      const payload = JSON.parse(log.message) as {
+        note?: { upload?: number; modify?: number };
+        file?: { upload?: number; modify?: number };
+        config?: { upload?: number; modify?: number };
+      };
+      add("note", payload.note);
+      add("attachment", payload.file);
+      add("config", payload.config);
+    } catch {
+      // Ignore malformed summary rows
+    }
+  }
+  cumulativeCache.set(plugin, { key, stats });
   return stats;
 }
 
@@ -189,6 +277,79 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
   const last = metric("history", $("ui.tools.last"));
 
   const statsSnapshot = remoteVaultStats(plugin);
+  type CumulativeDirectionKey = "total" | "upload" | "download";
+  type PillRef = { pill: HTMLButtonElement; count: HTMLSpanElement };
+  const jumpToLog = (category: "all" | CumulativeType, behavior: "all" | "upload" | "download") => {
+    const filters = { category, behavior };
+    if (close) {
+      close();
+      void plugin.activateLogView(false, filters);
+      return;
+    }
+    // 完整面板内嵌日志列：直接应用筛选并把日志列滚动到可视区域，不再额外展开侧边栏
+    // Full dashboard embeds the log column: apply filters there and scroll it into view
+    // instead of opening a duplicate sidebar log view
+    plugin.app.workspace.trigger("fns:log-view-set-filters", filters);
+    const logColumn = el.closest(".fns-dashboard-shell")?.querySelector<HTMLElement>(".fns-dashboard-log");
+    logColumn?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  };
+  const cumulativeEl = el.createDiv("fns-sync-cumulative");
+  const makeCumulativePill = (
+    parent: HTMLElement,
+    opts: {
+      tone: CumulativeDirectionKey;
+      icon: string;
+      label?: string;
+      title: string;
+      category: "all" | CumulativeType;
+      behavior: "all" | "upload" | "download";
+      typePill?: boolean;
+    }
+  ): PillRef => {
+    const pill = parent.createEl("button", {
+      cls: `fns-sync-pill is-${opts.tone}`,
+      attr: { type: "button", title: opts.title, "aria-label": opts.title },
+    });
+    if (opts.typePill) pill.addClass("is-type");
+    if (opts.category !== "all") pill.addClass(`fns-category-color-${opts.category}`);
+    const iconEl = pill.createSpan({ cls: "fns-sync-pill-icon" });
+    setIcon(iconEl, opts.icon);
+    if (opts.label) pill.createSpan({ cls: "fns-sync-pill-label", text: opts.label });
+    const count = pill.createSpan({ cls: "fns-sync-pill-count", text: "0" });
+    pill.onclick = () => jumpToLog(opts.category, opts.behavior);
+    return { pill, count };
+  };
+  const makeCumulativeRow = (
+    tone: CumulativeDirectionKey,
+    icon: string,
+    titleKey: "ui.tools.cumulative" | "ui.tools.cumulativeUpload" | "ui.tools.cumulativeDownload",
+    behavior: "all" | "upload" | "download",
+  ) => {
+    const rowEl = cumulativeEl.createDiv("fns-cumulative-row");
+    const title = $(titleKey);
+    const main = makeCumulativePill(rowEl, {
+      tone, icon, label: $("ui.tools.cumulative"), title,
+      category: "all", behavior,
+    });
+    const types = {} as Record<CumulativeType, PillRef>;
+    for (const type of CUMULATIVE_TYPES) {
+      types[type] = makeCumulativePill(rowEl, {
+        tone,
+        icon: CUMULATIVE_ICONS[type],
+        title: `${$(CUMULATIVE_LABEL_KEYS[type])} · ${title}`,
+        category: type,
+        behavior,
+        typePill: true,
+      });
+    }
+    return { main, types };
+  };
+  const cumulativeRows = {
+    total: makeCumulativeRow("total", "cloud-sync", "ui.tools.cumulative", "all"),
+    upload: makeCumulativeRow("upload", "cloud-upload", "ui.tools.cumulativeUpload", "upload"),
+    download: makeCumulativeRow("download", "cloud-download", "ui.tools.cumulativeDownload", "download"),
+  };
+
   const statsBoard = el.createDiv("fns-vault-stats");
   const statCard = (kind: "remote" | "local", title: string, icon: string) => {
     const card = statsBoard.createDiv({ cls: `fns-vault-card fns-vault-card-${kind}`, attr: { "aria-label": title } });
@@ -254,14 +415,28 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
     text(percent, pct + "%");
     text(device.value, plugin.getClientName() || "—");
     const formatCount = (value: number) => Math.max(0, Number(value) || 0).toLocaleString();
+    const formatPair = (syncable: number, actual: number, format: (value: number) => string) =>
+      $("ui.tools.syncableActual", { syncable: format(syncable), actual: format(actual) });
     const remoteVault = statsSnapshot();
     text(remoteStats.notes, remoteVault ? formatCount(remoteVault.noteCount) : "—");
     text(remoteStats.attachments, remoteVault ? formatCount(remoteVault.fileCount) : "—");
     text(remoteStats.space, remoteVault ? formatFileSize(remoteVault.size) : "—");
     const local = localVaultStats(plugin);
-    text(localStats.notes, formatCount(local.noteCount));
-    text(localStats.attachments, formatCount(local.fileCount));
-    text(localStats.space, formatFileSize(local.totalSize));
+    text(localStats.notes, formatPair(local.syncNoteCount, local.noteCount, formatCount));
+    text(localStats.attachments, formatPair(local.syncFileCount, local.fileCount, formatCount));
+    text(localStats.space, formatPair(local.syncTotalSize, local.totalSize, formatFileSize));
+    const cumulative = cumulativeStats(plugin);
+    for (const direction of ["total", "upload", "download"] as const) {
+      const rowRef = cumulativeRows[direction];
+      text(rowRef.main.count, formatCount(cumulative[direction].all));
+      for (const type of CUMULATIVE_TYPES) {
+        text(rowRef.types[type].count, formatCount(cumulative[direction][type]));
+      }
+    }
+    overview.toggleClass("fns-hidden", !!close && !plugin.settings.floatingShowMetrics);
+    cumulativeEl.toggleClass("fns-hidden", !!close && !plugin.settings.floatingShowCumulative);
+    statsBoard.toggleClass("fns-hidden", !!close && !plugin.settings.floatingShowStats);
+    summary.toggleClass("fns-hidden", !!close && !plugin.settings.floatingShowSummary);
     text(detail, busy ? plugin.progressTracker.getDetailText() : "");
     const time = Number(plugin.localStorageManager.getMetadata("lastSyncSuccessTime"));
     text(last.value, time ? new Date(time).toLocaleString() : "—");
