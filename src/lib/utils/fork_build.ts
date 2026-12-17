@@ -3,4 +3,4 @@
  * that server compatibility checks and update prompts behave as before; this string is what
  * identifies the installed fork build in logs and in the plugin menu.
  */
-export const FORK_BUILD = "2.4.0.6";
+export const FORK_BUILD = "2.4.0.7";
