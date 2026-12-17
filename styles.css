@@ -6778,3 +6778,35 @@ button.fns-tool-row-action:hover {
 .menu-item.fns-category-color-receive .svg-icon {
   color: var(--color-blue);
 }
+
+/* ===== 通知左侧图标 / Leading icon in notices ===== */
+.fns-notice-content {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.fns-notice-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1px;
+  color: var(--text-muted);
+}
+
+.fns-notice-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.fns-notice-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.fns-mobile-toast .fns-notice-content {
+  flex: 1;
+  min-width: 0;
+}

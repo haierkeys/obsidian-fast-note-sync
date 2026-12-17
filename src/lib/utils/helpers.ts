@@ -1,4 +1,4 @@
-import { Notice, normalizePath, TFolder, Platform, App, PluginManifest } from "obsidian";
+import { setIcon, Notice, normalizePath, TFolder, Platform, App, PluginManifest } from "obsidian";
 import { $ } from "../../i18n/lang";
 
 import FastSync from "../../main";
@@ -938,25 +938,60 @@ export interface SyncNotice {
   hide(): void
 }
 
+export interface SyncNoticeOptions {
+  /** Leading icon name; pass null to hide. Defaults to "info". // 左侧图标名；传 null 可隐藏，默认 "info" */
+  icon?: string | null
+}
+
+function createNoticeContent(message: string | DocumentFragment, icon: string | null): { root: HTMLElement; text: HTMLElement } {
+  const root = createDiv({ cls: "fns-notice-content" })
+  if (icon) {
+    const iconEl = createSpan({ cls: "fns-notice-icon", attr: { "aria-hidden": "true" } })
+    setIcon(iconEl, icon)
+    root.appendChild(iconEl)
+  }
+  const text = createSpan({ cls: "fns-notice-text" })
+  if (typeof message === "string") text.textContent = message
+  else text.appendChild(message)
+  root.appendChild(text)
+  return { root, text }
+}
+
 /**
  * 显示同步状态通知（桌面端用标准 Notice，移动端用右上角小型 toast）
  * Show sync status notification (desktop: standard Notice, mobile: compact floating toast)
  */
-export function showSyncNotice(message: string, duration: number = 2500): SyncNotice {
+export function showSyncNotice(
+  message: string | DocumentFragment,
+  duration: number = 2500,
+  options?: SyncNoticeOptions
+): SyncNotice {
+  const icon = options?.icon === null ? null : (options?.icon ?? "info")
   if (!Platform.isMobile) {
-    const notice = new Notice(message, duration)
+    if (typeof activeDocument === "undefined" || !activeDocument) {
+      const notice = new Notice(message, duration)
+      return {
+        setMessage: (msg: string) => notice.setMessage(msg),
+        hide: () => notice.hide(),
+      }
+    }
+    const { root, text } = createNoticeContent(message, icon)
+    const fragment = createFragment()
+    fragment.appendChild(root)
+    const notice = new Notice(fragment, duration)
     return {
-      setMessage: (msg: string) => notice.setMessage(msg),
+      setMessage: (msg: string) => { text.textContent = msg },
       hide: () => notice.hide(),
     }
   }
+  const { root, text } = createNoticeContent(message, icon)
   // 移除已有 toast 避免堆叠 / Remove existing toast to avoid stacking
   const existing = activeDocument.querySelector(".fns-mobile-toast")
   if (existing) existing.remove()
 
   const toast = activeDocument.body.createDiv()
   toast.className = "fns-mobile-toast"
-  toast.textContent = message
+  toast.appendChild(root)
 
   let hideTimeout: number | null = null;
 
@@ -973,7 +1008,7 @@ export function showSyncNotice(message: string, duration: number = 2500): SyncNo
 
   return {
     setMessage: (msg: string) => {
-      toast.textContent = msg
+      text.textContent = msg
     },
     hide: () => {
       if (hideTimeout) window.clearTimeout(hideTimeout)
