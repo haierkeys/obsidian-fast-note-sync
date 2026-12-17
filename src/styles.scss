@@ -6524,7 +6524,6 @@ button.fns-tool-row-action:hover {
 
 .fns-floating-popup .fns-overview {
   padding: var(--size-4-2) var(--size-4-3);
-  border-block: 1px solid var(--background-modifier-border);
 
   .fns-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -6631,7 +6630,7 @@ button.fns-tool-row-action:hover {
 .fns-popup-summary.fns-hidden { display: none; }
 
 .fns-floating-popup .fns-sync-cumulative {
-  margin: 0 var(--size-4-3) var(--size-4-3);
+  margin: var(--size-4-1) var(--size-4-3) var(--size-4-3);
 }
 
 .fns-floating-popup .fns-cumulative-row {
@@ -6745,7 +6744,6 @@ button.fns-tool-row-action:hover {
   grid-column: 1 / -1;
   align-items: flex-start;
   gap: var(--size-2-2);
-  margin-top: calc(-1 * var(--size-4-1));
   padding: var(--size-4-2) var(--size-4-3);
   border: 1px solid color-mix(in srgb, var(--callout-info, var(--color-blue)) 26%, transparent);
   border-inline-start: 3px solid var(--callout-info, var(--color-blue));
@@ -6774,7 +6772,7 @@ button.fns-tool-row-action:hover {
 
 .fns-floating-popup .fns-vault-stats {
   gap: var(--size-2-2);
-  margin: 0 var(--size-4-3) var(--size-4-3);
+  margin: 0 var(--size-4-3) var(--size-4-1);
 }
 
 .fns-floating-popup .fns-vault-card {
@@ -6801,7 +6799,7 @@ button.fns-tool-row-action:hover {
 }
 
 .fns-floating-popup .fns-vault-stats-hint {
-  margin-top: calc(-1 * var(--size-4-1));
+  margin-top: var(--size-4-1);
   padding: 6px 8px;
   font-size: 9.5px;
   line-height: 1.4;
