@@ -386,6 +386,8 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
   const localFilePair = makePairValue(localStats.attachments);
   const localSpacePair = makePairValue(localStats.space);
   const statsHint = statsBoard.createDiv({ cls: "fns-vault-stats-hint", attr: { role: "note" } });
+  setIcon(statsHint.createSpan({ cls: "fns-vault-stats-hint-icon" }), "info");
+  const statsHintText = statsHint.createSpan({ cls: "fns-vault-stats-hint-text" });
   statsHint.hidden = true;
 
   const summary = el.createDiv("fns-popup-summary");
@@ -450,7 +452,7 @@ function renderPanel(el: HTMLElement, plugin: FastSync, close?: () => void) {
           size: formatFileSize(gapSize),
         })
       : "";
-    text(statsHint, gapHint);
+    text(statsHintText, gapHint);
     statsHint.hidden = !gapHint;
     const cumulative = cumulativeStats(plugin);
     for (const direction of ["total", "upload", "download"] as const) {
