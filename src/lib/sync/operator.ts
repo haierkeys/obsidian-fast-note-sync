@@ -1,7 +1,7 @@
 import { TFolder, TFile, normalizePath } from "obsidian";
 
-import { receiveFileUpload, receiveFileSyncUpdate, receiveFileSyncDelete, receiveFileSyncMtime, receiveFileSyncChunkDownload, receiveFileSyncEnd, checkAndUploadAttachments, receiveFileSyncRename, receiveFileRenameAck, receiveFileUploadAck, receiveFileDeleteAck, isPluginUnloading } from "./operator_file";
-import { hashContent, hashContentAsync, dump, isPathExcluded, isFolderSyncPathExcluded, configIsPathExcluded, getConfigSyncCustomDirs, generateUUID, showSyncNotice, isLargeBinarySyncRisk, describeBinarySyncLimit, hashFileAsync, formatFileSize, yieldToMain, getPluginDir } from "../utils/helpers";
+import { receiveFileUpload, receiveFileSyncUpdate, receiveFileSyncDelete, receiveFileSyncMtime, receiveFileSyncChunkDownload, receiveFileSyncEnd, checkAndUploadAttachments, receiveFileSyncRename, receiveFileRenameAck, receiveFileUploadAck, receiveFileDeleteAck, isPluginUnloading, hasPendingDownloadCommit, recoverInterruptedDownloads } from "./operator_file";
+import { hashContent, hashContentAsync, dump, isPathExcluded, isFolderSyncPathExcluded, configIsPathExcluded, getConfigSyncCustomDirs, generateUUID, showSyncNotice, isLargeBinarySyncRisk, describeBinarySyncLimit, hashFileAsync, formatFileSize, yieldToMain, getPluginDir, dumpError } from "../utils/helpers";
 import { receiveConfigSyncModify, receiveConfigUpload, receiveConfigSyncMtime, receiveConfigSyncDelete, receiveConfigSyncEnd, configAllPaths, receiveConfigSyncClear, receiveConfigModifyAck, receiveConfigDeleteAck } from "./operator_config";
 import { receiveNoteSyncModify, receiveNoteUpload, receiveNoteSyncMtime, receiveNoteSyncDelete, receiveNoteSyncEnd, receiveNoteSyncRename, receiveNoteModifyAck, receiveNoteRenameAck, receiveNoteDeleteAck } from "./operator_note";
 import { SyncMode, SnapFile, SnapFolder, SyncEndData, PathHashFile, NoteSyncData, FileSyncData, ConfigSyncData, FolderSyncData } from "../utils/types";
@@ -278,6 +278,9 @@ export function checkSyncCompletion(plugin: FastSync, intervalId?: number, syncS
     if (!offlineGuardSkippedThisRound) {
       plugin.localStorageManager.setMetadata("lastSyncSuccessTime", Date.now());
     }
+
+    // 重新下载上次写盘被打断的附件 / Download again attachments whose last write was interrupted
+    void recoverInterruptedDownloads(plugin).catch(e => dumpError("[Sync] Interrupted download recovery failed", e));
 
     // 如果开启了云预览，在首次同步后检查所有附件在服务端的状态
     if (plugin.settings.cloudPreviewEnabled) {
@@ -848,6 +851,10 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
               }
             } else {
               if (isLargeBinarySyncRisk(file.stat.size, plugin)) continue;
+              // 上次下载写盘被打断，本地文件可能残缺：本轮不列入（不上传），同步结束后重新下载
+              // The last download write was interrupted and the local file may be truncated: leave it out
+              // of this round (no upload); it is downloaded again after the round
+              if (hasPendingDownloadCommit(plugin, file.path)) continue;
               const attachmentLimit = (plugin.settings.attachmentSyncLimit ?? 50) * 1024 * 1024;
               if (file.stat.size > attachmentLimit) continue;
               const skipSync = plugin.settings.cloudPreviewEnabled && (!plugin.settings.cloudPreviewTypeRestricted || FileCloudPreview.isRestrictedType("." + file.extension));
@@ -923,6 +930,9 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
           if (++delCount % 100 === 0) await yieldToMain();
           if (isPathExcluded(path, plugin)) continue;
           if (!localPathsSet.has(path)) {
+            // 写盘被打断时本地文件可能不存在，这不是用户删除，不上报
+            // An interrupted download write may leave no local file; that is not a user deletion
+            if (hasPendingDownloadCommit(plugin, path)) continue;
             const item = { path: path, pathHash: hashContent(path) };
             if (path.endsWith(".md")) {
               delNotes.push(item);
