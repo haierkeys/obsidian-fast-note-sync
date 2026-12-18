@@ -723,6 +723,29 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
 }
 
 /**
+ * Notes (.md) travel on the note channel, and the outbound attachment handlers already skip them
+ * (fileModify, fileDelete, fileDeleteByPath, fileRename). Inbound attachment messages must skip
+ * them as well: the server can hold an attachment record whose path equals a note's path, and
+ * applying its delete, rename, update or mtime message here deleted, overwrote or renamed the note
+ * on every device. Returns true when the message was skipped and its page has been accounted for.
+ *
+ * 笔记 (.md) 走笔记通道，发送端的附件处理已跳过 .md；接收端的附件消息同样须跳过 .md，
+ * 否则服务端一条与笔记同路径的附件记录（删除、改名、更新、mtime）会在所有设备上删除、覆盖或改名该笔记。
+ */
+const skipNotePathAttachmentMessage = (plugin: FastSync, action: string, paths: string[], pageIndex?: number): boolean => {
+  const notePath = paths.find(path => normalizePath(path).endsWith(".md"))
+  if (notePath === undefined) return false
+  dump(`Skip attachment ${action} for a note path: ${notePath}`)
+  SyncLogManager.getInstance().addLog(
+    "receive", `${action}NotePathSkipped`,
+    "Attachment message for a note (.md) path ignored; notes are synced on the note channel.",
+    "error", notePath,
+  )
+  plugin.recordSyncCompleted('file', pageIndex)
+  return true
+}
+
+/**
  * 接收服务端文件更新通知 (FileSyncUpdate)
  */
 export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdateMessage, plugin: FastSync) {
@@ -735,6 +758,7 @@ export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdate
     plugin.recordSyncCompleted('file', data.pageIndex);
     return
   }
+  if (skipNotePathAttachmentMessage(plugin, "FileUpdate", [data.path], data.pageIndex)) return
   if (isLargeBinarySyncRisk(data.size, plugin)) {
     dump(`Skip file download for large attachment (${describeBinarySyncLimit()} limit): ${data.path}`, data.size)
     notifyLargeFileSkipped(plugin, data.path, data.size, `Fast Note Sync skipped large file download: ${data.path}`)
@@ -817,6 +841,8 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
     return
   }
 
+  if (skipNotePathAttachmentMessage(plugin, "FileDelete", [data.path], data.pageIndex)) return
+
   if (plugin.localStorageManager.getMetadata("isInitSync") && plugin.settings.cloudPreviewEnabled) {
     if (plugin.settings.cloudPreviewTypeRestricted) {
       const ext = data.path.substring(data.path.lastIndexOf(".")).toLowerCase();
@@ -877,6 +903,8 @@ export const receiveFileSyncMtime = async function (data: ReceiveMtimeMessage, p
     plugin.recordSyncCompleted('file', data.pageIndex);
     return
   }
+
+  if (skipNotePathAttachmentMessage(plugin, "FileMtime", [data.path], data.pageIndex)) return
 
   if (plugin.localStorageManager.getMetadata("isInitSync") && plugin.settings.cloudPreviewEnabled) {
     if (plugin.settings.cloudPreviewTypeRestricted) {
@@ -1210,6 +1238,8 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
     plugin.recordSyncCompleted('file', data.pageIndex);
     return
   }
+
+  if (skipNotePathAttachmentMessage(plugin, "FileRename", [data.oldPath, data.path], data.pageIndex)) return
 
   dump(`Receive file rename:`, data.oldPath, "->", data.path)
 
