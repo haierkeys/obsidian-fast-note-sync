@@ -20,7 +20,7 @@ function load(file, extra = {}, globals = {}) {
     require: id => id === 'obsidian' ? { normalizePath: x => x, TFile: MockFile, Platform: { isMobile: false } }
       : id.includes('helpers') ? helpers
       : id.includes('sync_log_manager') ? { SyncLogManager: { getInstance: () => logs } }
-      : extra[id] || (id.includes('operator_file') ? { sweepStalledDownloadSessions: async () => 0 } : {}) });
+      : extra[id] || (id.includes('operator_file') ? { sweepStalledDownloadSessions: async () => 0, recoverInterruptedDownloads: async () => 0, hasPendingDownloadCommit: () => false } : {}) });
   return module.exports;
 }
 
