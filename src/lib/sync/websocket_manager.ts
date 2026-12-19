@@ -1,6 +1,7 @@
 import { moment, Platform, normalizePath } from "obsidian";
 
-import { handleFileChunkDownload, BINARY_PREFIX_FILE_SYNC, clearUploadQueue, receiveFileUploadSessionNotFound } from "./operator_file";
+import { FORK_BUILD } from "../utils/fork_build";
+import { invalidateFileDownloads, handleFileChunkDownload, BINARY_PREFIX_FILE_SYNC, clearUploadQueue, receiveFileUploadSessionNotFound } from "./operator_file";
 import { dump, addRandomParam, showSyncNotice, safeStringify, getPluginDir, hashContent } from "../utils/helpers";
 import { enSendDTOToProtobuf, deReceivePacket } from "../../pb/protobuf_mapper";
 import { receiveOperators, startupSync, startupFullSync, settleAllBatchSendSessionsOnClose } from "./operator";
@@ -79,6 +80,8 @@ export class WebSocketManager {
   public client: WebSocketClient;
   private plugin: FastSync;
   private currentStartHandleId = 0;
+  private receivedFileDetails = new Set<string>();
+  private receivedFileContext: string | null = null;
   // startupDelay 按设置文案（setting.sync.startup_delay_desc）本意是只延迟"首次"检查更新，
   // 用于错开 Obsidian 启动时其他插件并发加载造成的卡顿；不应在每次断线重连时都重复套用。
   // startupDelay is documented as delaying only the "first" update check, to avoid contending
@@ -149,7 +152,10 @@ export class WebSocketManager {
           "&clientVersion=" +
           clientVersion +
           useProtoParam +
-          negotiationParams
+          negotiationParams +
+          // Unknown query parameters are ignored by the server; this makes the build visible
+          // in the connection log line on every device.
+          "&forkBuild=" + FORK_BUILD
         );
       },
       preConnectProbe: async () => {
@@ -164,6 +170,8 @@ export class WebSocketManager {
         dump("Service authorization");
       },
       onClose: (client, code, reason) => {
+        SyncLogManager.getInstance().addLog('error', 'ConnectionClosed',
+          `WebSocket closed: ${code} ${reason}`, 'error');
         if (this.plugin.isSyncing) {
           this.plugin.isSyncing = false;
           this.plugin.isSyncRequesting = false;
@@ -174,6 +182,9 @@ export class WebSocketManager {
           // and sending a full round under a dead context.
           this.plugin.syncState.activeSyncContext = null;
         }
+        this.receivedFileDetails.clear();
+        // Downloads requested on the closed connection may no longer commit.
+        invalidateFileDownloads(this.plugin);
         clearUploadQueue();
         this.plugin.concurrencyLimiter.clear();
         // 断线：清空所有在途上行批发送窗口会话的重传 timer（设计稿 §3.2 异常路径表）；
@@ -244,7 +255,17 @@ export class WebSocketManager {
   public triggerReconnect() {
     this.client.triggerReconnect();
   }
+  private hashStatePausesMessages(): boolean {
+    const hashes = this.plugin.fileHashManager;
+    return hashes?.isReady?.() === false ||
+      (hashes?.requiresFullSync?.() === true && !this.plugin.isSyncing);
+  }
+
   public SendMessage(action: WSAction.WSSendAction, data: unknown, before?: () => boolean, after?: () => void, context?: string) {
+    if (action !== WSAction.ClientReceiveInfo && this.hashStatePausesMessages()) {
+      dump(`Hash state not ready, outgoing message paused: ${action}`);
+      return Promise.resolve(true);
+    }
     const injectedData = this.injectContext(data, context);
     return this.client.SendMessage(action, injectedData, before, () => {
       // Record the send event in sync logs
@@ -254,6 +275,10 @@ export class WebSocketManager {
     });
   }
   public Send(action: WSAction.WSSendAction, data: unknown, after?: () => void, context?: string) {
+    if (action !== WSAction.ClientReceiveInfo && this.hashStatePausesMessages()) {
+      dump(`Hash state not ready, outgoing message paused: ${action}`);
+      return;
+    }
     const injectedData = this.injectContext(data, context);
     this.client.Send(action, injectedData, () => {
       // Record the send event in sync logs
@@ -281,7 +306,7 @@ export class WebSocketManager {
     return data;
   }
   public SendBinary(data: ArrayBuffer | Uint8Array, prefix: string, before?: () => boolean, after?: () => void) {
-    return this.client.SendBinary(data, prefix, before, after);
+    return this.client.SendBinary(data, prefix, () => this.hashStatePausesMessages() || before?.() === true, after);
   }
 
   private isStructuredMessageData(obj: unknown): obj is StructuredMessageData {
@@ -296,6 +321,7 @@ export class WebSocketManager {
     if (!this.isStructuredMessageData(data)) {
       return;
     }
+    if (msgAction !== WSAction.ClientReceiveAuth && msgAction !== WSAction.ClientReceiveInfo && this.hashStatePausesMessages()) return;
 
     // 记录接收到的消息
     if (msgAction) {
@@ -416,7 +442,12 @@ export class WebSocketManager {
       // Filter based on Context: if there's an active sync context, incoming messages (including Acks) must match
       if (this.plugin.syncState.activeSyncContext) {
         const isControlMsg = msgAction === WSAction.ClientReceiveAuth || msgAction === WSAction.ClientReceiveInfo;
-        if (!isControlMsg && data.context !== this.plugin.syncState.activeSyncContext) {
+        // Older servers omit context on the UpdateMtime response to NoteModify.
+        // Only admit a contextless response for a pending upload in this client.
+        const isPendingMtimeAck = msgAction === WSAction.NoteSyncMtime && !data.context
+          && typeof data.data?.path === 'string'
+          && this.plugin.pendingNoteModifies.has(data.data.path);
+        if (!isControlMsg && !isPendingMtimeAck && data.context !== this.plugin.syncState.activeSyncContext) {
           dump(`[SyncContext] Discard message ${msgAction} due to mismatched context. Expected: ${this.plugin.syncState.activeSyncContext}, Got: ${data.context}`);
           return;
         }
@@ -441,7 +472,25 @@ export class WebSocketManager {
           if (pageIndex !== undefined) merged.pageIndex = pageIndex;
           payload = merged;
         }
-        void handler(payload, this.plugin);
+        this.receivedFileDetails ??= new Set<string>();
+        const context = this.plugin.syncState.activeSyncContext;
+        if (this.receivedFileContext !== context) {
+          this.receivedFileDetails.clear();
+          this.receivedFileContext = context;
+        }
+        // Retransmission must not enqueue the same page item again while it is
+        // waiting for a slot or already processed. Non-paged live edits bypass this.
+        const path = (payload as { path?: string })?.path;
+        const detailKey = context && pageIndex !== undefined && typeof path === 'string'
+          && [WSAction.FileSyncUpdate, WSAction.FileUpload, WSAction.FileSyncMtime,
+              WSAction.FileSyncDelete, WSAction.FileSyncRename].includes(msgAction)
+          ? JSON.stringify([context, pageIndex, msgAction, path]) : null;
+        if (detailKey && this.receivedFileDetails.has(detailKey)) return;
+        if (detailKey) this.receivedFileDetails.add(detailKey);
+        void Promise.resolve(handler(payload, this.plugin)).catch(error => {
+          if (detailKey) this.receivedFileDetails.delete(detailKey);
+          dump('Sync handler failed', msgAction, error instanceof Error ? `${error.name}: ${error.message}` : error);
+        });
         this.client.notifyActivity();
       }
     }
@@ -513,10 +562,15 @@ export class WebSocketManager {
       const startTime = Date.now();
 
       while (!this.plugin.fileHashManager || !this.plugin.fileHashManager.isReady()) {
+        if (this.plugin.fileHashManager?.hasRemoteChanged?.()) {
+          showSyncNotice($("ui.hash_recovery.remote_changed"));
+          return;
+        }
+        if (this.plugin.fileHashManager?.requiresRecovery?.()) return;
         if (Date.now() - startTime > maxWaitTime) {
           dump(`FileHashManager initialization timeout after ${maxWaitTime}ms`);
           showSyncNotice("文件哈希管理器初始化超时,同步可能不稳定");
-          break;
+          return;
         }
         await new Promise((resolve) => window.setTimeout(resolve, 100));
       }

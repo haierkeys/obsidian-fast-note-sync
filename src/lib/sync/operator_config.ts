@@ -111,7 +111,10 @@ export const configModify = async function (path: string, plugin: FastSync, even
     plugin.pendingConfigDeleteAcks.delete(path)
     plugin.pendingConfigModifies.set(path, contentHash)
     plugin.localStorageManager.savePending('pendingConfigModifies', plugin.pendingConfigModifies)
-    await plugin.concurrencyLimiter.waitForSlot(path)
+    if (!await plugin.concurrencyLimiter.waitForSlot(path)) {
+        plugin.removeIgnoredConfigFile(path)
+        return
+    }
     void plugin.websocket.SendMessage("SettingModify", data)
 
     plugin.removeIgnoredConfigFile(path)
@@ -135,7 +138,10 @@ export const configDelete = async function (path: string, plugin: FastSync, even
         path: path,
         pathHash: hashContent(path),
     }
-    await plugin.concurrencyLimiter.waitForSlot(path)
+    if (!await plugin.concurrencyLimiter.waitForSlot(path)) {
+        plugin.removeIgnoredConfigFile(path)
+        return
+    }
     void plugin.websocket.SendMessage("SettingDelete", data, undefined, () => {
         // 消息真正写入 TCP 缓冲区后加入 pending set，等待 SettingDeleteAck 再删 hash
         // Add to pending set only after message is actually buffered; remove hash only on SettingDeleteAck
@@ -334,7 +340,10 @@ export const receiveConfigUpload = async function (data: ReceivePathMessage, plu
     if (data.pageIndex !== undefined) {
         plugin.syncState.pendingConfigPushPageIndex.set(data.path, data.pageIndex)
     }
-    await plugin.concurrencyLimiter.waitForSlot(data.path)
+    if (!await plugin.concurrencyLimiter.waitForSlot(data.path)) {
+        plugin.removeIgnoredConfigFile(data.path)
+        return
+    }
     void plugin.websocket.SendMessage("SettingModify", sendData, undefined, function () {
         plugin.removeIgnoredConfigFile(data.path);
     }, (data as ReceivePathMessage & { context?: string }).context);
@@ -404,18 +413,35 @@ export const receiveConfigSyncDelete = async function (data: { path: string, las
             // 记录删除路径
             plugin.lastSyncPathDeleted.add(data.path)
             try {
-                await plugin.app.vault.adapter.remove(fullPath)
+                // Obsidian's adapter returns void; verify the path rather than testing truthiness.
+                const result: unknown = await plugin.app.vault.adapter.trashLocal(fullPath)
+                if (await plugin.app.vault.adapter.exists(fullPath)) {
+                    throw new Error("Could not move config file to trash")
+                }
+                if (result === false) {
+                    plugin.configSyncTasks.alreadyAbsent = (plugin.configSyncTasks.alreadyAbsent ?? 0) + 1
+                } else {
+                    plugin.configSyncTasks.deleted = (plugin.configSyncTasks.deleted ?? 0) + 1
+                    SyncLogManager.getInstance().addLog('receive', 'SettingSyncDelete', undefined, 'success', data.path,
+                        undefined, { skipPersist: true })
+                }
             } finally {
                 // 延时 500ms 清理
                 window.setTimeout(() => {
                     plugin.lastSyncPathDeleted.delete(data.path)
                 }, 500);
             }
+        } else {
+            plugin.configSyncTasks.alreadyAbsent = (plugin.configSyncTasks.alreadyAbsent ?? 0) + 1
         }
     } catch (e) {
         dumpError("[receiveConfigSyncDelete] error:", e)
         SyncLogManager.getInstance().addLog('receive', 'ConfigDelete', e instanceof Error ? e.message : String(e), 'error', data.path);
         plugin.configSyncTasks.failed++
+        // Preserve hash/state when moving to trash fails; never fall back to remove.
+        if (data.path) plugin.concurrencyLimiter.releaseSlot(data.path)
+        plugin.recordSyncCompleted('setting', data.pageIndex)
+        return
     }
 
     // 更新 ConfigManager 的文件状态

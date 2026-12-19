@@ -234,6 +234,8 @@ export const stringifyRules = function (rules: SyncRule[]): string {
 export const isPathExcluded = function (path: string, plugin: FastSync): boolean {
   const { syncExcludeFolders, syncExcludeExtensions, syncExcludeWhitelist } = plugin.settings
   const normalizedPath = path.replace(/\\/g, "/")
+  // Recovery copies must never be uploaded or deleted by remote sync, even with a whitelist.
+  if (normalizedPath === '.trash' || normalizedPath.startsWith('.trash/')) return true
 
   // 0. 检查白名单 (优先级最高)
   if (syncExcludeWhitelist) {
@@ -312,6 +314,8 @@ export const isInWhitelist = function (path: string, plugin: FastSync): boolean 
  */
 export const configIsPathExcluded = function (relativePath: string, plugin: FastSync): boolean {
   const normalizedPath = relativePath.replace(/\\/g, "/")
+  // Recovery copies must never be uploaded or deleted by remote sync, even with a whitelist.
+  if (normalizedPath === '.trash' || normalizedPath.startsWith('.trash/')) return true
   const { syncExcludeFolders, syncExcludeWhitelist } = plugin.settings
 
   // 固定排除插件自身的数据库和缓存文件，无论如何都不进行同步
@@ -320,8 +324,12 @@ export const configIsPathExcluded = function (relativePath: string, plugin: Fast
   if (
     normalizedPath === `${pluginSelfDir}/configHashMap.json` ||
     normalizedPath === `${pluginSelfDir}/fileHashMap.json` ||
+    normalizedPath === `${pluginSelfDir}/fileHashMap.previous.json` ||
     normalizedPath === `${pluginSelfDir}/syncHashMap.json` ||
+    normalizedPath === `${pluginSelfDir}/syncHashMap.previous.json` ||
     normalizedPath === `${pluginSelfDir}/folderSnapshot.json` ||
+    normalizedPath === `${pluginSelfDir}/hash-state-backups` ||
+    normalizedPath.startsWith(`${pluginSelfDir}/hash-state-backups/`) ||
     normalizedPath === `${pluginSelfDir}/conflict-notes` ||
     normalizedPath.startsWith(`${pluginSelfDir}/conflict-notes/`)
   ) {
@@ -655,7 +663,12 @@ export const yieldToMain = (): Promise<void> => {
   return new Promise((resolve) => {
     if (typeof MessageChannel !== "undefined") {
       const channel = new MessageChannel()
-      channel.port1.onmessage = () => resolve()
+      channel.port1.onmessage = () => {
+        channel.port1.onmessage = null
+        channel.port1.close()
+        channel.port2.close()
+        resolve()
+      }
       channel.port2.postMessage(null)
     } else {
       window.setTimeout(resolve, 0)
@@ -704,8 +717,10 @@ export class LocalStateFileMirror {
   private isWriting: boolean = false;
   private rerunAfterWrite: boolean = false;
   private writeTimer: number | null = null;
+  private lastWriteSucceeded: boolean | null = null;
+  private writePromise: Promise<void> | null = null;
 
-  constructor(plugin: FastSync, fileName: string) {
+  constructor(plugin: FastSync, fileName: string, private readonly writeSnapshot?: (data: string) => Promise<void>) {
     this.plugin = plugin;
     this.mirrorPath = `${getPluginDir(plugin)}/${fileName}`;
     // 挡在配置同步之外，防止镜像文件本身被当作配置项同步
@@ -715,13 +730,14 @@ export class LocalStateFileMirror {
   /**
    * 读取镜像文件内容；不存在或异常均返回 null，绝不弹 toast
    */
-  async read(): Promise<string | null> {
+  async read(strict = false): Promise<string | null> {
     try {
       const exists = await this.plugin.app.vault.adapter.exists(this.mirrorPath);
       if (!exists) return null;
       return await this.plugin.app.vault.adapter.read(this.mirrorPath);
     } catch (error) {
       dump(`LocalStateFileMirror: 读取镜像文件失败: ${this.mirrorPath}`, error);
+      if (strict) throw error;
       return null;
     }
   }
@@ -751,12 +767,16 @@ export class LocalStateFileMirror {
     this.isWriting = true;
     this.pendingWrite = false;
     const data = this.latestData;
-    void this.plugin.app.vault.adapter.write(this.mirrorPath, data)
+    this.writePromise = (this.writeSnapshot?.(data) ?? this.plugin.app.vault.adapter.write(this.mirrorPath, data))
+      .then(() => { this.lastWriteSucceeded = true; })
       .catch((error) => {
+        this.lastWriteSucceeded = false;
+        this.pendingWrite = true;
         dump(`LocalStateFileMirror: 写入镜像文件失败: ${this.mirrorPath}`, error);
       })
       .finally(() => {
         this.isWriting = false;
+        this.writePromise = null;
         if (this.rerunAfterWrite) {
           this.rerunAfterWrite = false;
           this.pendingWrite = true;
@@ -775,6 +795,16 @@ export class LocalStateFileMirror {
     }
     if (!this.pendingWrite) return;
     this.doWrite();
+  }
+
+  getWriteDiagnostics() {
+    return { pending: this.pendingWrite, writing: this.isWriting, lastWriteSucceeded: this.lastWriteSucceeded };
+  }
+
+  async flushAsync(): Promise<void> {
+    this.flush();
+    while (this.writePromise) await this.writePromise;
+    if (this.pendingWrite || this.lastWriteSucceeded === false) throw new Error("Hash mirror write did not persist");
   }
 }
 

@@ -9,6 +9,9 @@ export interface SyncTaskStats {
   needModify: number;   // 需要修改 / Need to modify
   needSyncMtime: number; // 需要同步时间戳 / Need to sync mtime
   needDelete: number;   // 需要删除 / Need to delete
+  // Display-only outcomes; never substitute these for protocol task/page counters.
+  deleted?: number;       // Successfully moved to local trash
+  alreadyAbsent?: number; // Deletion records that found no local target
   completed: number;    // 已处理数量（含成功与失败，驱动完成判定/翻页 ACK，语义不变） / Processed count (success + failure; drives completion detection / page ACK, semantics unchanged)
   failed: number;       // 其中处理失败的数量，仅用于统计展示，不参与完成判定 / Subset that failed; stats-only, does not affect completion detection
 }
@@ -80,6 +83,7 @@ export class SyncState {
   isWaitClearSync = false;
   /** 当前同步类型 / Current sync type */
   currentSyncType: "full" | "incremental" = "incremental";
+  revalidatingHashState = false;
   /** 当前活跃的同步上下文 UUID / Current active sync context UUID */
   activeSyncContext: string | null = null;
   /** 用户通过 ribbon 手动触发的待执行同步类型（断开时暂存，重连成功后执行）
@@ -240,6 +244,7 @@ export class SyncState {
     this.configSyncEnd = false;
     this.folderSyncEnd = false;
     this.offlineGuardSkippedThisRound = false;
+    this.revalidatingHashState = false;
     // 注意：不再清空 scannedXxxHashes。这些哈希是扫描期实打实算出来的，条目自带 mtime/size 校验，
     // 留到下一轮同步结束时提交依然有效；在这里清空会把上一轮（可能仍在收尾）算出的哈希白白丢掉，
     // 导致同一批文件每次同步都要重算。提交由 operator.ts 的 commitScannedHashes 按键移除。

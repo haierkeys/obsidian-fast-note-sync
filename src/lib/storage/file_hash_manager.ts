@@ -1,5 +1,7 @@
-import { hashContentAsync, dump, isPathExcluded, showSyncNotice, isLargeBinarySyncRisk, describeBinarySyncLimit, logMemorySnapshot, hashFileAsync, debounce, LocalStateFileMirror } from "../utils/helpers";
+import { hashContentAsync, dump, isPathExcluded, showSyncNotice, isLargeBinarySyncRisk, describeBinarySyncLimit, logMemorySnapshot, hashFileAsync, debounce, generateUUID, getPluginDir } from "../utils/helpers";
 import type FastSync from "../../main";
+import { VersionedHashStore, type BaselineIdentity } from "./versioned_hash_store";
+import { $ } from "../../i18n/lang";
 
 
 /**
@@ -11,6 +13,27 @@ interface HashCache {
   size: number;
 }
 
+interface HashRestoreDiagnostics {
+  cacheSource: "localStorage" | "mirror" | "rebuild";
+  baselineSource: "localStorage" | "mirror" | "none" | "conflict";
+  cacheEntries: number;
+  baselineEntries: number;
+}
+
+const DEVICE_KEY = "fns-hashStateDevice";
+
+function remoteTarget(settings: FastSync["settings"]): string {
+  const api = (settings.api ?? "").trim().replace(/\/+$/, "");
+  // Normalize the authority, not the case-sensitive URL path or vault name.
+  return JSON.stringify([api.replace(/^[a-z][a-z\d+.-]*:\/\/[^/?#]+/i, origin => origin.toLowerCase()),
+    (settings.vault ?? "").trim(), (settings.apiToken ?? "").trim()]);
+}
+
+async function remoteScope(target: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(target));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /**
  * 文件哈希管理器
  * 负责管理文件路径与哈希值的映射关系,存储在 localStorage 中
@@ -19,26 +42,35 @@ export class FileHashManager {
   private plugin: FastSync;
   private hashMap: Map<string, HashCache> = new Map();
   private syncHashMap: Map<string, string> = new Map(); // path -> baseHash
+  private confirmed = new Set<string>();
+  private device = "";
+  private target: string | null = null;
+  private scope = "";
+  private needsFullSync = false;
+  private explicitlyRecovered = false;
+  private savedCursors: BaselineIdentity["cursors"] = [0, 0];
   private storageKey: string;
   private syncStorageKey: string;
   private isInitialized: boolean = false;
+  private restoreDiagnostics: HashRestoreDiagnostics | null = null;
+  private isRecovering = false;
   // 脏标记 + 防抖落盘：高频单条写入（下载/Ack 路径）不再逐条同步整表 JSON.stringify，
   // 避免高频写 localStorage 阻塞主线程导致界面白屏
   private isDirty: boolean = false;
   private debouncedFlush: () => void;
   // 文件镜像：localStorage 被移动端系统清除后的兜底恢复
-  private mirror: LocalStateFileMirror;
-  private syncMirror: LocalStateFileMirror;
+  private mirror: VersionedHashStore;
+  private syncMirror: VersionedHashStore;
 
   constructor(plugin: FastSync) {
     this.plugin = plugin;
     // 与 vault 名无关的稳定存储键：iCloud 手机端会把库文件夹改名，绑定 vault 名的旧 key 会失效
-    // (与 local_storage_manager.ts getInternalKey 的修复同理)，历史键迁移见 loadFromStorage
+    // (与 local_storage_manager.ts getInternalKey 的修复同理)，历史键迁移由 VersionedHashStore 处理
     this.storageKey = `fns-fileHashMap`;
     this.syncStorageKey = `fns-syncHashMap`;
     this.debouncedFlush = debounce(() => this.flush(), 500);
-    this.mirror = new LocalStateFileMirror(plugin, "fileHashMap.json");
-    this.syncMirror = new LocalStateFileMirror(plugin, "syncHashMap.json");
+    this.mirror = new VersionedHashStore(plugin, this.storageKey, "fileHashMap.json", "cache");
+    this.syncMirror = new VersionedHashStore(plugin, this.syncStorageKey, "syncHashMap.json", "baseline");
   }
 
   /**
@@ -53,9 +85,13 @@ export class FileHashManager {
    * 立即将脏数据落盘（用于同步结束、插件卸载等需要保证持久化的时机）
    */
   flush(): void {
+    if (!this.isReady()) return;
     if (this.isDirty) {
       this.isDirty = false;
       this.saveToStorage();
+    } else {
+      const cursors = this.readCursors();
+      if (cursors.some((time, i) => time !== this.savedCursors[i])) this.saveBaselineToStorage(cursors);
     }
     // 最后冲镜像：既包含 saveToStorage 刚安排的一份，也包含与 isDirty 无关的防抖中镜像写
     this.mirror.flush();
@@ -64,80 +100,194 @@ export class FileHashManager {
 
   /**
    * 初始化哈希表
-   * 只在 localStorage 不存在时执行完整的文件遍历；localStorage 未命中时先尝试文件镜像恢复，
-   * 镜像也没有才真正重建 (移动端 localStorage 被系统清除时避免每次启动全量重建 + 弹通知)
+   * 比较 localStorage 与文件镜像的版本后恢复；两处都无有效缓存才重建。
+   * Compare both storage revisions before restoring; conflicting baselines pause sync.
    */
   async initialize(): Promise<void> {
     dump("FileHashManager: 开始初始化");
-
-    // 1. 尝试加载本地最新计算哈希缓存表 (hashMap)
-    const loaded = this.loadFromStorage();
-    let hasRestoredMap = false;
-
-    if (loaded) {
-      dump(`FileHashManager: 从 localStorage 加载本地哈希缓存成功,共 ${this.hashMap.size} 个文件`);
-      hasRestoredMap = true;
-    } else {
-      const mirrored = await this.mirror.read();
-      if (mirrored && this.parseAndLoad(mirrored)) {
-        dump("FileHashManager: 从文件镜像恢复本地哈希缓存成功");
-        this.saveToStorage();
-        hasRestoredMap = true;
+    this.isInitialized = false;
+    this.restoreDiagnostics = null;
+    let cacheSource: HashRestoreDiagnostics["cacheSource"] = "rebuild";
+    let baselineSource: HashRestoreDiagnostics["baselineSource"] = "none";
+    try {
+      this.target = remoteTarget(this.plugin.settings);
+      this.scope = await remoteScope(this.target);
+      const [cache, baseline] = await Promise.all([this.mirror.load(), this.syncMirror.load()]);
+      if (this.hasRemoteChanged() || cache.source === "conflict" || baseline.source === "conflict") {
+        throw new Error("Saved hash snapshots conflict or their target changed during initialization");
       }
-    }
-
-    if (!hasRestoredMap) {
-      dump("FileHashManager: localStorage 与文件镜像均无本地缓存,开始构建哈希映射");
-      await this.buildFileHashMap();
-    }
-
-    // 2. 尝试加载云端确认同步基准表 (syncHashMap)
-    const loadedSync = this.loadSyncFromStorage();
-    let hasRestoredSync = false;
-
-    if (loadedSync) {
-      dump(`FileHashManager: 从 localStorage 加载同步基准成功,共 ${this.syncHashMap.size} 个文件`);
-      hasRestoredSync = true;
-    } else {
-      const mirroredSync = await this.syncMirror.read();
-      if (mirroredSync && this.parseAndLoadSync(mirroredSync)) {
-        dump("FileHashManager: 从文件镜像恢复同步基准成功");
-        this.saveSyncToStorage();
-        hasRestoredSync = true;
+      const localOwner = baseline.local?.identity?.device;
+      const mirrorOwner = baseline.mirror?.identity?.device;
+      if (localOwner && mirrorOwner && localOwner !== mirrorOwner) {
+        const selected = baseline.snapshot?.identity;
+        const marker: unknown = this.plugin.app.loadLocalStorage(DEVICE_KEY);
+        if (!selected || selected.device !== marker || (baseline.source !== "localStorage" && !selected.recovered)) {
+          throw new Error("Saved baseline snapshots have different device origins");
+        }
       }
-    }
-
-    // 3. 数据平滑迁移：全新用户或旧版插件升级用户 (syncHashMap 尚未创建但 hashMap 已有历史数据)
-    if (!hasRestoredSync) {
-      dump("FileHashManager: 同步基准表无数据，正在使用本地哈希缓存进行平滑继承迁移...");
-      for (const [path, cache] of this.hashMap.entries()) {
-        this.syncHashMap.set(path, cache.hash);
+      this.loadDevice(localOwner);
+      if (baseline.snapshot && baseline.source) {
+        const identity = baseline.snapshot.identity;
+        const cursorAhead = identity && this.readCursors().some((time, i) => time > identity.cursors[i]);
+        this.applyBaseline(baseline.snapshot.data, identity, baseline.damagedMirror || cursorAhead);
+        baselineSource = baseline.source;
+      } else {
+        this.needsFullSync = this.hasLocalSyncHistory();
       }
-      this.saveSyncToStorage();
+      if (cache.snapshot && cache.source) {
+        this.applyCache(cache.snapshot.data);
+        cacheSource = cache.source;
+      } else {
+        await this.buildFileHashMap();
+      }
+      if (this.hasRemoteChanged()) throw new Error("Remote changed while restoring hash snapshots");
+      // Persist only after both tables have been validated. Scans never create acknowledged history.
+      this.isInitialized = true;
+      this.saveToStorage();
+    } catch (error) {
+      this.isInitialized = false;
+      this.restoreDiagnostics = { cacheSource, baselineSource: "conflict", cacheEntries: 0, baselineEntries: 0 };
+      dump("FileHashManager: cannot safely restore saved hash state", error);
+      showSyncNotice($("ui.hash_recovery.required"));
+      return;
     }
 
-    this.isInitialized = true;
+    this.restoreDiagnostics = {
+      cacheSource, baselineSource,
+      cacheEntries: this.hashMap.size, baselineEntries: this.syncHashMap.size,
+    };
+    dump("FileHashManager: startup restore", this.restoreDiagnostics);
   }
 
-  private loadSyncFromStorage(): boolean {
+  requiresRecovery(): boolean {
+    return this.restoreDiagnostics?.baselineSource === "conflict";
+  }
+
+  hasRemoteChanged(): boolean {
+    return this.target !== null && remoteTarget(this.plugin.settings) !== this.target;
+  }
+
+  requiresFullSync(): boolean {
+    return this.needsFullSync;
+  }
+
+  wasExplicitlyRecovered(): boolean {
+    return this.explicitlyRecovered;
+  }
+
+  markFullSyncComplete(): void {
+    if (!this.isReady() || !this.needsFullSync) return;
+    this.needsFullSync = false;
+    this.explicitlyRecovered = false;
+    this.scheduleSave();
+    this.flush();
+  }
+
+  private hasLocalSyncHistory(): boolean {
+    const storage = this.plugin.localStorageManager;
+    return !!storage && (storage.getMetadata("isInitSync") === true ||
+      (["lastNoteSyncTime", "lastFileSyncTime", "lastFolderSyncTime", "lastConfigSyncTime", "lastSyncSuccessTime"] as const)
+        .some(key => Number(storage.getMetadata(key)) > 0));
+  }
+
+  private readCursors(): BaselineIdentity["cursors"] {
+    const storage = this.plugin.localStorageManager;
+    const read = (key: "lastNoteSyncTime" | "lastFileSyncTime") => {
+      const value = Number(storage?.getMetadata(key));
+      return Number.isFinite(value) && value > 0 ? value : 0;
+    };
+    return [read("lastNoteSyncTime"), read("lastFileSyncTime")];
+  }
+
+  private loadDevice(localDevice?: string): void {
+    const saved: unknown = this.plugin.app.loadLocalStorage(DEVICE_KEY);
+    this.device = (typeof saved === "string" && saved) || localDevice || generateUUID();
+    if (saved === this.device) return;
     try {
-      const data = this.plugin.app.loadLocalStorage(this.syncStorageKey) as string | null;
-      if (!data) return false;
-      return this.parseAndLoadSync(data);
+      this.plugin.app.saveLocalStorage(DEVICE_KEY, this.device);
+      if (this.plugin.app.loadLocalStorage(DEVICE_KEY) !== this.device) dump("Hash-state device marker did not persist");
     } catch (error) {
-      dump("FileHashManager: 从 localStorage 加载同步基准失败", error);
-      return false;
+      dump("Could not persist hash-state device marker", error);
     }
   }
 
-  private parseAndLoadSync(data: string): boolean {
+  private applyBaseline(data: Record<string, unknown>, identity?: BaselineIdentity, uncertain = false): void {
+    const scoped = identity?.scope === this.scope;
+    const trusted = scoped && identity.device === this.device && !uncertain;
+    this.syncHashMap.clear();
+    this.confirmed.clear();
+    if (!identity || scoped) {
+      for (const [path, hash] of Object.entries(data)) {
+        if (typeof hash === "string") this.syncHashMap.set(path, hash);
+      }
+      if (trusted) this.confirmed = new Set(identity.confirmed);
+    }
+    this.needsFullSync = !trusted || !!identity?.needsFullSync ||
+      (this.confirmed.size > 0 && this.plugin.localStorageManager?.getMetadata("isInitSync") !== true);
+    this.explicitlyRecovered = scoped && !!identity?.recovered;
+  }
+
+  private baselineIdentity(cursors = this.readCursors()): BaselineIdentity {
+    return { scope: this.scope, device: this.device, confirmed: [...this.confirmed].sort(),
+      cursors, recovered: this.explicitlyRecovered, needsFullSync: this.needsFullSync };
+  }
+
+  async recoverFromMirrors(baselineSlot?: 0 | 1): Promise<void> {
+    if (this.plugin.isSyncing) throw new Error("Finish or cancel the current sync before recovery");
+    if (this.isRecovering) throw new Error("Hash-state recovery is already running");
+    const wasReady = this.isReady();
+    if (!wasReady && !this.requiresRecovery()) throw new Error("Hash state is not ready for recovery");
+    if (wasReady) this.flush();
+    this.isRecovering = true;
     try {
-      const parsed = JSON.parse(data) as Record<string, string>;
-      this.syncHashMap = new Map(Object.entries(parsed));
-      return true;
-    } catch (error) {
-      dump("FileHashManager: 解析同步基准哈希数据失败", error);
-      return false;
+      // Drain any pending normal writes before reading the sources selected for recovery.
+      if (wasReady) await Promise.all([this.mirror.flushAsync(), this.syncMirror.flushAsync()]);
+      const [cache, baseline] = await Promise.all([this.mirror.load(), this.syncMirror.load(baselineSlot)]);
+      if (!baseline.mirror) throw new Error("No valid baseline mirror is available");
+      if (baselineSlot === undefined && baseline.slotConflict) throw new Error("Choose a syncHashMap mirror slot");
+      if (this.hasRemoteChanged() || (baseline.mirror.identity && baseline.mirror.identity.scope !== this.scope)) {
+        throw new Error("The saved baseline mirror belongs to a different remote");
+      }
+      const adapter = this.plugin.app.vault.adapter;
+      const dir = `${getPluginDir(this.plugin)}/hash-state-backups`;
+      if (!await adapter.exists(dir)) await adapter.mkdir(dir);
+      let suffix = 0, backup: string;
+      do { backup = `${dir}/${Date.now()}-${suffix++}`; } while (await adapter.exists(backup));
+      await adapter.mkdir(backup);
+      await this.mirror.backupSources(backup, cache);
+      await this.syncMirror.backupSources(backup, baseline);
+      const device: unknown = this.plugin.app.loadLocalStorage(DEVICE_KEY);
+      if (typeof device === "string") {
+        const path = `${backup}/hashStateDevice.localStorage.txt`;
+        await adapter.write(path, device);
+        if (await adapter.read(path) !== device) throw new Error("Hash-state device backup verification failed");
+      }
+      if (this.hasRemoteChanged()) throw new Error("Remote changed during recovery");
+      this.isInitialized = false;
+      this.restoreDiagnostics = { cacheSource: "mirror", baselineSource: "conflict",
+        cacheEntries: 0, baselineEntries: 0 };
+      this.loadDevice(baseline.local?.identity?.device);
+      this.applyBaseline(baseline.mirror.data, baseline.mirror.identity, true);
+      this.explicitlyRecovered = true;
+      // Choosing a mirror does not attest that it matches the current local cursors.
+      this.needsFullSync = true;
+      this.hashMap.clear();
+      if (cache.mirror && !cache.slotConflict) {
+        this.applyCache(cache.mirror.data);
+      } else {
+        await this.buildFileHashMap();
+      }
+      if (this.hasRemoteChanged()) throw new Error("Remote changed during recovery");
+      const cacheEncoded = this.mirror.stageRecovery(Object.fromEntries(this.hashMap));
+      await this.mirror.flushAsync();
+      const baselineEncoded = this.syncMirror.stageRecovery(Object.fromEntries(this.syncHashMap), this.baselineIdentity());
+      await this.syncMirror.flushAsync();
+      if (this.hasRemoteChanged()) throw new Error("Remote changed during recovery; original snapshots are backed up");
+      this.mirror.commitRecovery(cacheEncoded);
+      this.syncMirror.commitRecovery(baselineEncoded);
+      // Stay paused; only a new startup can select and validate the recovered records.
+    } finally {
+      this.isRecovering = false;
     }
   }
 
@@ -145,7 +295,18 @@ export class FileHashManager {
    * 检查是否已初始化
    */
   isReady(): boolean {
-    return this.isInitialized;
+    return this.isInitialized && !this.isRecovering && !this.hasRemoteChanged();
+  }
+
+  getRestoreDiagnostics(): HashRestoreDiagnostics | null {
+    return this.restoreDiagnostics ? { ...this.restoreDiagnostics } : null;
+  }
+
+  getPersistenceDiagnostics() {
+    return { ready: this.isReady(), recoveryRequired: this.requiresRecovery(), needsFullSync: this.needsFullSync,
+      confirmedBaselines: this.confirmed.size,
+      cacheEntries: this.hashMap.size, baselineEntries: this.syncHashMap.size,
+      cache: this.mirror.getDiagnostics(), baseline: this.syncMirror.getDiagnostics() };
   }
 
   private async buildFileHashMap(): Promise<void> {
@@ -228,9 +389,6 @@ export class FileHashManager {
         await Promise.all(Array.from(hashInFlight));
       }
 
-      // 保存到 localStorage
-      this.saveToStorage();
-
       notice.setMessage(`文件哈希映射初始化完成! 共处理 ${totalFiles} 个文件`);
       window.setTimeout(() => notice.hide(), 3000);
 
@@ -259,23 +417,27 @@ export class FileHashManager {
   /**
    * 获取指定路径的同步基准哈希值 (提供给同步作为 baseHash 的唯一来源)
    */
-  getPathHash(path: string): string | null {
-    return this.syncHashMap.get(path) || null;
+  getPathHash(path: string, currentContentHash?: string): string | null {
+    if (!this.isReady()) return null;
+    const hash = this.syncHashMap.get(path);
+    return hash && (this.confirmed.has(path) || currentContentHash === hash) ? hash : null;
   }
 
   /**
    * 获取已成功同步的所有文件路径 (用于检测离线删除与拉取缺失文件)
    */
   getAllPaths(): string[] {
-    return Array.from(this.syncHashMap.keys());
+    return this.isReady() ? [...this.confirmed] : [];
   }
 
   /**
    * 添加或更新单个文件的对齐基准哈希值 (在 Ack 确认或收到推送时调用)
    */
   setFileHash(path: string, hash: string, mtime: number = 0, size: number = 0): void {
+    if (!this.isReady() || !hash) return;
     this.hashMap.set(path, { hash, mtime, size });
     this.syncHashMap.set(path, hash);
+    this.confirmed.add(path);
     this.scheduleSave();
   }
 
@@ -284,150 +446,74 @@ export class FileHashManager {
    * SyncEnd fallback cannot prove server confirmed the write; only Ack path may update syncHashMap
    */
   setFileHashes(entries: Iterable<[string, string]>, getStat?: (path: string) => { mtime?: number; size?: number } | null | undefined): void {
+    if (!this.isReady()) return;
     let changed = false;
     for (const [path, hash] of entries) {
       const stat = getStat?.(path);
       this.hashMap.set(path, { hash, mtime: stat?.mtime || 0, size: stat?.size || 0 });
       changed = true;
     }
-    if (changed) this.saveToStorage();
+    if (changed) this.saveCacheToStorage();
   }
 
   /**
    * 删除指定路径的哈希
    */
   removeFileHash(path: string): void {
+    if (!this.isReady()) return;
     const deleted1 = this.hashMap.delete(path);
     const deleted2 = this.syncHashMap.delete(path);
+    this.confirmed.delete(path);
     if (deleted1 || deleted2) {
       this.scheduleSave();
     }
   }
 
   removeFileHashes(paths: Iterable<string>): void {
+    if (!this.isReady()) return;
     let changed = false;
     for (const path of paths) {
       changed = this.hashMap.delete(path) || changed;
       changed = this.syncHashMap.delete(path) || changed;
+      this.confirmed.delete(path);
     }
     if (changed) this.scheduleSave();
-  }
-
-  /**
-   * 从 localStorage 加载哈希映射
-   */
-  private loadFromStorage(): boolean {
-    try {
-      let data = this.plugin.app.loadLocalStorage(this.storageKey) as string | null;
-
-      // 迁移逻辑：如果新键无数据，按由新到旧依次回溯历史键格式
-      if (!data) {
-        const vaultName = this.plugin.app.vault.getName();
-        const legacyKeys = [
-          `fns-${vaultName}-fileHashMap`,                      // 上一版：绑定本地库名的稳定前缀
-          `fast-note-sync-${vaultName}-fileHashMap`,           // 更早版
-          `fast-note-sync-${vaultName}-file-hash-map`,         // 更更早版
-          `fast-note-sync-file-hash-map-${vaultName}`,         // 最原始格式
-        ];
-        for (const legacyKey of legacyKeys) {
-          data = this.plugin.app.loadLocalStorage(legacyKey) as string | null;
-          if (data) break;
-        }
-
-        if (data) {
-          dump("FileHashManager: 发现旧版哈希表数据，执行迁移");
-          this.plugin.app.saveLocalStorage(this.storageKey, data);
-        } else {
-          return false;
-        }
-      }
-
-      return this.parseAndLoad(data);
-    } catch (error) {
-      dump("FileHashManager: 从 localStorage 加载失败", error);
-      return false;
-    }
   }
 
   /**
    * 解析哈希表数据并装入 this.hashMap，兼容旧版仅存哈希字符串的格式
    * Parse hash map data and load it into this.hashMap, compatible with the old hash-only string format
    */
-  private parseAndLoad(data: string): boolean {
-    try {
-      const parsed = JSON.parse(data) as Record<string, unknown>;
-      // 数据迁移逻辑：如果值是字符串，说明是旧版数据，需要重新构建或设为默认值
-      // Data migration: if value is string, it's old version data; need to migrate or default
-      const migratedMap = new Map<string, HashCache>();
-      let needsSave = false;
-
-      for (const [path, value] of Object.entries(parsed)) {
-        if (typeof value === "string") {
-          // 旧版数据：只有哈希。由于缺失 mtime/size，我们将它们设为 0，
-          // 这样下次同步时会重新触发计算并更新为新格式。
-          // Old data: hash only. Set mtime/size to 0 so next sync triggers recalculation and updates to new format.
-          migratedMap.set(path, { hash: value, mtime: 0, size: 0 });
-          needsSave = true;
-        } else {
-          migratedMap.set(path, value as HashCache);
-        }
+  private applyCache(data: Record<string, unknown>): void {
+    const migratedMap = new Map<string, HashCache>();
+    for (const [path, value] of Object.entries(data)) {
+      if (typeof value === "string") {
+        // Legacy string-only entries cannot match real file stat metadata.
+        migratedMap.set(path, { hash: value, mtime: -1, size: -1 });
+      } else {
+        const incoming = value as HashCache; // Decoded by the versioned cache store.
+        migratedMap.set(path, incoming);
       }
-
-      this.hashMap = migratedMap;
-      if (needsSave) this.saveToStorage();
-
-      return true;
-    } catch (error) {
-      dump("FileHashManager: 解析哈希表数据失败", error);
-      return false;
     }
+    this.hashMap = migratedMap;
   }
 
   /**
    * 保存哈希映射到 localStorage，同时镜像写入文件 (兜底移动端 localStorage 被清除)
    */
   private saveToStorage(): void {
-    let data: string;
-    try {
-      const obj = Object.fromEntries(this.hashMap);
-      data = JSON.stringify(obj);
-    } catch (error) {
-      dump("FileHashManager: 序列化哈希表失败", error);
-      return;
-    }
-
-    try {
-      this.plugin.app.saveLocalStorage(this.storageKey, data);
-    } catch (error) {
-      dump("FileHashManager: 保存到 localStorage 失败", error);
-      const msg = error instanceof Error ? error.message : String(error);
-      showSyncNotice(`保存文件哈希映射失败: ${msg}`);
-    }
-
-    // 即使 localStorage 写入失败 (如配额)，镜像写入也照常进行
-    this.mirror.scheduleWrite(data);
-
-    // 同步保存基准哈希表
-    this.saveSyncToStorage();
+    if (!this.isReady()) return;
+    this.saveCacheToStorage();
+    this.saveBaselineToStorage();
   }
 
-  private saveSyncToStorage(): void {
-    let data: string;
-    try {
-      const obj = Object.fromEntries(this.syncHashMap);
-      data = JSON.stringify(obj);
-    } catch (error) {
-      dump("FileHashManager: 序列化同步基准哈希表失败", error);
-      return;
-    }
+  private saveBaselineToStorage(cursors = this.readCursors()): void {
+    this.syncMirror.save(Object.fromEntries(this.syncHashMap), this.baselineIdentity(cursors));
+    this.savedCursors = cursors;
+  }
 
-    try {
-      this.plugin.app.saveLocalStorage(this.syncStorageKey, data);
-    } catch (error) {
-      dump("FileHashManager: 保存同步基准哈希表到 localStorage 失败", error);
-    }
-
-    this.syncMirror.scheduleWrite(data);
+  private saveCacheToStorage(): void {
+    this.mirror.save(Object.fromEntries(this.hashMap));
   }
 
   /**
@@ -439,22 +525,21 @@ export class FileHashManager {
    * 用于命令面板
    */
   async rebuildHashMap(): Promise<void> {
+    if (!this.isReady()) throw new Error("Hash state is not ready for rebuilding");
     dump("FileHashManager: 手动重建哈希映射");
-    this.clearAll();
+    this.hashMap.clear();
     await this.buildFileHashMap();
-    // 重新扫描完成后，将本地最新计算的哈希复制写入同步基准，作为当前最新的同步对齐基准
-    for (const [path, cache] of this.hashMap.entries()) {
-      this.syncHashMap.set(path, cache.hash);
-    }
-    this.saveSyncToStorage();
+    if (this.isReady()) this.saveCacheToStorage();
   }
 
   /**
    * 清理所有哈希表内容
    */
   clearAll(): void {
+    if (!this.isReady()) throw new Error("Hash state is not ready for clearing");
     this.hashMap.clear();
     this.syncHashMap.clear();
+    this.confirmed.clear();
     this.saveToStorage();
   }
 
@@ -467,6 +552,7 @@ export class FileHashManager {
    * 批量更新扫描得出的哈希值 (仅写入本地缓存以优化性能，绝不更新同步基准表)
    */
   bulkSetFromScanned(scanned: Map<string, { hash: string; mtime: number; size: number }>): void {
+    if (!this.isReady()) return;
     if (scanned.size === 0) return;
     let changed = false;
     for (const [path, cache] of scanned) {
@@ -476,22 +562,7 @@ export class FileHashManager {
         changed = true;
       }
     }
-    if (changed) {
-      // 仅触发本地缓存表的 localStorage 和文件镜像保存
-      let data: string;
-      try {
-        const obj = Object.fromEntries(this.hashMap);
-        data = JSON.stringify(obj);
-      } catch {
-        return;
-      }
-      try {
-        this.plugin.app.saveLocalStorage(this.storageKey, data);
-      } catch {
-        // Ignore storage saving error // 忽略本地存储保存错误
-      }
-      this.mirror.scheduleWrite(data);
-    }
+    if (changed) this.saveCacheToStorage();
   }
 
   /**
@@ -499,11 +570,13 @@ export class FileHashManager {
    * 当同步排除设置变更时调用
    */
   cleanupExcludedHashes(): void {
+    if (!this.isReady()) return;
     let deletedCount = 0;
-    for (const path of this.hashMap.keys()) {
+    for (const path of new Set([...this.hashMap.keys(), ...this.syncHashMap.keys()])) {
       if (isPathExcluded(path, this.plugin)) {
         this.hashMap.delete(path);
         this.syncHashMap.delete(path);
+        this.confirmed.delete(path);
         deletedCount++;
       }
     }

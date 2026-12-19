@@ -2,6 +2,7 @@
 
 
 export default {
+    "ui.conflict.diff_skipped": "Large file: line-by-line comparison was skipped. Choose a version above or edit the text directly.",
   "fns.desc": "A plugin for private deployment that enables real-time sync & backup of notes, attachments, and configurations across multiple devices. Supports Mac, Windows, Android, iOS, and more, with multi-language support.",
 
   "setting.tab.general": "General",
@@ -247,6 +248,14 @@ export default {
   "ui.menu.clear_hash": "Clear Hash",
   "ui.menu.rebuild_hash": "Rebuild Hash",
   "ui.menu.clear_cache": "Clear Sync Cache",
+  "ui.hash_recovery.title": "Recover saved hash state from mirrors",
+  "ui.hash_recovery.newest": "Newest valid syncHashMap mirror",
+  "ui.hash_recovery.confirm": "Select this device's saved baseline. The current sources will be backed up and verified first. Recovery does not change notes or sync cursors.",
+  "ui.hash_recovery.required": "Saved hash state could not be validated. Sync is paused; use Recover saved hash state from mirrors.",
+  "ui.hash_recovery.done": "Hash state recovered. Restart Obsidian, then run Full Sync manually.",
+  "ui.hash_recovery.failed": "Hash-state recovery failed. Any backups already written were kept.",
+  "ui.hash_recovery.manual_full": "Recovered hash state needs a manually started Full Sync before incremental sync can resume.",
+  "ui.hash_recovery.remote_changed": "The sync target changed. Restart Obsidian to validate hash state for the new target.",
   "ui.menu.plugin": "Plugin Version",
   "ui.menu.plugin_desc": "Fast Note Sync plugin version number",
   "ui.menu.server": "Server Version",
@@ -268,6 +277,7 @@ export default {
   "ui.status.starting": "Starting sync",
   "ui.status.new_version": "New version found: ${version}, click to go to the update page",
   "ui.status.completed": "Sync completed",
+  "ui.status.completed_no_changes": "Sync completed — no changes",
   "ui.status.completed_with_failures": "Sync completed, ${count} items failed",
   "ui.status.timeout_partial": "Sync timed out; some files were not completed and will continue in the next sync cycle",
   "ui.status.failed": "Sync failed",
@@ -331,8 +341,10 @@ export default {
   "ui.log.summary.title_cancelled_full": "Sync cancelled (full)",
   "ui.log.summary.title_cancelled_inc": "Sync cancelled (incremental)",
   "ui.log.summary.no_changes": "No changes",
+  "ui.log.summary.already_absent": "Ignored ${count} deletion records: paths already absent locally (no changes).",
 
   // --- ui.log.action ---
+  "ui.log.action.ConnectionClosed": "Sync connection closed",
   "ui.log.action.VaultScanning_full": "Vault Hash Calculation Progress (Full)",
   "ui.log.action.VaultScanning_incremental": "Vault Hash Calculation Progress (Incremental)",
   "ui.log.action.VaultScanningSummary_full": "Sync Started (Full) - Hash Calculation",

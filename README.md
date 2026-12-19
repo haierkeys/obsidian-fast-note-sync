@@ -65,6 +65,20 @@ For users in Mainland China, it is recommended to use the Tencent `cnb.cool` mir
     - Provides sync log functionality, making it easy to view detailed information for each synchronization.
 - **Cloud Backup**: Provides cloud backup functionality to protect your note data from being lost.
 
+### Recovery of remotely deleted files
+
+Server-requested deletions move notes, attachments, empty folders, and configuration files to the vault's local `.trash` directory. Existing targets displaced by a remote rename also go to local trash. This applies regardless of Obsidian's system-trash preference. If moving an item to trash fails, the operation reports an error and does not fall back to permanent deletion.
+
+The `.trash` directory is excluded from synchronization, including whitelist rules. Recovery copies remain local to that device; restore them manually with your file manager. This does not change temporary-chunk cleanup or the optional cloud-preview feature that removes local attachments after upload.
+
+### Saved hash state: upgrade, recovery, and downgrade
+
+- Computed hashes and acknowledged note/attachment baselines use separate records. The plugin picks the highest valid revision across Obsidian local storage and two alternating mirror files. It reads back each mirror write before reusing the other slot, so an interrupted write leaves the previous verified slot intact.
+- The settings debug export reports the startup hash source and entry counts, plus snapshot revisions and write verification. It does not include stored paths or hashes in these diagnostics.
+- The upgrader reads legacy raw maps and version-1 records. A legacy baseline is usable when its hash matches freshly read content, but cannot authorize an offline deletion. Computed caches never become acknowledged baselines. Version-2 baselines record the device, remote target, and note/attachment cursors. Local cursors ahead of the saved baseline require revalidation. Restart Obsidian after changing the sync target.
+- When sync is idle, run **Recover saved hash state from mirrors** and choose the newest valid `syncHashMap` mirror, `syncHashMap.json`, or `syncHashMap.previous.json`. The plugin backs up and verifies the original records in `hash-state-backups` before publishing the recovery. Note and attachment contents and sync cursors stay unchanged. Restart Obsidian, then run **Full Sync** manually.
+- **Downgrade:** Back up the device's plugin state and Obsidian profile before upgrading. Older builds do not read version-2 baselines or the second mirror slot. Keep sync disabled while downgrading, and restore the plugin-directory mirrors and matching local `fns-*` storage (including cursors) from the same device and backup. If you lack a matching backup, start with fresh sync state and offline deletion disabled rather than reusing old cursors.
+
 ## 🗺️ Roadmap
 
 We are continuously improving, and the following are future development plans:
