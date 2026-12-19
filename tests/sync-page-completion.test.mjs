@@ -64,3 +64,41 @@ console.log('PASS: negotiated page completion');
   }
 }
 console.log('PASS: failed rounds preserve lastSyncSuccessTime but still finish initial sync');
+
+{
+  const notices = [];
+  helpers.showSyncNotice = key => notices.push(key);
+  const { checkSyncCompletion, startupSync, handleSync } = load('src/lib/sync/operator.ts', {
+    '../../i18n/lang': { $: key => key },
+  }, { WebSocket: { OPEN: 1 } });
+  const manager = { isReady: () => true, requiresFullSync: () => true, wasExplicitlyRecovered: () => true };
+  startupSync({ fileHashManager: manager });
+  await handleSync({ fileHashManager: manager }, true);
+  assert.deepEqual(notices, ['ui.hash_recovery.manual_full', 'ui.hash_recovery.manual_full']);
+
+  for (const [failed, skipped] of [[0, false], [1, false], [0, true]]) {
+    let revalidated = 0, reset = 0;
+    const stats = () => ({ needUpload: 0, needModify: 0, needSyncMtime: 0, needDelete: 0, failed: 0 });
+    const p = {
+      syncState: { activeSyncContext: 'round', currentSyncType: 'full', revalidatingHashState: true,
+        newConflictedPathsThisRound: new Set(), offlineGuardSkippedThisRound: skipped },
+      settings: { syncEnabled: true, configSyncEnabled: true },
+      websocket: { ws: { readyState: 1, bufferedAmount: 0 } },
+      progressTracker: { isTypeFullyDone: () => true, getOverallPct: () => 100, forceComplete: noop },
+      fileDownloadSessions: new Map(), syncPageStateMap: new Map(),
+      pendingUploadHashes: new Map([['in-flight.bin', 'ack']]), pendingNoteModifies: new Map(), pendingConfigModifies: new Map(),
+      concurrencyLimiter: { isIdle: () => true }, expectedSyncCount: 4,
+      noteSyncTasks: stats(), fileSyncTasks: { ...stats(), failed }, configSyncTasks: stats(), folderSyncTasks: stats(),
+      resetSyncTasks: () => reset++, updateStatusBar: noop, statusBarManager: { updateConflictBadge: noop },
+      localStorageManager: { getMetadata: () => true, setMetadata: noop },
+      fileHashManager: { ...manager, markFullSyncComplete: () => revalidated++ },
+    };
+    checkSyncCompletion(p);
+    assert.equal(reset, 0, 'a revalidation round waits for pending upload ACKs');
+    p.pendingUploadHashes.clear();
+    checkSyncCompletion(p);
+    assert.equal(reset, 1);
+    assert.equal(revalidated, failed || skipped ? 0 : 1);
+  }
+}
+console.log('PASS: recovered baselines wait for a successful manual full round');

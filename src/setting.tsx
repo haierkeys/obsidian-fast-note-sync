@@ -754,7 +754,7 @@ export class SettingTab extends PluginSettingTab {
           $("setting.debug.clear_cache_confirm"),
           () => {
             void (async () => {
-              await resetSettingSyncTime(this.plugin, true)
+              if (!await resetSettingSyncTime(this.plugin, true)) return
               await clearAllHashes(this.plugin)
               showSyncNotice($("setting.debug.clear_cache_success"))
             })()
@@ -804,6 +804,10 @@ export class SettingTab extends PluginSettingTab {
           $("setting.debug.reset_all"),
           $("setting.debug.reset_all_desc"),
           () => {
+            if (this.plugin.fileHashManager?.isReady() === false || this.plugin.fileHashManager?.requiresFullSync()) {
+              showSyncNotice($(this.plugin.fileHashManager.hasRemoteChanged() ? "ui.hash_recovery.remote_changed" : "ui.hash_recovery.required"));
+              return;
+            }
             void (async () => {
               // 先运行远端配置清理逻辑
               if (this.plugin.settings.configSyncEnabled) {
@@ -852,6 +856,7 @@ export class SettingTab extends PluginSettingTab {
 
               // 深度清理：同步时间记录 + 哈希表
               await resetSettingSyncTime(this.plugin)
+              await clearAllHashes(this.plugin)
               await rebuildAllHashes(this.plugin)
 
               // 保存设置

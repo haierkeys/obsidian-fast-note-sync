@@ -255,7 +255,17 @@ export class WebSocketManager {
   public triggerReconnect() {
     this.client.triggerReconnect();
   }
+  private hashStatePausesMessages(): boolean {
+    const hashes = this.plugin.fileHashManager;
+    return hashes?.isReady?.() === false ||
+      (hashes?.requiresFullSync?.() === true && !this.plugin.isSyncing);
+  }
+
   public SendMessage(action: WSAction.WSSendAction, data: unknown, before?: () => boolean, after?: () => void, context?: string) {
+    if (action !== WSAction.ClientReceiveInfo && this.hashStatePausesMessages()) {
+      dump(`Hash state not ready, outgoing message paused: ${action}`);
+      return Promise.resolve(true);
+    }
     const injectedData = this.injectContext(data, context);
     return this.client.SendMessage(action, injectedData, before, () => {
       // Record the send event in sync logs
@@ -265,6 +275,10 @@ export class WebSocketManager {
     });
   }
   public Send(action: WSAction.WSSendAction, data: unknown, after?: () => void, context?: string) {
+    if (action !== WSAction.ClientReceiveInfo && this.hashStatePausesMessages()) {
+      dump(`Hash state not ready, outgoing message paused: ${action}`);
+      return;
+    }
     const injectedData = this.injectContext(data, context);
     this.client.Send(action, injectedData, () => {
       // Record the send event in sync logs
@@ -292,7 +306,7 @@ export class WebSocketManager {
     return data;
   }
   public SendBinary(data: ArrayBuffer | Uint8Array, prefix: string, before?: () => boolean, after?: () => void) {
-    return this.client.SendBinary(data, prefix, before, after);
+    return this.client.SendBinary(data, prefix, () => this.hashStatePausesMessages() || before?.() === true, after);
   }
 
   private isStructuredMessageData(obj: unknown): obj is StructuredMessageData {
@@ -307,6 +321,7 @@ export class WebSocketManager {
     if (!this.isStructuredMessageData(data)) {
       return;
     }
+    if (msgAction !== WSAction.ClientReceiveAuth && msgAction !== WSAction.ClientReceiveInfo && this.hashStatePausesMessages()) return;
 
     // 记录接收到的消息
     if (msgAction) {
@@ -547,10 +562,15 @@ export class WebSocketManager {
       const startTime = Date.now();
 
       while (!this.plugin.fileHashManager || !this.plugin.fileHashManager.isReady()) {
+        if (this.plugin.fileHashManager?.hasRemoteChanged?.()) {
+          showSyncNotice($("ui.hash_recovery.remote_changed"));
+          return;
+        }
+        if (this.plugin.fileHashManager?.requiresRecovery?.()) return;
         if (Date.now() - startTime > maxWaitTime) {
           dump(`FileHashManager initialization timeout after ${maxWaitTime}ms`);
           showSyncNotice("文件哈希管理器初始化超时,同步可能不稳定");
-          break;
+          return;
         }
         await new Promise((resolve) => window.setTimeout(resolve, 100));
       }

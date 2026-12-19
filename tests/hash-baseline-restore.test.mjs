@@ -1,156 +1,75 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import vm from "node:vm";
-import ts from "typescript";
+import test from "node:test";
+import { baselinePath, fixture, previous, sleep } from "./helpers/hash-state.mjs";
 
-// Acknowledged baselines must survive a restart after mobile localStorage eviction.
-
-const root = path.resolve(import.meta.dirname, "..");
-
-function transpile(relPath) {
-  const sourcePath = path.join(root, relPath);
-  const source = fs.readFileSync(sourcePath, "utf8");
-  return ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2020,
-      esModuleInterop: true,
-    },
-    fileName: sourcePath,
-  }).outputText;
-}
-
-function loadModule(relPath, requireStub, extraGlobals = {}) {
-  const module = { exports: {} };
-  vm.runInNewContext(transpile(relPath), {
-    require: requireStub,
-    module,
-    exports: module.exports,
-    console,
-    window: { setTimeout, clearTimeout },
-    setTimeout,
-    clearTimeout,
-    ...extraGlobals,
-  });
-  return module.exports;
-}
-
-// --- 载入 helpers.ts（提供 LocalStateFileMirror / debounce 等） ---
-const helpersRequireStub = (id) => {
-  switch (id) {
-    case "obsidian":
-      return {
-        Notice: class { setMessage() {} hide() {} },
-        normalizePath: (p) => p,
-        TFolder: class {},
-        Platform: { isMobile: false },
-        App: class {},
-      };
-    case "../../i18n/lang":
-      return { $: (key) => key };
-    case "../../main":
-      return {};
-    case "../sync/sync_log_manager":
-      return { SyncLogManager: { getInstance: () => ({ addOrUpdateLog: () => undefined }) } };
-    case "../helpers_obsidian_bypass":
-      return {
-        nativeFetch: () => undefined,
-        vaultDelete: () => undefined,
-        dump: () => undefined,
-        dumpError: () => undefined,
-        setLogEnabled: () => undefined,
-        logLevel: () => undefined,
-      };
-    default:
-      throw new Error(`Unexpected require in helpers: ${id}`);
-  }
-};
-const helpers = loadModule("src/lib/utils/helpers.ts", helpersRequireStub, {
-  activeDocument: undefined,
-  crypto: { getRandomValues: (a) => a },
-});
-
-// --- 载入 file_hash_manager.ts ---
-const fhmRequireStub = (id) => {
-  switch (id) {
-    case "../utils/helpers":
-      return helpers;
-    case "../../main":
-      return {};
-    default:
-      throw new Error(`Unexpected require in file_hash_manager: ${id}`);
-  }
-};
-const { FileHashManager } = loadModule("src/lib/storage/file_hash_manager.ts", fhmRequireStub);
-
-// --- 假 plugin：localStorage 用 Map，vault.adapter 用 Map（内存文件系统） ---
-function makeFakePlugin(localStorageMap, fileMap, { onGetFiles } = {}) {
-  return {
-    manifest: { id: "fast-note-sync", dir: ".obsidian/plugins/fast-note-sync" },
-    settings: {},
-    app: {
-      loadLocalStorage: (key) => (localStorageMap.has(key) ? localStorageMap.get(key) : null),
-      saveLocalStorage: (key, value) => {
-        if (value === null || value === undefined) localStorageMap.delete(key);
-        else localStorageMap.set(key, String(value));
-      },
-      vault: {
-        configDir: ".obsidian",
-        getName: () => "TestVault",
-        getFiles: () => {
-          if (onGetFiles) onGetFiles();
-          return [];
-        },
-        adapter: {
-          exists: async (p) => fileMap.has(p),
-          read: async (p) => {
-            if (!fileMap.has(p)) throw new Error("ENOENT: " + p);
-            return fileMap.get(p);
-          },
-          write: async (p, data) => {
-            fileMap.set(p, data);
-          },
-        },
-      },
-    },
-  };
-}
-
-const MIRROR_PATH = ".obsidian/plugins/fast-note-sync/fileHashMap.json";
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-const SYNC_MIRROR = ".obsidian/plugins/fast-note-sync/syncHashMap.json";
-
-// Scenario 1: localStorage evicted; restoring the cache must not overwrite the baseline mirror.
-{
-  const ls = new Map(), files = new Map();
-  const first = new FileHashManager(makeFakePlugin(ls, files));
+test("a legacy hash is usable only with matching content, and divergent legacy maps pause", async () => {
+  const baseline = JSON.stringify({ "img/a.png": "ack-a" });
+  const f = fixture({ files: new Map([[baselinePath, baseline]]) });
+  const first = f.open();
   await first.initialize();
-  first.setFileHash("img/a.png", "ack-a", 111, 10);
+  assert.equal(first.getPathHash("img/a.png"), null);
+  assert.equal(first.getPathHash("img/a.png", "ack-a"), "ack-a");
+  assert.equal(first.getPathHash("img/a.png", "edit"), null);
+  assert.equal(first.getAllPaths().length, 0, "never infer deletion from an unscoped record");
   first.flush();
-  await sleep(20);
-  assert.equal(JSON.parse(files.get(SYNC_MIRROR))["img/a.png"], "ack-a");
 
-  ls.clear(); // iOS evicts webview storage
-  const second = new FileHashManager(makeFakePlugin(ls, files));
+  const conflict = fixture({ local: new Map([["fns-syncHashMap", "{}"]]), files: new Map([[baselinePath, baseline]]) });
+  const second = conflict.open();
   await second.initialize();
   second.flush();
+  assert.equal(second.isReady(), false);
+  assert.equal(second.requiresRecovery(), true);
+  assert.equal(conflict.local.get("fns-syncHashMap"), "{}");
+  assert.equal(conflict.files.get(baselinePath), baseline);
+});
+
+test("device, target, and cursor provenance control whether a saved baseline can authorize incremental sync", async () => {
+  const f = fixture();
+  const writer = f.open();
+  await writer.initialize();
+  f.metadata.set("isInitSync", true);
+  f.metadata.set("lastFileSyncTime", 100);
+  writer.setFileHash("pic.png", "ack", 1, 2);
+  writer.flush();
   await sleep(20);
-  assert.equal(second.getPathHash("img/a.png"), "ack-a", "acknowledged baseline restored from mirror");
-  assert.equal(JSON.parse(files.get(SYNC_MIRROR))["img/a.png"], "ack-a", "mirror not overwritten with an empty map");
-  assert.equal(JSON.parse(ls.get("fns-syncHashMap"))["img/a.png"], "ack-a", "localStorage re-seeded from mirror");
-}
 
-// Scenario 2: a parseable but empty localStorage baseline must not win over a populated mirror.
-{
-  const ls = new Map(), files = new Map();
-  files.set(SYNC_MIRROR, JSON.stringify({ "img/b.png": "ack-b" }));
-  ls.set("fns-fileHashMap", JSON.stringify({ "img/b.png": { hash: "ack-b", mtime: 1, size: 1 } }));
-  ls.set("fns-syncHashMap", "{}");
-  const mgr = new FileHashManager(makeFakePlugin(ls, files));
-  await mgr.initialize();
-  assert.equal(mgr.getPathHash("img/b.png"), "ack-b");
-}
+  const checks = [
+    { local: new Map(f.local), api: "HTTPS://EXAMPLE.INVALID/Sync/v1", cursor: 100, trusted: true, hint: "ack" },
+    { local: new Map(), api: f.plugin.settings.api, cursor: 100, trusted: false, hint: "ack" },
+    { local: new Map(f.local), api: f.plugin.settings.api, cursor: 101, trusted: false, hint: "ack" },
+    { local: new Map(f.local), api: "https://example.invalid/sync/v1", cursor: 100, trusted: false, hint: null },
+  ];
+  for (const { local, api, cursor, trusted, hint } of checks) {
+    const copy = fixture({ local, files: new Map(f.files), metadata: new Map(f.metadata) });
+    copy.plugin.settings.api = api;
+    copy.metadata.set("lastFileSyncTime", cursor);
+    const manager = copy.open();
+    await manager.initialize();
+    assert.equal(manager.getPathHash("pic.png"), trusted ? "ack" : null);
+    assert.equal(manager.getPathHash("pic.png", "ack"), hint);
+    assert.equal(manager.getAllPaths().length, trusted ? 1 : 0);
+    assert.equal(manager.requiresFullSync(), !trusted);
+    assert.equal(copy.metadata.get("lastFileSyncTime"), cursor);
+    manager.flush();
+  }
+  f.plugin.settings.vault = "AnotherVault";
+  assert.equal(writer.isReady(), false, "changing the target invalidates the in-memory baseline");
+});
 
-console.log("hash-baseline-restore.test.mjs: all scenarios passed");
+test("an interrupted newer mirror cannot resurrect trusted offline deletes from the fallback", async () => {
+  const f = fixture();
+  const writer = f.open();
+  await writer.initialize();
+  f.metadata.set("isInitSync", true);
+  writer.setFileHash("pic.png", "ack", 1, 2);
+  writer.flush();
+  await sleep(20);
+  f.files.set(previous(baselinePath), '{"format":');
+  const fallback = f.open();
+  await fallback.initialize();
+  assert.equal(fallback.isReady(), true);
+  assert.equal(fallback.getPathHash("pic.png", "ack"), "ack");
+  assert.equal(fallback.getAllPaths().length, 0);
+  assert.equal(fallback.requiresFullSync(), true);
+  fallback.flush();
+});

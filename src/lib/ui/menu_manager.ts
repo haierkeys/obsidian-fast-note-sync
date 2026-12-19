@@ -167,7 +167,7 @@ export class MenuManager {
       name: $("ui.menu.clear_cache"),
       callback: () => {
         void (async () => {
-          await resetSettingSyncTime(this.plugin, true);
+          if (!await resetSettingSyncTime(this.plugin, true)) return;
           await clearAllHashes(this.plugin);
           showSyncNotice($("setting.debug.clear_cache_success"));
         })();

@@ -96,6 +96,10 @@ export class ConcurrencyLimiter {
         }
     }
 
+    public isIdle(): boolean {
+        return this.activeKeys.size === 0 && this.queue.length === 0;
+    }
+
     /**
      * 处理等待队列
      */

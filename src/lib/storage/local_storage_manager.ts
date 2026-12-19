@@ -219,6 +219,7 @@ export class LocalStorageManager {
      * 检查变更并触发同步
      */
     private async checkChanges() {
+        if (this.plugin.fileHashManager?.isReady() === false || this.plugin.fileHashManager?.requiresFullSync()) return;
         // 如果未连接或未初始化，跳过检查
         if (!this.plugin.websocket || !this.plugin.websocket.isConnected()) {
             // dump("[LocalStorageManager] Skip check: WebSocket not ready or not connected.");
