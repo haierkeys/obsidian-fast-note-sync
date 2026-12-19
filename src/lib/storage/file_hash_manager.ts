@@ -1,4 +1,4 @@
-import { hashContentAsync, dump, isPathExcluded, showSyncNotice, isLargeBinarySyncRisk, describeBinarySyncLimit, logMemorySnapshot, hashFileAsync, debounce, generateUUID } from "../utils/helpers";
+import { hashContentAsync, dump, isPathExcluded, showSyncNotice, isLargeBinarySyncRisk, describeBinarySyncLimit, logMemorySnapshot, hashFileAsync, debounce, generateUUID, getPluginDir } from "../utils/helpers";
 import type FastSync from "../../main";
 import { VersionedHashStore, type BaselineIdentity } from "./versioned_hash_store";
 import { $ } from "../../i18n/lang";
@@ -53,6 +53,7 @@ export class FileHashManager {
   private syncStorageKey: string;
   private isInitialized: boolean = false;
   private restoreDiagnostics: HashRestoreDiagnostics | null = null;
+  private isRecovering = false;
   // 脏标记 + 防抖落盘：高频单条写入（下载/Ack 路径）不再逐条同步整表 JSON.stringify，
   // 避免高频写 localStorage 阻塞主线程导致界面白屏
   private isDirty: boolean = false;
@@ -231,11 +232,70 @@ export class FileHashManager {
       cursors, recovered: this.explicitlyRecovered, needsFullSync: this.needsFullSync };
   }
 
+  async recoverFromMirrors(baselineSlot?: 0 | 1): Promise<void> {
+    if (this.plugin.isSyncing) throw new Error("Finish or cancel the current sync before recovery");
+    if (this.isRecovering) throw new Error("Hash-state recovery is already running");
+    const wasReady = this.isReady();
+    if (!wasReady && !this.requiresRecovery()) throw new Error("Hash state is not ready for recovery");
+    if (wasReady) this.flush();
+    this.isRecovering = true;
+    try {
+      // Drain any pending normal writes before reading the sources selected for recovery.
+      if (wasReady) await Promise.all([this.mirror.flushAsync(), this.syncMirror.flushAsync()]);
+      const [cache, baseline] = await Promise.all([this.mirror.load(), this.syncMirror.load(baselineSlot)]);
+      if (!baseline.mirror) throw new Error("No valid baseline mirror is available");
+      if (baselineSlot === undefined && baseline.slotConflict) throw new Error("Choose a syncHashMap mirror slot");
+      if (this.hasRemoteChanged() || (baseline.mirror.identity && baseline.mirror.identity.scope !== this.scope)) {
+        throw new Error("The saved baseline mirror belongs to a different remote");
+      }
+      const adapter = this.plugin.app.vault.adapter;
+      const dir = `${getPluginDir(this.plugin)}/hash-state-backups`;
+      if (!await adapter.exists(dir)) await adapter.mkdir(dir);
+      let suffix = 0, backup: string;
+      do { backup = `${dir}/${Date.now()}-${suffix++}`; } while (await adapter.exists(backup));
+      await adapter.mkdir(backup);
+      await this.mirror.backupSources(backup, cache);
+      await this.syncMirror.backupSources(backup, baseline);
+      const device: unknown = this.plugin.app.loadLocalStorage(DEVICE_KEY);
+      if (typeof device === "string") {
+        const path = `${backup}/hashStateDevice.localStorage.txt`;
+        await adapter.write(path, device);
+        if (await adapter.read(path) !== device) throw new Error("Hash-state device backup verification failed");
+      }
+      if (this.hasRemoteChanged()) throw new Error("Remote changed during recovery");
+      this.isInitialized = false;
+      this.restoreDiagnostics = { cacheSource: "mirror", baselineSource: "conflict",
+        cacheEntries: 0, baselineEntries: 0 };
+      this.loadDevice(baseline.local?.identity?.device);
+      this.applyBaseline(baseline.mirror.data, baseline.mirror.identity, true);
+      this.explicitlyRecovered = true;
+      // Choosing a mirror does not attest that it matches the current local cursors.
+      this.needsFullSync = true;
+      this.hashMap.clear();
+      if (cache.mirror && !cache.slotConflict) {
+        this.applyCache(cache.mirror.data);
+      } else {
+        await this.buildFileHashMap();
+      }
+      if (this.hasRemoteChanged()) throw new Error("Remote changed during recovery");
+      const cacheEncoded = this.mirror.stageRecovery(Object.fromEntries(this.hashMap));
+      await this.mirror.flushAsync();
+      const baselineEncoded = this.syncMirror.stageRecovery(Object.fromEntries(this.syncHashMap), this.baselineIdentity());
+      await this.syncMirror.flushAsync();
+      if (this.hasRemoteChanged()) throw new Error("Remote changed during recovery; original snapshots are backed up");
+      this.mirror.commitRecovery(cacheEncoded);
+      this.syncMirror.commitRecovery(baselineEncoded);
+      // Stay paused; only a new startup can select and validate the recovered records.
+    } finally {
+      this.isRecovering = false;
+    }
+  }
+
   /**
    * 检查是否已初始化
    */
   isReady(): boolean {
-    return this.isInitialized && !this.hasRemoteChanged();
+    return this.isInitialized && !this.isRecovering && !this.hasRemoteChanged();
   }
 
   getRestoreDiagnostics(): HashRestoreDiagnostics | null {

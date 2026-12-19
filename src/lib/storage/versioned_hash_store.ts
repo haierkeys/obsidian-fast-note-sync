@@ -107,7 +107,7 @@ export class VersionedHashStore {
     return JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
   }
 
-  async load() {
+  async load(preferredSlot?: Slot) {
     let localRaw = this.readLocal();
     if (localRaw === null && this.kind === "cache") {
       const vaultName = this.plugin.app.vault.getName();
@@ -127,8 +127,9 @@ export class VersionedHashStore {
     const slotConflict = !!(primary && secondary && primary.revision === secondary.revision &&
       !this.equivalent(primary, secondary));
     const latestSlot = secondary && (!primary || secondary.revision > primary.revision) ? 1 : 0;
-    const mirror = latestSlot === 0 ? primary : secondary;
-    this.activeSlot = mirror ? latestSlot : null;
+    const selectedSlot = preferredSlot ?? latestSlot;
+    const mirror = selectedSlot === 0 ? primary : secondary;
+    this.activeSlot = mirror ? selectedSlot : null;
     this.loadedMirrorRevision = mirror?.revision ?? null;
     this.loadedMirrorEntries = mirror ? Object.keys(mirror.data).length : null;
     this.revision = Math.max(this.revision, local?.revision ?? 0, primary?.revision ?? 0, secondary?.revision ?? 0);
@@ -137,6 +138,10 @@ export class VersionedHashStore {
     const read = { local, mirror, localRaw, mirrorRaws, slotConflict, damagedMirror };
     const selected = (snapshot: Snapshot | null, source: HashSource | "conflict" | null) =>
       ({ ...read, snapshot, source });
+    if (preferredSlot !== undefined) {
+      if (!mirror) throw new Error(`No valid ${this.kind} mirror is available`);
+      return selected(mirror, "mirror");
+    }
     if (slotConflict || (local && mirror && local.revision === mirror.revision &&
       (this.kind === "baseline" || local.revision > 0) && !this.equivalent(local, mirror))) return selected(null, "conflict");
 
@@ -182,8 +187,31 @@ export class VersionedHashStore {
     this.mirror.scheduleWrite(encoded);
   }
 
+  stageRecovery(data: Record<string, unknown>, identity?: BaselineIdentity): string {
+    const encoded = this.encode(data, identity);
+    this.mirror.scheduleWrite(encoded);
+    return encoded;
+  }
+
+  commitRecovery(encoded: string): void {
+    this.writeLocal(encoded);
+  }
+
   flush(): void { this.mirror.flush(); }
   async flushAsync(): Promise<void> { await this.mirror.flushAsync(); }
+
+  async backupSources(dir: string, { localRaw, mirrorRaws }: Awaited<ReturnType<VersionedHashStore["load"]>>): Promise<void> {
+    const adapter = this.plugin.app.vault.adapter;
+    for (const [name, raw] of [
+      [`${this.fileName}.localStorage.json`, localRaw],
+      ...mirrorRaws.map((raw, slot) => [`${this.slotNames[slot]}.mirror.json`, raw] as const),
+    ] as const) {
+      if (raw === null) continue;
+      const path = `${dir}/${name}`;
+      await adapter.write(path, raw);
+      if (await adapter.read(path) !== raw) throw new Error(`Hash-state backup verification failed: ${name}`);
+    }
+  }
 
   getDiagnostics() {
     let local: Snapshot | null = null;

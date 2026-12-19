@@ -1,4 +1,4 @@
-import { Plugin, Platform, addIcon } from "obsidian";
+import { Plugin, Platform, SuggestModal, addIcon } from "obsidian";
 
 import { dump, dumpError, checkAndNotifyCaseConflict, setLogEnabled, isPathMatch, parseRules, stringifyRules, getPluginDir, showSyncNotice, loadApiToken, saveApiToken, loadApiUrl, saveApiUrl, loadVault, saveVault, loadAutoRedirect, saveAutoRedirect, loadWsPreProbe, saveWsPreProbe, obfuscateToken } from "./lib/utils/helpers";
 import { clearAllTempChunks, abortAllFileOperations, resetFileOperations } from "./lib/sync/operator_file";
@@ -516,6 +516,17 @@ export default class FastSync extends Plugin {
         },
       });
 
+      this.addCommand({
+        id: "recover-hash-state-from-mirrors",
+        name: $("ui.hash_recovery.title"),
+        checkCallback: (checking) => {
+          if (this.isSyncing || !this.fileHashManager ||
+            !(this.fileHashManager.requiresRecovery() || this.fileHashManager.isReady())) return false;
+          if (!checking) this.chooseHashRecoverySource();
+          return true;
+        },
+      });
+
       // 3. 初始化 UI 管理器（ribbon 已在 onLayoutReady 之前创建，这里只完成其余初始化）
       // UI manager: ribbon was already created before onLayoutReady; finish the rest here
       this.menuManager.init()
@@ -637,6 +648,35 @@ export default class FastSync extends Plugin {
       // 从本地存储还原当前处于手动合并冲突锁定状态的文件路径
       this.syncState.conflictedPaths = this.localStorageManager.getConflictedPaths()
     })
+  }
+
+  private chooseHashRecoverySource(): void {
+    const plugin = this;
+    type Source = { label: string; slot?: 0 | 1 };
+    const sources: Source[] = [
+      { label: $("ui.hash_recovery.newest") },
+      { label: "syncHashMap.json", slot: 0 },
+      { label: "syncHashMap.previous.json", slot: 1 },
+    ];
+    new class extends SuggestModal<Source> {
+      getSuggestions(query: string): Source[] {
+        return sources.filter(source => source.label.toLowerCase().includes(query.toLowerCase()));
+      }
+      renderSuggestion(source: Source, el: HTMLElement): void { el.setText(source.label); }
+      onChooseSuggestion(source: Source): void {
+        const reportFailure = (error: unknown) => {
+          dump("Hash-state recovery failed", error);
+          showSyncNotice($("ui.hash_recovery.failed"));
+        };
+        void import("./views/confirm-modal").then(({ ConfirmModal }) => {
+          new ConfirmModal(plugin.app, $("ui.hash_recovery.title"), `${source.label}\n\n${$("ui.hash_recovery.confirm")}`, () => {
+            void plugin.fileHashManager.recoverFromMirrors(source.slot).then(() => {
+              showSyncNotice($("ui.hash_recovery.done"));
+            }).catch(reportFailure);
+          }).open();
+        }).catch(reportFailure);
+      }
+    }(this.app).open();
   }
 
   onunload() {
