@@ -269,6 +269,7 @@ export default {
   "ui.status.starting": "Starting sync",
   "ui.status.new_version": "New version found: ${version}, click to go to the update page",
   "ui.status.completed": "Sync completed",
+  "ui.status.completed_no_changes": "Sync completed — no changes",
   "ui.status.completed_with_failures": "Sync completed, ${count} items failed",
   "ui.status.timeout_partial": "Sync timed out; some files were not completed and will continue in the next sync cycle",
   "ui.status.failed": "Sync failed",
@@ -332,6 +333,7 @@ export default {
   "ui.log.summary.title_cancelled_full": "Sync cancelled (full)",
   "ui.log.summary.title_cancelled_inc": "Sync cancelled (incremental)",
   "ui.log.summary.no_changes": "No changes",
+  "ui.log.summary.already_absent": "Ignored ${count} deletion records: paths already absent locally (no changes).",
 
   // --- ui.log.action ---
   "ui.log.action.ConnectionClosed": "Sync connection closed",

@@ -35,17 +35,20 @@ function fixture(kind, fail = false) {
   const path = kind === 'setting' ? '.obsidian/example.json' : 'example';
   const item = kind === 'folder' ? new TFolder(path) : new TFile(path);
   const calls = [], removedHashes = [], completed = [];
+  let present = true;
   const trash = async (value, system) => {
     calls.push([value, system]);
     if (fail) throw new Error('trash unavailable');
+    present = false;
   };
   const p = {
     settings: { syncEnabled: true, configSyncEnabled: true },
     app: { vault: { getFileByPath: () => item, getAbstractFileByPath: () => item,
       trash, delete: forbidden,
-      adapter: { exists: async () => true, trashLocal: path => trash(path, false), remove: forbidden } } },
+      adapter: { exists: async () => present, trashLocal: path => trash(path, false), remove: forbidden } } },
     lockManager: { withLock: async (_, fn) => fn() },
     addIgnoredFile: noop, removeIgnoredFile: noop, ignoredConfigFiles: new Set(),
+    isIgnoredConfigFile: () => false,
     lastSyncPathDeleted: new Set(), lastSyncMtime: new Map(), pendingNoteModifies: new Map(),
     fileHashManager: { removeFileHash: path => removedHashes.push(path) },
     configHashManager: { isReady: () => true, removeFileHash: path => removedHashes.push(path) },

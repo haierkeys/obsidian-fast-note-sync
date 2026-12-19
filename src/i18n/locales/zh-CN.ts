@@ -268,6 +268,7 @@ export default {
   "ui.status.starting": "开始同步",
   "ui.status.new_version": "发现新版本: ${version}, 点击后跳转更新页面",
   "ui.status.completed": "同步完成",
+  "ui.status.completed_no_changes": "同步完成 — 无变更",
   "ui.status.completed_with_failures": "同步完成，其中 ${count} 项失败",
   "ui.status.timeout_partial": "同步超时，部分文件未完成，将在下一轮同步继续",
   "ui.status.failed": "同步失败",
@@ -331,6 +332,7 @@ export default {
   "ui.log.summary.title_cancelled_full": "同步已取消 (全量)",
   "ui.log.summary.title_cancelled_inc": "同步已取消 (增量)",
   "ui.log.summary.no_changes": "无变更",
+  "ui.log.summary.already_absent": "已忽略 ${count} 条删除记录：本地路径已不存在（无变更）。",
 
   // --- ui.log.action ---
   "ui.log.action.ConnectionClosed": "同步连接已断开",

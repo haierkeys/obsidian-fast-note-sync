@@ -69,7 +69,7 @@ async function check(kind, operation, mode, alias = "notes/A\u00a0B.md") {
   if (mode === "foreign" || mode === "foreignSource") physical.set(sourcePath, "elsewhere/real.md");
   if (mode === "foreignTarget") physical.set(target.path, "elsewhere/real.md");
   if (mode === "nonempty") file.children.push(new TFile(sourcePath + "/child.md"));
-  const adapter = { getRealPath: p => physical.get(p) ?? p };
+  const adapter = { getRealPath: p => physical.get(p) ?? p, exists: async p => files.has(p) };
   if (["portable", "portableRaw"].includes(mode)) delete adapter.getRealPath;
   onWait = mode === "lateAlias" ? () => physical.set(sourcePath, alias)
     : mode === "foreignLate" ? () => physical.set(sourcePath, "elsewhere/real.md") : () => {};
@@ -79,7 +79,7 @@ async function check(kind, operation, mode, alias = "notes/A\u00a0B.md") {
     settings: { syncEnabled: true, cloudPreviewEnabled: false },
     app: { vault: {
       adapter, getFileByPath: p => files.get(p), getAbstractFileByPath: p => files.get(p),
-      trash: async f => deleted.push(f.path),
+      trash: async f => { deleted.push(f.path); files.delete(f.path); },
       rename: async (f, p) => { renamed.push(p); files.delete(f.path); f.path = p; files.set(p, f); },
     } },
     lockManager: { withLock: async (_, callback) => callback() },
@@ -97,7 +97,7 @@ async function check(kind, operation, mode, alias = "notes/A\u00a0B.md") {
   // Unicode/no-break-space spellings of the same canonical path are the same file; only a
   // physical path that resolves elsewhere is an alias.
   const blocked = ["physicalSource", "foreign", "foreignSource", "foreignTarget", "foreignNested", "foreignLate"].includes(mode);
-  const skipped = blocked || mode === "nonempty";
+  const skipped = blocked || mode === "nonempty" || (operation === "Delete" && mode === "nested");
   const label = JSON.stringify({ kind, operation, mode, alias });
   // A raw source that canonicalizes to the target is the same file: rename in place, nothing replaced.
   assert.equal(deleted.length, skipped || ["absentTarget", "samePath", "rawSource"].includes(mode) ? 0 : 1, label);

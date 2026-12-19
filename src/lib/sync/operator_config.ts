@@ -413,13 +413,26 @@ export const receiveConfigSyncDelete = async function (data: { path: string, las
             // 记录删除路径
             plugin.lastSyncPathDeleted.add(data.path)
             try {
-                await plugin.app.vault.adapter.trashLocal(fullPath)
+                // Obsidian's adapter returns void; verify the path rather than testing truthiness.
+                const result: unknown = await plugin.app.vault.adapter.trashLocal(fullPath)
+                if (await plugin.app.vault.adapter.exists(fullPath)) {
+                    throw new Error("Could not move config file to trash")
+                }
+                if (result === false) {
+                    plugin.configSyncTasks.alreadyAbsent = (plugin.configSyncTasks.alreadyAbsent ?? 0) + 1
+                } else {
+                    plugin.configSyncTasks.deleted = (plugin.configSyncTasks.deleted ?? 0) + 1
+                    SyncLogManager.getInstance().addLog('receive', 'SettingSyncDelete', undefined, 'success', data.path,
+                        undefined, { skipPersist: true })
+                }
             } finally {
                 // 延时 500ms 清理
                 window.setTimeout(() => {
                     plugin.lastSyncPathDeleted.delete(data.path)
                 }, 500);
             }
+        } else {
+            plugin.configSyncTasks.alreadyAbsent = (plugin.configSyncTasks.alreadyAbsent ?? 0) + 1
         }
     } catch (e) {
         dumpError("[receiveConfigSyncDelete] error:", e)

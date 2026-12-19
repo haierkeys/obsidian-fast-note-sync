@@ -1141,7 +1141,7 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
   // Cloud preview only avoids downloading attachments. A server deletion must still remove a
   // local copy; skipping it left deleted attachments on the device to be uploaded again.
 
-  dump(`Receive file delete: `, data.path)
+  dump(`Receive file deletion record: `, data.path)
   const normalizedPath = normalizePath(data.path)
 
   await plugin.lockManager.withLock(normalizedPath, async () => {
@@ -1157,6 +1157,12 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
       plugin.lastSyncPathDeleted.add(normalizedPath)
       try {
         await plugin.app.vault.trash(file, false)
+        if (await plugin.app.vault.adapter.exists(normalizedPath)) {
+          throw new Error("Could not move attachment to trash")
+        }
+        plugin.fileSyncTasks.deleted = (plugin.fileSyncTasks.deleted ?? 0) + 1
+        SyncLogManager.getInstance().addLog('receive', 'FileSyncDelete', undefined, 'success', data.path,
+          undefined, { skipPersist: true })
         // 服务端推送删除,从哈希表中移除
         plugin.fileHashManager.removeFileHash(normalizedPath)
         plugin.lastSyncMtime.delete(normalizedPath)
@@ -1171,8 +1177,12 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
           plugin.lastSyncPathDeleted.delete(normalizedPath)
         }, 500);
       }
+    } else if (!plugin.app.vault.getAbstractFileByPath(normalizedPath)) {
+      plugin.fileSyncTasks.alreadyAbsent = (plugin.fileSyncTasks.alreadyAbsent ?? 0) + 1
     }
-  }, { maxRetries: 5, retryInterval: 100 }).catch(e => {
+  }, { maxRetries: 5, retryInterval: 100 }).then(result => {
+    if (result === null) throw new Error("Could not lock attachment for deletion")
+  }).catch(e => {
     dumpError(`[FastSync] Failed to receiveFileSyncDelete: ${normalizedPath}`, e);
     SyncLogManager.getInstance().addLog('receive', 'FileDelete', e instanceof Error ? e.message : String(e), 'error', data.path);
     plugin.fileSyncTasks.failed++

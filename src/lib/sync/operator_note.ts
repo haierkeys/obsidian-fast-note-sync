@@ -494,11 +494,11 @@ export const receiveNoteSyncDelete = async function (data: ReceiveMessage, plugi
     plugin.recordSyncCompleted('note', data.pageIndex)
     return
   }
-  dump(`Receive note delete:`, data.path, data.mtime, data.pathHash)
+  dump(`Receive note deletion record:`, data.path, data.mtime, data.pathHash)
   const normalizedPath = normalizePath(data.path)
 
   try {
-    await plugin.lockManager.withLock(normalizedPath, async () => {
+    const result = await plugin.lockManager.withLock(normalizedPath, async () => {
       const file = plugin.app.vault.getFileByPath(normalizedPath)
       if (file instanceof TFile) {
         if (blockAliasedRemoteMutation(plugin, file, data.path, "NoteDelete")) return
@@ -507,6 +507,12 @@ export const receiveNoteSyncDelete = async function (data: ReceiveMessage, plugi
         plugin.lastSyncPathDeleted.add(normalizedPath)
         try {
           await plugin.app.vault.trash(file, false)
+          if (await plugin.app.vault.adapter.exists(normalizedPath)) {
+            throw new Error("Could not move note to trash")
+          }
+          plugin.noteSyncTasks.deleted = (plugin.noteSyncTasks.deleted ?? 0) + 1
+          SyncLogManager.getInstance().addLog('receive', 'NoteSyncDelete', undefined, 'success', data.path,
+            undefined, { skipPersist: true })
           // 服务端推送删除,从哈希表中移除
           plugin.fileHashManager.removeFileHash(normalizedPath)
           plugin.lastSyncMtime.delete(normalizedPath)
@@ -525,8 +531,11 @@ export const receiveNoteSyncDelete = async function (data: ReceiveMessage, plugi
             plugin.lastSyncPathDeleted.delete(normalizedPath)
           }, 500);
         }
+      } else if (!plugin.app.vault.getAbstractFileByPath(normalizedPath)) {
+        plugin.noteSyncTasks.alreadyAbsent = (plugin.noteSyncTasks.alreadyAbsent ?? 0) + 1
       }
     }, { maxRetries: 5, retryInterval: 100 });
+    if (result === null) throw new Error("Could not lock note for deletion")
   } catch (e) {
     dumpError(`[FastSync] Failed to receiveNoteSyncDelete: ${normalizedPath}`, e);
     SyncLogManager.getInstance().addLog('receive', 'NoteDelete', e instanceof Error ? e.message : String(e), 'error', data.path);

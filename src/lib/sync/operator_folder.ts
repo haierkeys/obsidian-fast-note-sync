@@ -211,12 +211,12 @@ export const receiveFolderSyncDelete = async function (data: { path: string, las
         plugin.recordSyncCompleted('folder', data.pageIndex)
         return
     }
-    dump(`Receive folder delete:`, data.path, data.pathHash)
+    dump(`Receive folder deletion record:`, data.path, data.pathHash)
 
     const normalizedPath = normalizePath(data.path)
 
     try {
-        await plugin.lockManager.withLock(normalizedPath, async () => {
+        const result = await plugin.lockManager.withLock(normalizedPath, async () => {
             const folder = plugin.app.vault.getAbstractFileByPath(normalizedPath)
             if (folder instanceof TFolder) {
                 if (blockAliasedRemoteMutation(plugin, folder, data.path, "FolderDelete")) return
@@ -224,19 +224,43 @@ export const receiveFolderSyncDelete = async function (data: { path: string, las
                 try {
                     // 必须检测并等到 目录里的所有文件数量 为 0 之后再执行
                     const isEmpty = await waitForFolderEmpty(normalizedPath, plugin);
-                    if (!isEmpty) {
+                    const current = plugin.app.vault.getAbstractFileByPath(normalizedPath)
+                    if (!current) {
+                        plugin.folderSyncTasks.alreadyAbsent = (plugin.folderSyncTasks.alreadyAbsent ?? 0) + 1
+                        plugin.folderSnapshotManager.removeFolder(normalizedPath)
+                        return
+                    }
+                    if (current !== folder || !isEmpty || folder.children.length > 0) {
                         // 超时后目录仍非空（可能有文件未下载完或用户新建了文件），放弃本次删除，
                         // 避免强制递归删除误删用户数据；等待下一轮同步重新判定
                         // Folder still non-empty after timeout (e.g. pending downloads or new user files);
                         // skip the delete instead of force-recursing, wait for next sync round
-                        dump(`[FastSync] Folder not empty after wait, skip delete: ${normalizedPath}`);
-                        SyncLogManager.getInstance().addLog('receive', 'FolderDeleteSkipped', `目录非空，跳过删除，等待下轮同步: ${normalizedPath}`, 'cancelled', data.path);
+                        dump(`[FastSync] Folder changed or not empty after wait, skip delete: ${normalizedPath}`);
+                        SyncLogManager.getInstance().addLog('receive', 'FolderDeleteSkipped', `目录已变化或非空，跳过删除，等待下轮同步: ${normalizedPath}`, 'cancelled', data.path);
                         return
                     }
                     // 记录待删除路径
                     if (blockAliasedRemoteMutation(plugin, folder, data.path, "FolderDelete")) return
                     plugin.lastSyncPathDeleted.add(normalizedPath)
-                    await plugin.app.vault.trash(folder, false)
+                    let alreadyAbsent = false
+                    try {
+                        await plugin.app.vault.trash(folder, false)
+                    } catch (error) {
+                        const missing = (error as { code?: string } | null)?.code === "ENOENT" ||
+                            (error instanceof Error && /\bENOENT\b/.test(error.message))
+                        if (!missing) throw error
+                        alreadyAbsent = true
+                    }
+                    if (await plugin.app.vault.adapter.exists(normalizedPath)) {
+                        throw new Error("Could not move folder to trash")
+                    }
+                    if (alreadyAbsent) {
+                        plugin.folderSyncTasks.alreadyAbsent = (plugin.folderSyncTasks.alreadyAbsent ?? 0) + 1
+                    } else {
+                        plugin.folderSyncTasks.deleted = (plugin.folderSyncTasks.deleted ?? 0) + 1
+                        SyncLogManager.getInstance().addLog('receive', 'FolderSyncDelete', undefined, 'success', data.path,
+                            undefined, { skipPersist: true })
+                    }
                     plugin.folderSnapshotManager.removeFolder(normalizedPath)
                 } finally {
                     window.setTimeout(() => {
@@ -244,8 +268,11 @@ export const receiveFolderSyncDelete = async function (data: { path: string, las
                         plugin.lastSyncPathDeleted.delete(normalizedPath)
                     }, 500);
                 }
+            } else if (!folder) {
+                plugin.folderSyncTasks.alreadyAbsent = (plugin.folderSyncTasks.alreadyAbsent ?? 0) + 1
             }
         }, { maxRetries: 10, retryInterval: 200 });
+        if (result === null) throw new Error("Could not lock folder for deletion")
     } catch (e) {
         dumpError(`[FastSync] Failed to receiveFolderSyncDelete: ${normalizedPath}`, e);
         SyncLogManager.getInstance().addLog('receive', 'FolderDelete', e instanceof Error ? e.message : String(e), 'error', data.path);
