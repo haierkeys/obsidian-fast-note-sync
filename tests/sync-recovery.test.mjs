@@ -17,7 +17,7 @@ function load(file, extra = {}, globals = {}) {
   vm.runInNewContext(code, { module, exports: module.exports, console,
     window: { setTimeout: fn => { fn(); return 1; }, clearTimeout: noop },
     ...globals,
-    require: id => id === 'obsidian' ? { normalizePath: x => x, TFile: MockFile, Platform: { isMobile: false } }
+    require: id => id === 'obsidian' ? { normalizePath: x => x, TFile: MockFile, TFolder: class {}, Platform: { isMobile: false } }
       : id.includes('helpers') ? helpers
       : id.includes('sync_log_manager') ? { SyncLogManager: { getInstance: () => logs } }
       : extra[id] || (id.includes('operator_file') ? { sweepStalledDownloadSessions: async () => 0 } : {}) });
@@ -170,6 +170,25 @@ console.log('PASS: queue recovery, mtime ACK release/page attribution/context ro
   assert.equal(received.length, 3, 'new context must process same path again');
 }
 {
+  const actions = new Proxy({}, { get: (_, key) => key });
+  const { WebSocketManager } = load('src/lib/sync/websocket_manager.ts', {
+    './websocket_action': actions,
+    './operator': { receiveOperators: new Map([['FileSyncEnd', async () => { throw new Error('end calculation failed'); }]]) },
+  }, { Error });
+  const manager = Object.create(WebSocketManager.prototype);
+  manager.client = { notifyActivity: noop };
+  manager.plugin = { settings: { vault: 'test' }, syncState: { activeSyncContext: 'current' } };
+  const messages = [];
+  helpers.dump = (...args) => messages.push(args);
+  try {
+    manager.handleStructuredMessage('FileSyncEnd', { code: 200, context: 'current', data: {} });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(messages.at(-1), ['Sync handler failed', 'FileSyncEnd', 'Error: end calculation failed']);
+  } finally {
+    helpers.dump = noop;
+  }
+}
+{
   Object.assign(helpers, { isLargeBinarySyncRisk: () => false, logMemorySnapshot: noop,
     hashFileAsync: async () => 'hash', sleep: async () => {}, getSafeCtime: () => 1 });
   const timers = new Map(); let timerId = 0;
@@ -286,3 +305,52 @@ console.log('PASS: queue recovery, mtime ACK release/page attribution/context ro
   fileOps.clearUploadQueue();
 }
 console.log('PASS: retransmission deduplication, late session errors, renewal, slot handoff and ACK cleanup');
+
+{
+  const realHelpers = load('src/lib/utils/helpers.ts');
+  const { SyncState } = load('src/lib/sync/sync_state.ts');
+  Object.assign(helpers, {
+    isLargeBinarySyncRisk: realHelpers.isLargeBinarySyncRisk,
+    getConfigSyncCustomDirs: () => [],
+    generateUUID: () => 'inventory-round',
+  });
+  const { handleSync } = load('src/lib/sync/operator.ts', {
+    '../../i18n/lang': { $: key => key },
+    './operator_file': { hasPendingDownloadCommit: (_, path) => path === 'interrupted.zip' },
+  }, { sleep: async () => {}, window: { setInterval: () => 1 } });
+  const MiB = 1024 * 1024;
+  const files = [['at-limit.zip', 50 * MiB], ['over-limit.zip', 50 * MiB + 1], ['interrupted.zip', 51 * MiB]]
+    .map(([path, size]) => Object.assign(new MockFile(), { path, extension: 'zip', stat: { size, mtime: 1, ctime: 1 } }));
+  async function inventory(binarySyncLimitEnabled, incremental = false) {
+    const syncState = new SyncState();
+    const sent = [];
+    await handleSync({
+      ...syncState, syncState, syncPageStateMap: new Map(),
+      settings: { syncEnabled: true, binarySyncLimitEnabled, attachmentSyncLimit: 50 },
+      app: { vault: { getAllLoadedFiles: () => files, adapter: { exists: async () => false } } },
+      menuManager: { ribbonIconStatus: true },
+      progressTracker: { reset: noop, recordHashProgress: noop },
+      localStorageManager: { getMetadata: () => 2, savePending: noop },
+      fileHashManager: { getValidHash: path => `hash:${path}`, getPathHash: path => `hash:${path}`, getAllPaths: () => [] },
+      folderSnapshotManager: { isReady: () => true, getAllPaths: () => [], setFolderMtimes: noop },
+      resetSyncTasks: noop, updateStatusBar: noop,
+      websocket: { SendMessage: (action, payload, _before, after) => {
+        if (action === 'FileSync') sent.push(payload);
+        after?.();
+      } },
+    }, incremental);
+    assert.equal(sent.length, 1, 'scan emitted one FileSync request');
+    return sent[0];
+  }
+  const full = await inventory(false);
+  assert.equal(full.lastTime, 0);
+  assert.deepEqual(Array.from(full.files, file => [file.path, file.contentHash]), [
+    ['at-limit.zip', 'hash:at-limit.zip'], ['over-limit.zip', 'hash:over-limit.zip'],
+  ], 'when the limit is off, advertise already acknowledged files larger than the configured cutoff');
+  const limited = await inventory(true);
+  assert.deepEqual(Array.from(limited.files, file => file.path), ['at-limit.zip']);
+  const partial = await inventory(false, true);
+  assert.equal(partial.lastTime, 2);
+  assert.equal(partial.files.length, 0, 'unchanged acknowledged files still respect the incremental cursor');
+}
+console.log('PASS: full-sync inventory and downloads share the attachment size switch');

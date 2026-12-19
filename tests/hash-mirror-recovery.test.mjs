@@ -92,3 +92,32 @@ test("the Obsidian command requires confirmation and forwards the chosen slot", 
   plugin.isSyncing = true;
   assert.equal(commands[0].checkCallback(false), false);
 });
+
+test("the settings debug export reports the startup hash source without exporting stored hashes", async () => {
+  const f = fixture({ files: new Map([[baselinePath, '{"private-name.zip":"private-hash"}']]) });
+  const manager = f.open();
+  await manager.initialize();
+  manager.flush();
+  const source = ts.createSourceFile("setting.tsx", fs.readFileSync(new URL("src/setting.tsx", root), "utf8"),
+    ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const settingTab = source.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === "SettingTab");
+  const method = settingTab.members.find(node => ts.isMethodDeclaration(node) && node.name.getText(source) === "getDebugInfo");
+  const { outputText } = ts.transpileModule(`class Export { ${method.getText(source)} } exports.read = Export.prototype.getDebugInfo;`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2020 },
+  });
+  const exports = {};
+  vm.runInNewContext(outputText, { exports, Platform: {}, window: {}, FORK_BUILD: "fixture-fork" });
+  const json = exports.read.call({ app: {}, plugin: {
+    ...f.plugin, fileHashManager: manager, websocket: { isConnected: () => false },
+    versionManager: { isServerNew: () => false, isPluginNew: () => false },
+  } });
+  const result = JSON.parse(json);
+  assert.equal(result.forkBuild, "fixture-fork");
+  assert.equal(result.hashRestore.baselineSource, "mirror");
+  assert.equal(result.hashRestore.baselineEntries, 1);
+  assert.equal(result.hashPersistence.confirmedBaselines, 0);
+  assert.equal(result.hashPersistence.needsFullSync, true);
+  for (const privateValue of ["private-name.zip", "private-hash", f.plugin.settings.apiToken]) {
+    assert.equal(json.includes(privateValue), false);
+  }
+});

@@ -15,6 +15,7 @@ import { RuleEditor } from "./views/rule-editor";
 import { $ } from "./i18n/lang";
 import FastSync from "./main";
 import { updateVaultName } from "./lib/settings/vault_name";
+import { FORK_BUILD } from "./lib/utils/fork_build";
 
 
 export interface PluginSettings {
@@ -676,6 +677,9 @@ export class SettingTab extends PluginSettingTab {
         obsidianVersion: (this.app as unknown as { version: string }).version || "unknown",
       },
       pluginVersion: this.plugin.manifest.version,
+      forkBuild: FORK_BUILD,
+      hashRestore: this.plugin.fileHashManager?.getRestoreDiagnostics() ?? null,
+      hashPersistence: this.plugin.fileHashManager?.getPersistenceDiagnostics() ?? null,
     }
     // sanitize 兜底敏感扫描作为次防线，避免遗漏任何敏感信息
     // sanitize as a secondary line to catch any missed sensitive info

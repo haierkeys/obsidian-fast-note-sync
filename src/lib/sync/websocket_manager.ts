@@ -489,7 +489,7 @@ export class WebSocketManager {
         if (detailKey) this.receivedFileDetails.add(detailKey);
         void Promise.resolve(handler(payload, this.plugin)).catch(error => {
           if (detailKey) this.receivedFileDetails.delete(detailKey);
-          dump('Sync handler failed', msgAction, error);
+          dump('Sync handler failed', msgAction, error instanceof Error ? `${error.name}: ${error.message}` : error);
         });
         this.client.notifyActivity();
       }
