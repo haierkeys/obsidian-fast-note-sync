@@ -1025,7 +1025,7 @@ export const receiveFileSyncMtime = async function (data: ReceiveMtimeMessage, p
       // On mobile, setting mtime means rewriting the whole file; for >= 5 MiB Obsidian truncates first and
       // then appends, so being killed mid-way leaves a truncated file, and the full file is written for
       // nothing. Only record the sync state instead of rewriting.
-      if (isLargeBinarySyncRisk(file.stat.size, plugin) || (Platform.isMobile && file.stat.size > STREAM_COMMIT_MIN_BYTES)) {
+      if (isLargeBinarySyncRisk(file.stat.size, plugin) || (Platform.isMobile && file.stat.size >= STREAM_COMMIT_MIN_BYTES)) {
         dump(`Skip binary mtime rewrite for large attachment: ${normalizedPath}`, file.stat.size)
         plugin.lastSyncMtime.set(data.path, data.mtime)
         if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
@@ -1386,8 +1386,10 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
         if (data.mtime) {
           const renamedFile = plugin.app.vault.getFileByPath(normalizedNewPath)
           if (renamedFile instanceof TFile) {
-            if (isLargeBinarySyncRisk(renamedFile.stat.size, plugin)) {
-              dump(`Skip renamed binary mtime rewrite for large attachment (${describeBinarySyncLimit()} limit): ${normalizedNewPath}`, renamedFile.stat.size)
+            // 手机端改 mtime 只能整份重写；≥5 MiB 时 Obsidian 会先清空文件再分段追加，中途被杀会留下残缺文件，只保留本地 mtime，不重写。
+            // On mobile, setting mtime rewrites the whole file; for >= 5 MiB Obsidian truncates first and then appends, so skip rewriting to avoid truncation on kill.
+            if (isLargeBinarySyncRisk(renamedFile.stat.size, plugin) || (Platform.isMobile && renamedFile.stat.size >= STREAM_COMMIT_MIN_BYTES)) {
+              dump(`Skip renamed binary mtime rewrite for large attachment: ${normalizedNewPath}`, renamedFile.stat.size)
             } else {
               const content = await plugin.app.vault.readBinary(renamedFile)
               await plugin.app.vault.modifyBinary(renamedFile, content, { ...((data.ctime ?? 0) > 0 && { ctime: data.ctime }), ...((data.mtime ?? 0) > 0 && { mtime: data.mtime }) })
@@ -1523,7 +1525,7 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
     // versions without appendBinary (< 1.12.3), are still written in one piece.
     // appendBinary 自 Obsidian 1.12.3 起才有；minAppVersion 更低，所以按能力检测 / appendBinary exists since Obsidian 1.12.3, below minAppVersion, so detect it
     const vault = plugin.app.vault as unknown as { appendBinary?: (file: TFile, data: ArrayBuffer, options?: { ctime?: number; mtime?: number }) => Promise<void> }
-    const streamCommit = session.totalChunks > 1 && session.size > STREAM_COMMIT_MIN_BYTES && typeof vault.appendBinary === "function"
+    const streamCommit = session.totalChunks > 1 && session.size >= STREAM_COMMIT_MIN_BYTES && typeof vault.appendBinary === "function"
 
     let completeFile: Uint8Array | null = null
     if (!streamCommit) {
