@@ -375,7 +375,7 @@ export const fileModify = async function (file: TAbstractFile, plugin: FastSync,
   }
 
   if (isLargeBinarySyncRisk(file.stat.size, plugin)) {
-    dump(`Skip file modify for large attachment (${describeBinarySyncLimit()} limit): ${file.path}`, file.stat.size)
+    dump(`Skip file modify for large attachment (${describeBinarySyncLimit(plugin)} limit): ${file.path}`, file.stat.size)
     notifyLargeFileSkipped(plugin, file.path, file.stat.size, `Fast Note Sync skipped large file: ${file.path}`)
     return
   }
@@ -593,7 +593,7 @@ export const fileRename = async function (file: TAbstractFile, oldfile: string, 
             contentHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
             if (contentHash == null) {
               if (isLargeBinarySyncRisk(file.stat.size, plugin)) {
-                dump(`Skip rename hash for large attachment (${describeBinarySyncLimit()} limit): ${file.path}`, file.stat.size)
+                dump(`Skip rename hash for large attachment (${describeBinarySyncLimit(plugin)} limit): ${file.path}`, file.stat.size)
                 return
               }
               contentHash = await hashFileAsync(plugin.app, file.path)
@@ -646,7 +646,7 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
     return
   }
   if (isLargeBinarySyncRisk(file.stat.size, plugin)) {
-    dump(`Skip file upload for large attachment (${describeBinarySyncLimit()} limit): ${data.path}`, file.stat.size)
+    dump(`Skip file upload for large attachment (${describeBinarySyncLimit(plugin)} limit): ${data.path}`, file.stat.size)
     notifyLargeFileSkipped(plugin, data.path, file.stat.size, `Fast Note Sync skipped large file upload: ${data.path}`)
     plugin.recordSyncCompleted('file', data.pageIndex)
     return
@@ -937,7 +937,7 @@ export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdate
   }
   if (skipNotePathAttachmentMessage(plugin, "FileUpdate", [data.path], data.pageIndex)) return
   if (isLargeBinarySyncRisk(data.size, plugin)) {
-    dump(`Skip file download for large attachment (${describeBinarySyncLimit()} limit): ${data.path}`, data.size)
+    dump(`Skip file download for large attachment (${describeBinarySyncLimit(plugin)} limit): ${data.path}`, data.size)
     notifyLargeFileSkipped(plugin, data.path, data.size, `Fast Note Sync skipped large file download: ${data.path}`)
     plugin.recordSyncCompleted('file', data.pageIndex);
     return
@@ -1576,7 +1576,7 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
         const sizeMatch = data.size === undefined || targetFile.stat.size === data.size
         if (sizeMatch) {
           if (isLargeBinarySyncRisk(targetFile.stat.size, plugin)) {
-            dump(`Skip rename target hash for large attachment (${describeBinarySyncLimit()} limit): ${data.path}`, targetFile.stat.size)
+            dump(`Skip rename target hash for large attachment (${describeBinarySyncLimit(plugin)} limit): ${data.path}`, targetFile.stat.size)
             plugin.recordSyncCompleted('file', data.pageIndex)
             return
           }
@@ -1669,7 +1669,7 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
   const commit = { marked: false }
   try {
     if (isLargeBinarySyncRisk(session.size, plugin)) {
-      dump(`Skip assembling large downloaded attachment (${describeBinarySyncLimit()} limit): ${session.path}`, session.size)
+      dump(`Skip assembling large downloaded attachment (${describeBinarySyncLimit(plugin)} limit): ${session.path}`, session.size)
       await cleanupFileDownloadSession(plugin, session)
       return
     }

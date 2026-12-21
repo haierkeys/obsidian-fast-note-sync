@@ -858,8 +858,6 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
               // The last download write was interrupted and the local file may be truncated: leave it out
               // of this round (no upload); it is downloaded again after the round
               if (hasPendingDownloadCommit(plugin, file.path)) continue;
-              const attachmentLimit = (plugin.settings.attachmentSyncLimit ?? 50) * 1024 * 1024;
-              if (file.stat.size > attachmentLimit) continue;
               const skipSync = plugin.settings.cloudPreviewEnabled && (!plugin.settings.cloudPreviewTypeRestricted || FileCloudPreview.isRestrictedType("." + file.extension));
               if (skipSync) continue;
 
