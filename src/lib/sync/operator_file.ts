@@ -1,3 +1,4 @@
+import { blockAliasedRemoteMutation } from "./remote_path_guard";
 import { TFile, TAbstractFile, normalizePath, Platform } from "obsidian";
 
 import { ReceiveFileSyncUpdateMessage, FileUploadMessage, FileSyncChunkDownloadMessage, FileDownloadSession, ReceiveMtimeMessage, ReceivePathMessage, SyncEndData } from "../utils/types";
@@ -1090,11 +1091,12 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
   }
 
   await plugin.lockManager.withLock(normalizedPath, async () => {
-    // 服务端已删除该路径，不必再为它重新下载
-    // The server deleted this path; no need to download it again
-    clearDownloadCommit(plugin, normalizedPath)
     const file = plugin.app.vault.getFileByPath(normalizedPath)
     if (file instanceof TFile) {
+      if (blockAliasedRemoteMutation(plugin, file, data.path, "FileDelete")) return
+      // 服务端已删除该路径，不必再为它重新下载
+      // The server deleted this path; no need to download it again
+      clearDownloadCommit(plugin, normalizedPath)
       plugin.addIgnoredFile(normalizedPath)
       // 记录待删除路径
       plugin.lastSyncPathDeleted.add(normalizedPath)
@@ -1114,6 +1116,10 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
           plugin.lastSyncPathDeleted.delete(normalizedPath)
         }, 500);
       }
+    } else {
+      // 本地无文件但可能残留未完成下载标记，服务端已删除该路径时清理标记
+      // No local file, but a pending download commit marker may remain; clear it since server deleted the path
+      clearDownloadCommit(plugin, normalizedPath)
     }
   }, { maxRetries: 5, retryInterval: 100 }).catch(e => {
     dumpError(`[FastSync] Failed to receiveFileSyncDelete: ${normalizedPath}`, e);
@@ -1516,6 +1522,8 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
   await plugin.lockManager.withLock(normalizedNewPath, async () => {
     const file = plugin.app.vault.getFileByPath(normalizedOldPath)
     if (file instanceof TFile) {
+      if (blockAliasedRemoteMutation(plugin, file, data.oldPath, "FileRename")) return
+      if (blockAliasedRemoteMutation(plugin, plugin.app.vault.getFileByPath(normalizedNewPath), data.path, "FileRename")) return
       plugin.addIgnoredFile(normalizedNewPath)
       plugin.addIgnoredFile(normalizedOldPath)
 
@@ -1524,7 +1532,7 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
 
       try {
         const targetFile = plugin.app.vault.getFileByPath(normalizedNewPath)
-        if (targetFile) {
+        if (targetFile && targetFile !== file) {
           await vaultDelete(plugin.app.vault, targetFile)
         }
 
