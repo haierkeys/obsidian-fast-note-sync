@@ -1054,20 +1054,9 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
 
   if (skipNotePathAttachmentMessage(plugin, "FileDelete", [data.path], data.pageIndex)) return
 
-  if (plugin.localStorageManager.getMetadata("isInitSync") && plugin.settings.cloudPreviewEnabled) {
-    if (plugin.settings.cloudPreviewTypeRestricted) {
-      const ext = data.path.substring(data.path.lastIndexOf(".")).toLowerCase();
-      if (FileCloudPreview.isRestrictedType(ext)) {
-        dump(`Cloud Preview: Skipping restricted file delete: ${data.path}`);
-        plugin.recordSyncCompleted('file', data.pageIndex);
-        return;
-      }
-    } else {
-      dump(`Cloud Preview: Skipping all file deletes: ${data.path}`);
-      plugin.recordSyncCompleted('file', data.pageIndex);
-      return;
-    }
-  }
+  // 云预览仅阻止附件下载；服务端删除仍需同步删除本地副本，否则已删附件会残留在本地并在后续对账时被重新上传。
+  // Cloud preview only avoids downloading attachments. A server deletion must still remove a
+  // local copy; skipping it left deleted attachments on the device to be uploaded again.
 
   dump(`Receive file delete: `, data.path)
   const normalizedPath = normalizePath(data.path)
@@ -1143,20 +1132,9 @@ export const receiveFileSyncMtime = async function (data: ReceiveMtimeMessage, p
 
   if (skipNotePathAttachmentMessage(plugin, "FileMtime", [data.path], data.pageIndex)) return
 
-  if (plugin.localStorageManager.getMetadata("isInitSync") && plugin.settings.cloudPreviewEnabled) {
-    if (plugin.settings.cloudPreviewTypeRestricted) {
-      const ext = data.path.substring(data.path.lastIndexOf(".")).toLowerCase();
-      if (FileCloudPreview.isRestrictedType(ext)) {
-        dump(`Cloud Preview: Skipping restricted file mtime update: ${data.path}`);
-        plugin.recordSyncCompleted('file', data.pageIndex);
-        return;
-      }
-    } else {
-      dump(`Cloud Preview: Skipping all file mtime updates: ${data.path}`);
-      plugin.recordSyncCompleted('file', data.pageIndex);
-      return;
-    }
-  }
+  // 云预览不跳过 mtime 更新：该处理器仅操作本地已存在的文件，跳过会导致本地时间戳陈旧并在每轮同步中被反复校验。
+  // Cloud preview does not skip mtime updates: the handler only touches files that already
+  // exist locally, and skipping left their mtime stale so every round re-checked them.
 
   dump(`Receive file sync mtime: `, data.path, data.mtime)
   const normalizedPath = normalizePath(data.path)
