@@ -28,6 +28,8 @@ const MAX_DOWNLOAD_BUFFER_BYTES = 20 * 1024 * 1024
 //    deletion, and the file is downloaded again once the sync round finishes.
 export const STREAM_COMMIT_MIN_BYTES = 5 * 1024 * 1024
 const MAX_DOWNLOAD_RECOVERY_ATTEMPTS = 3
+// 重试计数冷却期（1 天），过期后允许再次尝试恢复下载 / Cooldown before recovery attempts expire (1 day)
+export const DOWNLOAD_RECOVERY_COOLDOWN_MS = 24 * 60 * 60 * 1000
 
 interface DownloadCommitMeta {
   size: number
@@ -36,6 +38,7 @@ interface DownloadCommitMeta {
   contentHash?: string
   startedAt: number
   attempts?: number
+  lastAttemptAt?: number
 }
 
 const downloadCommits = new WeakMap<FastSync, Map<string, string>>()
@@ -124,6 +127,41 @@ const moveDownloadCommit = (
   commits.set(normalizedNew, JSON.stringify({ ...meta, ...patch }))
   persistDownloadCommits(plugin, commits)
   return true
+}
+
+/**
+ * 重置所有未完成下载写盘标记的重试计数与冷却时间，但保留标记本身以继续防止残缺文件上传
+ * Reset recovery attempt counts and cooldown timestamps while keeping all markers to protect against uploading truncated files
+ */
+export const resetDownloadCommitAttempts = (plugin: FastSync): void => {
+  const commits = getDownloadCommits(plugin)
+  if (commits.size === 0) return
+  let changed = false
+  for (const [path, raw] of Array.from(commits.entries())) {
+    try {
+      const meta = JSON.parse(raw) as DownloadCommitMeta
+      if (meta.attempts !== undefined || meta.lastAttemptAt !== undefined) {
+        delete meta.attempts
+        delete meta.lastAttemptAt
+        commits.set(path, JSON.stringify(meta))
+        changed = true
+      }
+    } catch {
+      // 跳过损坏的记录，交给 recoverInterruptedDownloads 清理 / Skip malformed entry; recovery will clear it
+    }
+  }
+  if (changed) persistDownloadCommits(plugin, commits)
+}
+
+/**
+ * 清空当前插件实例的全部未完成下载写盘标记（同步清空内存 WeakMap 与 localStorage）
+ * Clear all pending download commit markers for this plugin instance (both WeakMap and localStorage)
+ */
+export const clearAllDownloadCommits = (plugin: FastSync): void => {
+  const commits = getDownloadCommits(plugin)
+  if (commits.size === 0) return
+  commits.clear()
+  persistDownloadCommits(plugin, commits)
 }
 
 /**
@@ -1754,18 +1792,29 @@ export const recoverInterruptedDownloads = async function (plugin: FastSync): Pr
       dumpError(`Failed to check interrupted download: ${path}`, e)
     }
 
-    const attempts = (meta.attempts || 0) + 1
+    const now = Date.now()
+    const prevAttempts = meta.attempts || 0
+    // 超过 1 天冷却期后重置尝试计数，让中断下载可以自动重试，同时全程保留保护标记
+    // Reset attempt count after the 1-day cooldown so interrupted downloads retry automatically while staying protected
+    const attemptsExpired = prevAttempts >= MAX_DOWNLOAD_RECOVERY_ATTEMPTS
+      && meta.lastAttemptAt !== undefined
+      && (now - meta.lastAttemptAt) >= DOWNLOAD_RECOVERY_COOLDOWN_MS
+    const attempts = (attemptsExpired ? 0 : prevAttempts) + 1
     if (attempts > MAX_DOWNLOAD_RECOVERY_ATTEMPTS) {
-      // 多次重下仍未成功：保留标记（不上传可能残缺的本地文件），只记日志，由用户处理
+      // 多次重下仍未成功：保留标记（不上传可能残缺的本地文件），只记日志，1 天后再允许重新尝试
       // Still not recovered after several tries: keep the marker (never upload the possibly truncated
-      // local file) and only log it for the user to resolve.
+      // local file), log once, and allow retrying again after the 1-day cooldown.
       if (attempts === MAX_DOWNLOAD_RECOVERY_ATTEMPTS + 1) {
-        markDownloadCommit(plugin, path, { ...meta, attempts })
+        markDownloadCommit(plugin, path, { ...meta, attempts, lastAttemptAt: meta.lastAttemptAt ?? now })
         SyncLogManager.getInstance().addLog('receive', 'FileDownloadRecover', `Interrupted download could not be recovered after ${MAX_DOWNLOAD_RECOVERY_ATTEMPTS} tries; the local file is kept and not uploaded`, 'error', path)
+      } else if (meta.lastAttemptAt === undefined) {
+        // 兼容旧版本遗留的超限记录，补记冷却起点以便 1 天后自动恢复重试
+        // Backfill cooldown timestamp for legacy exhausted markers so they can retry after 1 day
+        markDownloadCommit(plugin, path, { ...meta, lastAttemptAt: now })
       }
       continue
     }
-    markDownloadCommit(plugin, path, { ...meta, attempts })
+    markDownloadCommit(plugin, path, { ...meta, attempts, lastAttemptAt: now })
     SyncLogManager.getInstance().addLog('receive', 'FileDownloadRecover', 'Previous download was interrupted while writing; downloading the file again', 'success', path)
     requested++
     await receiveFileSyncUpdate({

@@ -4,6 +4,7 @@ import { unzipSync } from "fflate";
 
 import { parseRules, SyncRule, getPluginDir, debounce, showSyncNotice, dump, dumpError } from "./lib/utils/helpers";
 import { resetSettingSyncTime, rebuildAllHashes, clearAllHashes } from "./lib/sync/operator";
+import { clearAllDownloadCommits } from "./lib/sync/operator_file";
 import { SettingsView, SupportView } from "./views/settings-view";
 import { RuleEditorModal } from "./views/rule-editor-modal";
 import { PathSuggestOptions } from "./views/path-suggest";
@@ -1341,7 +1342,7 @@ export class SettingTab extends PluginSettingTab {
 
         text.inputEl.onclick = () => {
           new VaultNameModal(this.app, this.plugin.settings.vault, async (newValue) => {
-            await updateVaultName(this.plugin, newValue);
+            await updateVaultName(this.plugin, newValue, () => clearAllDownloadCommits(this.plugin));
             text.setValue(newValue);
             showSyncNotice($("setting.debug.clear_cache_success") || "Sync cache cleared successfully");
           }).open();

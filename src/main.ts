@@ -1,7 +1,7 @@
 import { Plugin, Platform, addIcon } from "obsidian";
 
 import { dump, dumpError, checkAndNotifyCaseConflict, setLogEnabled, isPathMatch, parseRules, stringifyRules, getPluginDir, showSyncNotice, loadApiToken, saveApiToken, loadApiUrl, saveApiUrl, loadVault, saveVault, loadAutoRedirect, saveAutoRedirect, loadWsPreProbe, saveWsPreProbe, obfuscateToken } from "./lib/utils/helpers";
-import { clearAllTempChunks, abortAllFileOperations, resetFileOperations } from "./lib/sync/operator_file";
+import { clearAllTempChunks, abortAllFileOperations, resetFileOperations, clearAllDownloadCommits } from "./lib/sync/operator_file";
 import { SettingTab, PluginSettings, DEFAULT_SETTINGS } from "./setting";
 import { SyncLogView, SYNC_LOG_VIEW_TYPE } from "./views/sync-log-view";
 import { ShareIndicatorManager } from "./lib/ui/share_indicator_manager";
@@ -457,6 +457,7 @@ export default class FastSync extends Plugin {
                 }
                 this.wsSettingChange = true;
                 this.localStorageManager.clearSyncTime();
+                clearAllDownloadCommits(this);
                 await this.saveSettings();
                 showSyncNotice($("ui.status.config_imported"), 5000);
                 void this.reloadServices();

@@ -116,5 +116,27 @@ const joined=cs=>{const n=new Uint8Array(cs.reduce((s,c)=>s+c.byteLength,0));let
   Platform.isMobile=false;
   const h=fixture({existing:bytes(6*MiB,1)});await E.receiveFileSyncMtime({path:'rec.m4a',mtime:7000,ctime:1,lastTime:10},h.plugin);
   assert.deepEqual(h.writes.map(w=>w.kind),['modify'],'desktop behaviour unchanged');}
- console.log('big download commit tests passed (11 groups)');
+ // 12. Recovery attempt counter expires after the 1-day cooldown while keeping the marker protected.
+ {const now=Date.now();
+  const f=fixture({existing:bytes(1000,1)});f.store.set('pendingDownloadCommits',[['rec.m4a',JSON.stringify({size:6*MiB,mtime:5000,ctime:1,startedAt:1,attempts:4,lastAttemptAt:now-1000})]]);
+  assert.equal(await E.recoverInterruptedDownloads(f.plugin),0,'still in cooldown');assert.equal(f.sent.length,0);
+  const g=fixture({existing:bytes(1000,1)});g.store.set('pendingDownloadCommits',[['rec.m4a',JSON.stringify({size:6*MiB,mtime:5000,ctime:1,startedAt:1,attempts:4,lastAttemptAt:now-E.DOWNLOAD_RECOVERY_COOLDOWN_MS-1000})]]);
+  assert.equal(await E.recoverInterruptedDownloads(g.plugin),1,'retried after 1-day cooldown');
+  assert.equal(E.hasPendingDownloadCommit(g.plugin,'rec.m4a'),true,'marker kept during recovery');
+  const saved=JSON.parse(g.store.get('pendingDownloadCommits')[0][1]);
+  assert.equal(saved.attempts,1,'attempt counter reset to 1');assert.ok(saved.lastAttemptAt>=now,'lastAttemptAt refreshed');}
+ // 13. resetDownloadCommitAttempts resets attempts/cooldown immediately while keeping the marker.
+ {const f=fixture({existing:bytes(1000,1)});f.store.set('pendingDownloadCommits',[['rec.m4a',JSON.stringify({size:6*MiB,mtime:5000,ctime:1,startedAt:1,attempts:4,lastAttemptAt:Date.now()})]]);
+  E.resetDownloadCommitAttempts(f.plugin);
+  assert.equal(E.hasPendingDownloadCommit(f.plugin,'rec.m4a'),true,'marker preserved');
+  const reset=JSON.parse(f.store.get('pendingDownloadCommits')[0][1]);
+  assert.equal(reset.attempts,undefined,'attempts cleared');assert.equal(reset.lastAttemptAt,undefined,'lastAttemptAt cleared');
+  assert.equal(await E.recoverInterruptedDownloads(f.plugin),1,'immediate recovery allowed');}
+ // 14. clearAllDownloadCommits clears both memory cache and persisted storage.
+ {const f=fixture({existing:bytes(1000,1)});f.store.set('pendingDownloadCommits',[['rec.m4a',JSON.stringify({size:6*MiB,mtime:5000,ctime:1,startedAt:1})]]);
+  assert.equal(E.hasPendingDownloadCommit(f.plugin,'rec.m4a'),true,'marker loaded');
+  E.clearAllDownloadCommits(f.plugin);
+  assert.equal(E.hasPendingDownloadCommit(f.plugin,'rec.m4a'),false,'memory marker cleared');
+  assert.equal(f.store.has('pendingDownloadCommits'),false,'persisted marker cleared');}
+ console.log('big download commit tests passed (14 groups)');
 })().catch(e=>{console.error(e);process.exitCode=1;});
