@@ -346,7 +346,9 @@ export default {
   "ui.log.action.FolderSyncRename": "フォルダ同期リネーム",
   "ui.log.action.FolderModify": "フォルダ作成",
   "ui.log.action.FolderDelete": "フォルダ削除",
+  "ui.log.action.FolderDeletePathAliasBlocked": "フォルダ削除をブロック(パスエイリアス)",
   "ui.log.action.FolderRename": "フォルダリネーム",
+  "ui.log.action.FolderRenamePathAliasBlocked": "フォルダリネームをブロック(パスエイリアス)",
 
   "ui.log.action.NoteSync_full": "ノート同期（完全）",
   "ui.log.action.NoteSync_incremental": "ノート同期（増分）",
@@ -362,7 +364,9 @@ export default {
   "ui.log.action.ConfigModifyConflict": "設定変更の競合",
   "ui.log.action.FolderDeleteSkipped": "フォルダ削除のスキップ",
   "ui.log.action.NoteDelete": "ノート削除",
+  "ui.log.action.NoteDeletePathAliasBlocked": "ノート削除をブロック(パスエイリアス)",
   "ui.log.action.NoteRename": "ノートリネーム",
+  "ui.log.action.NoteRenamePathAliasBlocked": "ノートリネームをブロック(パスエイリアス)",
   "ui.log.action.FileSync_full": "添付ファイル同期（完全）",
   "ui.log.action.FileSync_incremental": "添付ファイル同期（増分）",
   "ui.log.action.FileSyncUpdate": "添付ファイル同期更新",
@@ -377,8 +381,10 @@ export default {
   "ui.log.action.FileDownload": "添付ファイルチャンクダウンロード",
   "ui.log.action.FileChunkDownload": "添付ファイルチャンクダウンロード（リクエスト）",
   "ui.log.action.FileRename": "添付ファイルリネーム",
+  "ui.log.action.FileRenamePathAliasBlocked": "添付ファイルリネームをブロック(パスエイリアス)",
   "ui.log.action.FileModify": "添付ファイル変更",
   "ui.log.action.FileDelete": "添付ファイル削除",
+  "ui.log.action.FileDeletePathAliasBlocked": "添付ファイル削除をブロック(パスエイリアス)",
   "ui.log.action.FileDeleteVariantSkipped": "添付ファイル削除スキップ(文字コード異体)",
   "ui.log.action.NoteModifyAck": "ノート変更ACK確認",
   "ui.log.action.NoteRenameAck": "ノート名前変更ACK確認",
@@ -406,6 +412,7 @@ export default {
   "ui.log.action.SettingClear": "リモート設定のクリア",
   "ui.log.action.SettingSyncClear": "同期リモート設定のクリア",
   "ui.log.action.ShareSyncRefresh": "共有ステータスの更新",
+  "ui.log.path_alias_blocked": "リモート変更をブロックしました：リクエストされたパスが別のローカルパスに解決されました。パスを確認してから再試行してください。",
 
   // --- ui.log.error_code ---
   "ui.log.error_code.300": "サーバーで内部エラーが発生しました。後でもう一度お試しください。（エラーコード: ${code}）",

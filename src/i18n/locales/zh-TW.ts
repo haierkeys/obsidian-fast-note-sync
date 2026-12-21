@@ -346,7 +346,9 @@ export default {
   "ui.log.action.FolderSyncRename": "文件夾同步重命名",
   "ui.log.action.FolderModify": "文件夾創建",
   "ui.log.action.FolderDelete": "文件夾刪除",
+  "ui.log.action.FolderDeletePathAliasBlocked": "資料夾刪除已阻止(路徑別名)",
   "ui.log.action.FolderRename": "文件夾重命名",
+  "ui.log.action.FolderRenamePathAliasBlocked": "資料夾重命名已阻止(路徑別名)",
 
   "ui.log.action.NoteSync_full": "筆記同步(全量)",
   "ui.log.action.NoteSync_incremental": "筆記同步(增量)",
@@ -362,7 +364,9 @@ export default {
   "ui.log.action.ConfigModifyConflict": "配置修改衝突",
   "ui.log.action.FolderDeleteSkipped": "資料夾刪除跳過",
   "ui.log.action.NoteDelete": "筆記刪除",
+  "ui.log.action.NoteDeletePathAliasBlocked": "筆記刪除已阻止(路徑別名)",
   "ui.log.action.NoteRename": "筆記重命名",
+  "ui.log.action.NoteRenamePathAliasBlocked": "筆記重命名已阻止(路徑別名)",
   "ui.log.action.FileSync_full": "附件同步(全量)",
   "ui.log.action.FileSync_incremental": "附件同步(增量)",
   "ui.log.action.FileSyncUpdate": "附件同步更新",
@@ -377,8 +381,10 @@ export default {
   "ui.log.action.FileDownload": "附件分片下載",
   "ui.log.action.FileChunkDownload": "附件分片下載(請求)",
   "ui.log.action.FileRename": "附件重命名",
+  "ui.log.action.FileRenamePathAliasBlocked": "附件重命名已阻止(路徑別名)",
   "ui.log.action.FileModify": "附件修改",
   "ui.log.action.FileDelete": "附件刪除",
+  "ui.log.action.FileDeletePathAliasBlocked": "附件刪除已阻止(路徑別名)",
   "ui.log.action.FileDeleteVariantSkipped": "附件刪除略過(編碼變體)",
   "ui.log.action.NoteModifyAck": "筆記修改ACK確認",
   "ui.log.action.NoteRenameAck": "筆記重新命名ACK確認",
@@ -406,6 +412,7 @@ export default {
   "ui.log.action.SettingClear": "清理遠端配置",
   "ui.log.action.SettingSyncClear": "同步清理遠端配置",
   "ui.log.action.ShareSyncRefresh": "分享狀態刷新",
+  "ui.log.path_alias_blocked": "已阻止遠端變更：請求路徑解析到了不同的本地路徑，請先核對路徑後再重試。",
 
   // --- ui.log.error_code ---
   "ui.log.error_code.300": "伺服器發生內部錯誤，請稍後重試。(錯誤碼: ${code})",

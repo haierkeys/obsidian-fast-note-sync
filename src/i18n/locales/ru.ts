@@ -346,7 +346,9 @@ export default {
   "ui.log.action.FolderSyncRename": "Синхронизация папок: переименование",
   "ui.log.action.FolderModify": "Создание папки",
   "ui.log.action.FolderDelete": "Удаление папки",
+  "ui.log.action.FolderDeletePathAliasBlocked": "Удаление папки заблокировано (псевдоним пути)",
   "ui.log.action.FolderRename": "Переименование папки",
+  "ui.log.action.FolderRenamePathAliasBlocked": "Переименование папки заблокировано (псевдоним пути)",
 
   "ui.log.action.NoteSync_full": "Синхронизация заметок (полная)",
   "ui.log.action.NoteSync_incremental": "Синхронизация заметок (инкрементная)",
@@ -362,7 +364,9 @@ export default {
   "ui.log.action.ConfigModifyConflict": "Конфликт при изменении конфигурации",
   "ui.log.action.FolderDeleteSkipped": "Удаление папки пропущено",
   "ui.log.action.NoteDelete": "Удаление заметки",
+  "ui.log.action.NoteDeletePathAliasBlocked": "Удаление заметки заблокировано (псевдоним пути)",
   "ui.log.action.NoteRename": "Переименование заметки",
+  "ui.log.action.NoteRenamePathAliasBlocked": "Переименование заметки заблокировано (псевдоним пути)",
   "ui.log.action.FileSync_full": "Синхронизация вложений (полная)",
   "ui.log.action.FileSync_incremental": "Синхронизация вложений (инкрементная)",
   "ui.log.action.FileSyncUpdate": "Синхронизация вложений: обновление",
@@ -377,8 +381,10 @@ export default {
   "ui.log.action.FileDownload": "Загрузка фрагмента вложения",
   "ui.log.action.FileChunkDownload": "Загрузка фрагмента вложения (запрос)",
   "ui.log.action.FileRename": "Переименование вложения",
+  "ui.log.action.FileRenamePathAliasBlocked": "Переименование вложения заблокировано (псевдоним пути)",
   "ui.log.action.FileModify": "Изменение вложения",
   "ui.log.action.FileDelete": "Удаление вложения",
+  "ui.log.action.FileDeletePathAliasBlocked": "Удаление вложения заблокировано (псевдоним пути)",
   "ui.log.action.FileDeleteVariantSkipped": "Пропуск удаления вложения (вариант кодировки)",
   "ui.log.action.NoteModifyAck": "ACK изменения заметки",
   "ui.log.action.NoteRenameAck": "ACK переименования заметки",
@@ -406,6 +412,7 @@ export default {
   "ui.log.action.SettingClear": "Очистка удалённой конфигурации",
   "ui.log.action.SettingSyncClear": "Синхронизация очистки удалённой конфигурации",
   "ui.log.action.ShareSyncRefresh": "Обновление статуса общего доступа",
+  "ui.log.path_alias_blocked": "Удалённое изменение заблокировано: запрошенный путь указывает на другой локальный путь. Сверьте пути перед повторной попыткой.",
 
   // --- ui.log.error_code ---
   "ui.log.error_code.300": "Внутренняя ошибка сервера. Повторите попытку позже. (Код ошибки: ${code})",

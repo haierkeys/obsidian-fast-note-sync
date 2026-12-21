@@ -9,7 +9,7 @@ class TFile { constructor(path) { this.path = path; this.stat = { size: 1, mtime
 class TFolder { constructor(path) { this.path = path; this.children = []; } }
 // Model Obsidian's space folding and NFC conversion before a vault lookup.
 const normalizePath = p => p.replace(/\\/g, "/").replace(/\u00a0|\u202f/g, " ").normalize("NFC");
-let logs = [], empty = true, onWait = () => {};
+let logs = [], empty = true, onWait = () => {}, nextTimerId = 1;
 const logger = { getInstance: () => ({ addLog: (...args) => logs.push(args) }) };
 const helpers = new Proxy({
   isPathExcluded: () => false,
@@ -26,15 +26,23 @@ function load(name) {
   } }).outputText;
   const module = { exports: {} };
   vm.runInNewContext(code, {
-    module, exports: module.exports, console,
-    window: { setTimeout: callback => callback() },
+    module, exports: module.exports, console, AbortController,
+    window: {
+      setTimeout: (callback, delay = 0) => {
+        const id = nextTimerId++;
+        if (delay <= 500) callback();
+        return id;
+      },
+      clearTimeout() {},
+    },
     require(id) {
       if (id === "obsidian") return { TFile, TFolder, normalizePath, Platform: { isMobile: false } };
       if (id === "./remote_path_guard") return load("remote_path_guard");
       if (id === "./sync_log_manager") return { SyncLogManager: logger };
+      if (id === "../../i18n/lang") return { $: key => key };
       if (id === "../utils/helpers") return helpers;
       if (id === "../storage/file_cloud_preview") return { FileCloudPreview: { isRestrictedType: () => false } };
-      if (id === "../api/http_api_service") return { HttpApiService: {} };
+      if (id === "../api/http_api_service") return { HttpApiService: class { async getFileInfo() { return null; } } };
       throw new Error(`Unexpected import: ${id}`);
     },
   }, { filename: name });
@@ -43,9 +51,14 @@ function load(name) {
 }
 
 let cases = 0;
-async function check(kind, operation, mode, alias = "notes/A\u00a0B.md") {
+async function check(kind, operation, mode, rawAlias = "notes/A\u00a0B.md") {
   logs = []; empty = mode !== "nonempty";
-  const normal = normalizePath(alias), source = "notes/source.md";
+  // Attachment handlers skip .md note paths (PR #314), so use an attachment extension for file cases.
+  // 附件处理器会跳过 .md 笔记路径（PR #314），因此 file 用例使用附件扩展名。
+  const alias = kind === "file" ? rawAlias.replace(/\.md$/, ".png") : rawAlias;
+  const ext = kind === "file" ? ".png" : ".md";
+  const foreignPath = `elsewhere/real${ext}`;
+  const normal = normalizePath(alias), source = `notes/source${ext}`;
   const rawTarget = mode === "rawTarget" || (operation === "Delete" && ["raw", "portableRaw"].includes(mode)) ? alias : normal;
   const rawSource = mode === "rawSource" ? alias : mode === "samePath" ? normal : source;
   const sourcePath = operation === "Delete" ? normalizePath(rawTarget) : normalizePath(rawSource);
@@ -63,15 +76,16 @@ async function check(kind, operation, mode, alias = "notes/A\u00a0B.md") {
     parent.children.push(child);
     physical.set(child.path, mode === "nested" ? parent.path + "/A\u00a0B.md" : "elsewhere/A B.md");
   }
-  if (mode === "foreign" || mode === "foreignSource") physical.set(sourcePath, "elsewhere/real.md");
-  if (mode === "foreignTarget") physical.set(target.path, "elsewhere/real.md");
+  if (mode === "foreign" || mode === "foreignSource") physical.set(sourcePath, foreignPath);
+  if (mode === "foreignTarget") physical.set(target.path, foreignPath);
   if (mode === "nonempty") file.children.push(new TFile(sourcePath + "/child.md"));
   const adapter = { getRealPath: p => physical.get(p) ?? p };
   if (["portable", "portableRaw"].includes(mode)) delete adapter.getRealPath;
   onWait = mode === "lateAlias" ? () => physical.set(sourcePath, alias)
-    : mode === "foreignLate" ? () => physical.set(sourcePath, "elsewhere/real.md") : () => {};
+    : mode === "foreignLate" ? () => physical.set(sourcePath, foreignPath) : () => {};
   const deleted = [], renamed = [], removedHashes = [], ignored = [], completed = [];
   const pending = new Map([[sourcePath, "unsent edit"]]);
+  let pendingCommits = new Map();
   const plugin = {
     settings: { syncEnabled: true, cloudPreviewEnabled: false },
     app: { vault: {
@@ -85,7 +99,13 @@ async function check(kind, operation, mode, alias = "notes/A\u00a0B.md") {
     pendingNoteModifies: pending, fileDownloadSessions: new Map(),
     fileHashManager: { removeFileHash: p => removedHashes.push(p), setFileHash() {} },
     folderSnapshotManager: { removeFolder() {}, setFolderMtime() {} },
-    localStorageManager: { getMetadata: () => 0, setMetadata() {}, savePending() {} },
+    localStorageManager: {
+      getMetadata: () => 0,
+      setMetadata() {},
+      loadPending: key => key === "pendingDownloadCommits" ? new Map(pendingCommits) : new Map(),
+      savePending: (key, map) => { if (key === "pendingDownloadCommits") pendingCommits = new Map(map); },
+      clearPending: key => { if (key === "pendingDownloadCommits") pendingCommits.clear(); },
+    },
     noteSyncTasks: { failed: 0 }, fileSyncTasks: { failed: 0 }, folderSyncTasks: { failed: 0 },
     recordSyncCompleted: (...args) => completed.push(args),
   };
@@ -134,4 +154,55 @@ await check("folder", "Delete", "lateAlias");
 await check("folder", "Delete", "foreignNested");
 await check("folder", "Rename", "foreignNested");
 await check("folder", "Delete", "foreignLate");
+
+// Regression: receiveFileSyncDelete must preserve pendingDownloadCommits when blocked by path alias,
+// and clear the marker on a normal delete or when the local file is absent.
+// 回归测试：receiveFileSyncDelete 被路径别名拦截时必须保留 pendingDownloadCommits；
+// 正常删除或本地文件不存在时应清除该标记。
+async function checkPendingDownloadCommit(scenario) {
+  logs = [];
+  const filePath = "notes/A B.png";
+  const marker = JSON.stringify({ size: 10, mtime: 1, ctime: 1, startedAt: 1 });
+  const files = scenario === "absent" ? new Map() : new Map([[filePath, new TFile(filePath)]]);
+  const physical = scenario === "foreign" ? new Map([[filePath, "elsewhere/real.png"]]) : new Map();
+  let pendingCommits = new Map([[filePath, marker]]);
+  const deleted = [];
+  const completed = [];
+  const plugin = {
+    settings: { syncEnabled: true, cloudPreviewEnabled: false },
+    app: { vault: {
+      adapter: { getRealPath: p => physical.get(p) ?? p },
+      getFileByPath: p => files.get(p),
+      trash: async f => deleted.push(f.path),
+    } },
+    lockManager: { withLock: async (_, callback) => callback() },
+    addIgnoredFile() {}, removeIgnoredFile() {},
+    lastSyncPathDeleted: new Set(), lastSyncMtime: new Map(),
+    fileHashManager: { removeFileHash() {} },
+    localStorageManager: {
+      getMetadata: () => 0,
+      setMetadata() {},
+      loadPending: key => key === "pendingDownloadCommits" ? new Map(pendingCommits) : new Map(),
+      savePending: (key, map) => { if (key === "pendingDownloadCommits") pendingCommits = new Map(map); },
+      clearPending: key => { if (key === "pendingDownloadCommits") pendingCommits.clear(); },
+    },
+    fileSyncTasks: { failed: 0 },
+    recordSyncCompleted: (...args) => completed.push(args),
+  };
+  await load("operator_file").receiveFileSyncDelete({ path: filePath, pageIndex: 9 }, plugin);
+  assert.equal(completed.length, 1, scenario);
+  assert.equal(plugin.fileSyncTasks.failed, 0, scenario);
+  if (scenario === "foreign") {
+    assert(logs.some(log => log[1] === "FileDeletePathAliasBlocked"), scenario);
+    assert.equal(deleted.length, 0, scenario);
+    assert.equal(pendingCommits.get(filePath), marker, "blocked delete must preserve pendingDownloadCommits");
+  } else {
+    assert.equal(deleted.length, scenario === "normal" ? 1 : 0, scenario);
+    assert.equal(pendingCommits.has(filePath), false, `${scenario} delete must clear pendingDownloadCommits`);
+  }
+  cases++;
+}
+for (const scenario of ["foreign", "normal", "absent"]) {
+  await checkPendingDownloadCommit(scenario);
+}
 console.log(`Remote path guard: ${cases} handler cases passed`);

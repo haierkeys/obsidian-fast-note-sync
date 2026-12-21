@@ -79,6 +79,7 @@ vm.runInNewContext(transpiled, {
       };
     }
     if (id === "../utils/helpers") return helpers;
+    if (id === "./remote_path_guard") return { blockAliasedRemoteMutation: () => false };
     if (id.includes("sync_log_manager")) {
       return {
         SyncLogManager: {

@@ -24,6 +24,7 @@ vm.runInNewContext(code, { module, exports: module.exports, console,
   window: { setTimeout: fn => { fn(); return 1; }, clearTimeout: noop },
   require: id => id === 'obsidian' ? { TFile, TFolder, normalizePath: x => x.replace(/\\/g, '/').normalize('NFC'), Platform: { isMobile: false } }
     : id.includes('sync_log_manager') ? { SyncLogManager: { getInstance: () => ({ addLog: (...a) => logs.push(a), addOrUpdateLog: noop }) } }
+    : id === './remote_path_guard' ? { blockAliasedRemoteMutation: () => false }
     : id.includes('helpers') ? helpers
     : {} });
 const file = module.exports;

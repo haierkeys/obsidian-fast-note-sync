@@ -33,7 +33,7 @@ only the message path and logical path are compared, so hidden physical aliases
 cannot be detected. The tests model both adapter shapes; they do not constitute
 an on-device iOS/iPadOS test.
 
-Run `npm run test:path-guard`. The tests transpile and execute the six source
+Run `pnpm run test remote-path-guard`. The tests transpile and execute the six source
 handlers with isolated vault/adapter dependencies. Synthetic cases cover NBSP,
 narrow non-breaking spaces and NFD spellings (accepted), physical paths that
 resolve elsewhere, including descendants and changes during the folder wait

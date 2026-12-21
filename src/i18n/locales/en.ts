@@ -346,7 +346,9 @@ export default {
   "ui.log.action.FolderSyncRename": "Folder Sync Rename",
   "ui.log.action.FolderModify": "Folder Create",
   "ui.log.action.FolderDelete": "Folder Delete",
+  "ui.log.action.FolderDeletePathAliasBlocked": "Folder Delete Blocked (Path Alias)",
   "ui.log.action.FolderRename": "Folder Rename",
+  "ui.log.action.FolderRenamePathAliasBlocked": "Folder Rename Blocked (Path Alias)",
 
   "ui.log.action.NoteSync_full": "Note Sync (Full)",
   "ui.log.action.NoteSync_incremental": "Note Sync (Incremental)",
@@ -362,7 +364,9 @@ export default {
   "ui.log.action.ConfigModifyConflict": "Config Modify Conflict",
   "ui.log.action.FolderDeleteSkipped": "Folder Delete Skipped",
   "ui.log.action.NoteDelete": "Note Delete",
+  "ui.log.action.NoteDeletePathAliasBlocked": "Note Delete Blocked (Path Alias)",
   "ui.log.action.NoteRename": "Note Rename",
+  "ui.log.action.NoteRenamePathAliasBlocked": "Note Rename Blocked (Path Alias)",
   "ui.log.action.FileSync_full": "Attachment Sync (Full)",
   "ui.log.action.FileSync_incremental": "Attachment Sync (Incremental)",
   "ui.log.action.FileSyncUpdate": "Attachment Sync Update",
@@ -377,8 +381,10 @@ export default {
   "ui.log.action.FileDownload": "Attachment Chunk Download",
   "ui.log.action.FileChunkDownload": "Attachment Chunk Download (Request)",
   "ui.log.action.FileRename": "Attachment Rename",
+  "ui.log.action.FileRenamePathAliasBlocked": "Attachment Rename Blocked (Path Alias)",
   "ui.log.action.FileModify": "Attachment Modify",
   "ui.log.action.FileDelete": "Attachment Delete",
+  "ui.log.action.FileDeletePathAliasBlocked": "Attachment Delete Blocked (Path Alias)",
   "ui.log.action.FileDeleteVariantSkipped": "Attachment Delete Skipped (Encoding Variant)",
   "ui.log.action.NoteModifyAck": "Note Modify ACK",
   "ui.log.action.NoteRenameAck": "Note Rename ACK",
@@ -406,6 +412,7 @@ export default {
   "ui.log.action.SettingClear": "Clear remote configuration",
   "ui.log.action.SettingSyncClear": "Sync clear remote configuration",
   "ui.log.action.ShareSyncRefresh": "Share status refresh",
+  "ui.log.path_alias_blocked": "Remote mutation blocked: requested path resolves to a different local path. Reconcile the paths before retrying.",
 
   // --- ui.log.error_code ---
   "ui.log.error_code.300": "An internal server error occurred. Please try again later. (Error code: ${code})",

@@ -346,7 +346,9 @@ export default {
   "ui.log.action.FolderSyncRename": "폴더 동기화 이름 변경",
   "ui.log.action.FolderModify": "폴더 생성",
   "ui.log.action.FolderDelete": "폴더 삭제",
+  "ui.log.action.FolderDeletePathAliasBlocked": "폴더 삭제 차단됨(경로 별칭)",
   "ui.log.action.FolderRename": "폴더 이름 변경",
+  "ui.log.action.FolderRenamePathAliasBlocked": "폴더 이름 변경 차단됨(경로 별칭)",
 
   "ui.log.action.NoteSync_full": "노트 동기화(전체)",
   "ui.log.action.NoteSync_incremental": "노트 동기화(증분)",
@@ -362,7 +364,9 @@ export default {
   "ui.log.action.ConfigModifyConflict": "설정 수정 충돌",
   "ui.log.action.FolderDeleteSkipped": "폴더 삭제 건너뜀",
   "ui.log.action.NoteDelete": "노트 삭제",
+  "ui.log.action.NoteDeletePathAliasBlocked": "노트 삭제 차단됨(경로 별칭)",
   "ui.log.action.NoteRename": "노트 이름 변경",
+  "ui.log.action.NoteRenamePathAliasBlocked": "노트 이름 변경 차단됨(경로 별칭)",
   "ui.log.action.FileSync_full": "첨부 파일 동기화(전체)",
   "ui.log.action.FileSync_incremental": "첨부 파일 동기화(증분)",
   "ui.log.action.FileSyncUpdate": "첨부 파일 동기화 업데이트",
@@ -377,8 +381,10 @@ export default {
   "ui.log.action.FileDownload": "첨부 파일 청크 다운로드",
   "ui.log.action.FileChunkDownload": "첨부 파일 청크 다운로드(요청)",
   "ui.log.action.FileRename": "첨부 파일 이름 변경",
+  "ui.log.action.FileRenamePathAliasBlocked": "첨부 파일 이름 변경 차단됨(경로 별칭)",
   "ui.log.action.FileModify": "첨부 파일 수정",
   "ui.log.action.FileDelete": "첨부 파일 삭제",
+  "ui.log.action.FileDeletePathAliasBlocked": "첨부 파일 삭제 차단됨(경로 별칭)",
   "ui.log.action.FileDeleteVariantSkipped": "첨부 파일 삭제 건너뜀(인코딩 변형)",
   "ui.log.action.NoteModifyAck": "노트 수정 ACK 확인",
   "ui.log.action.NoteRenameAck": "노트 이름 바꾸기 ACK 확인",
@@ -406,6 +412,7 @@ export default {
   "ui.log.action.SettingClear": "원격 설정 정리",
   "ui.log.action.SettingSyncClear": "원격 설정 동기화 정리",
   "ui.log.action.ShareSyncRefresh": "공유 상태 새로고침",
+  "ui.log.path_alias_blocked": "원격 변경이 차단되었습니다: 요청된 경로가 다른 로컬 경로로 확인됩니다. 경로를 확인한 후 다시 시도하세요.",
 
   // --- ui.log.error_code ---
   "ui.log.error_code.300": "서버에서 내부 오류가 발생했습니다. 잠시 후 다시 시도하세요. (오류 코드: ${code})",
