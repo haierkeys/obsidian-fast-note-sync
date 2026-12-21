@@ -12,8 +12,17 @@ const module = { exports: {} };
 const code = ts.transpileModule(fs.readFileSync('src/lib/sync/sync_progress_tracker.ts', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
 }).outputText;
-vm.runInNewContext(code, { module, exports: module.exports, console, window,
-  require: id => id.includes('helpers') ? { dump: () => {} } : {} });
+vm.runInNewContext(code, {
+  module,
+  exports: module.exports,
+  console,
+  window,
+  require: (id) => {
+    if (id.includes('helpers')) return { dump: () => {} };
+    if (id.includes('i18n/lang')) return { $: (key) => key };
+    return {};
+  },
+});
 const { SyncProgressTracker } = module.exports;
 const fireAll = () => { const fns = [...timers.values()]; timers.clear(); fns.forEach(f => f()); };
 
