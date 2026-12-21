@@ -1,12 +1,12 @@
 import zhTW from "src/i18n/locales/zh-TW";
 import zhCN from "src/i18n/locales/zh-CN";
+import ru from "src/i18n/locales/ru";
 /*
 import ptBR from "src/i18n/locales/pt-br";
 import vi from "src/i18n/locales/vi";
 import uk from "src/i18n/locales/uk";
 import tr from "src/i18n/locales/tr";
 import th from "src/i18n/locales/th";
-import ru from "src/i18n/locales/ru";
 import pt from "src/i18n/locales/pt";
 import pl from "src/i18n/locales/pl";
 */
@@ -49,7 +49,7 @@ export const localeMap: { [k: string]: Partial<typeof en> } = {
     // pl,
     // pt,
     // "pt-br": ptBR,
-    // ru,
+    ru,
     // th,
     // tr,
     // uk,
