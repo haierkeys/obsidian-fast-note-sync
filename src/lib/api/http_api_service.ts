@@ -466,7 +466,7 @@ export class HttpApiService {
      * 获取服务端文件信息
      * 用于在删除本地文件前核对状态
      */
-    async getFileInfo(path: string): Promise<FileInfoResponse> {
+    async getFileInfo(path: string, signal?: AbortSignal): Promise<FileInfoResponse> {
         const params = new URLSearchParams({
             vault: this.plugin.settings.vault,
             path: path,
@@ -477,7 +477,8 @@ export class HttpApiService {
         const endpoint = `/api/file/info?${params.toString()}`;
 
         const { status, json } = await this.request(endpoint, {
-            method: "GET"
+            method: "GET",
+            signal
         });
 
         if (status !== 200 || !this.isSuccess(json)) {

@@ -1007,6 +1007,9 @@ export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdate
   }
 }
 
+// 编码变体删除前的服务端规范路径查询超时时间（毫秒） / Timeout (ms) for canonical path lookup before a variant delete
+const VARIANT_DELETE_LOOKUP_TIMEOUT_MS = 5000
+
 /**
  * 服务端可能同时存有同一文件名的 NFC 与 NFD 两条记录（例如 macOS/iOS 上传过 NFD 路径）。本地路径统一是 NFC，
  * 删除其中 NFD 那条时，消息路径会被规范化到本地这一个文件上，把仍在服务端存在的 NFC 版本的本地文件删掉。
@@ -1018,9 +1021,13 @@ export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdate
  */
 const keepFileForVariantDelete = async (plugin: FastSync, rawPath: string, normalizedPath: string): Promise<boolean> => {
   if (rawPath === normalizedPath || rawPath.normalize("NFC") === rawPath) return false
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined
+  const timeoutId = controller
+    ? window.setTimeout(() => controller.abort(), VARIANT_DELETE_LOOKUP_TIMEOUT_MS)
+    : undefined
   try {
-    const info = await new HttpApiService(plugin).getFileInfo(normalizedPath)
-    if (!info) return false
+    const info = await new HttpApiService(plugin).getFileInfo(normalizedPath, controller?.signal)
+    if (!info || !info.path || info.isRecycle) return false
     SyncLogManager.getInstance().addLog('receive', 'FileDeleteVariantSkipped', 'Remote delete was for a differently encoded duplicate (NFD/NFC); the canonical file still exists on the server, so the local file is kept', 'success', normalizedPath)
     return true
   } catch (e) {
@@ -1028,6 +1035,8 @@ const keepFileForVariantDelete = async (plugin: FastSync, rawPath: string, norma
     // If the lookup fails (no record, or the request failed), delete as before; otherwise files deleted elsewhere would be re-uploaded
     dump(`Canonical record not found before variant delete, deleting as before: ${normalizedPath}`, e)
     return false
+  } finally {
+    if (timeoutId !== undefined) window.clearTimeout(timeoutId)
   }
 }
 
@@ -1062,13 +1071,30 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
   dump(`Receive file delete: `, data.path)
   const normalizedPath = normalizePath(data.path)
 
+  // 删除路径为非规范编码变体且本地存在文件或未完成下载标记时，先在锁外查服务端规范路径是否仍存在：
+  // 既避免持锁做网络请求阻塞同路径操作，也防止在确认跳过删除前误清 pendingDownloadCommits 保护标记。
+  // When the delete path is a non-canonical encoding variant and a local file or pending download commit
+  // exists, check the canonical path outside the lock first: avoids holding the path lock across network
+  // I/O and prevents clearing pendingDownloadCommits before deciding to skip the delete.
+  const hasLocalOrPending =
+    plugin.app.vault.getFileByPath(normalizedPath) instanceof TFile ||
+    hasPendingDownloadCommit(plugin, normalizedPath)
+  if (hasLocalOrPending && await keepFileForVariantDelete(plugin, data.path, normalizedPath)) {
+    // 推进同步游标，避免实时推送场景下下次增量同步重复拉取同一条 NFD 删除消息
+    // Advance lastFileSyncTime so realtime pushes don't replay the same NFD delete on the next incremental sync
+    if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
+      plugin.localStorageManager.setMetadata("lastFileSyncTime", data.lastTime)
+    }
+    plugin.recordSyncCompleted('file', data.pageIndex)
+    return
+  }
+
   await plugin.lockManager.withLock(normalizedPath, async () => {
     // 服务端已删除该路径，不必再为它重新下载
     // The server deleted this path; no need to download it again
     clearDownloadCommit(plugin, normalizedPath)
     const file = plugin.app.vault.getFileByPath(normalizedPath)
     if (file instanceof TFile) {
-      if (await keepFileForVariantDelete(plugin, data.path, normalizedPath)) return
       plugin.addIgnoredFile(normalizedPath)
       // 记录待删除路径
       plugin.lastSyncPathDeleted.add(normalizedPath)

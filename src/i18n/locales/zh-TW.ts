@@ -379,6 +379,7 @@ export default {
   "ui.log.action.FileRename": "附件重命名",
   "ui.log.action.FileModify": "附件修改",
   "ui.log.action.FileDelete": "附件刪除",
+  "ui.log.action.FileDeleteVariantSkipped": "附件刪除略過(編碼變體)",
   "ui.log.action.NoteModifyAck": "筆記修改ACK確認",
   "ui.log.action.NoteRenameAck": "筆記重新命名ACK確認",
   "ui.log.action.NoteDeleteAck": "筆記刪除ACK確認",

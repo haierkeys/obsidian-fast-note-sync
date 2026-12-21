@@ -379,6 +379,7 @@ export default {
   "ui.log.action.FileRename": "Переименование вложения",
   "ui.log.action.FileModify": "Изменение вложения",
   "ui.log.action.FileDelete": "Удаление вложения",
+  "ui.log.action.FileDeleteVariantSkipped": "Пропуск удаления вложения (вариант кодировки)",
   "ui.log.action.NoteModifyAck": "ACK изменения заметки",
   "ui.log.action.NoteRenameAck": "ACK переименования заметки",
   "ui.log.action.NoteDeleteAck": "ACK удаления заметки",

@@ -379,6 +379,7 @@ export default {
   "ui.log.action.FileRename": "Attachment Rename",
   "ui.log.action.FileModify": "Attachment Modify",
   "ui.log.action.FileDelete": "Attachment Delete",
+  "ui.log.action.FileDeleteVariantSkipped": "Attachment Delete Skipped (Encoding Variant)",
   "ui.log.action.NoteModifyAck": "Note Modify ACK",
   "ui.log.action.NoteRenameAck": "Note Rename ACK",
   "ui.log.action.NoteDeleteAck": "Note Delete ACK",

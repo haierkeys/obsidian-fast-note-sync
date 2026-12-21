@@ -379,6 +379,7 @@ export default {
   "ui.log.action.FileRename": "첨부 파일 이름 변경",
   "ui.log.action.FileModify": "첨부 파일 수정",
   "ui.log.action.FileDelete": "첨부 파일 삭제",
+  "ui.log.action.FileDeleteVariantSkipped": "첨부 파일 삭제 건너뜀(인코딩 변형)",
   "ui.log.action.NoteModifyAck": "노트 수정 ACK 확인",
   "ui.log.action.NoteRenameAck": "노트 이름 바꾸기 ACK 확인",
   "ui.log.action.NoteDeleteAck": "노트 삭제 ACK 확인",

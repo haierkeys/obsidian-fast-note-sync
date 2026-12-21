@@ -379,6 +379,7 @@ export default {
   "ui.log.action.FileRename": "添付ファイルリネーム",
   "ui.log.action.FileModify": "添付ファイル変更",
   "ui.log.action.FileDelete": "添付ファイル削除",
+  "ui.log.action.FileDeleteVariantSkipped": "添付ファイル削除スキップ(文字コード異体)",
   "ui.log.action.NoteModifyAck": "ノート変更ACK確認",
   "ui.log.action.NoteRenameAck": "ノート名前変更ACK確認",
   "ui.log.action.NoteDeleteAck": "ノート削除ACK確認",
