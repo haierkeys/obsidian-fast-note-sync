@@ -561,6 +561,7 @@ export default {
   "ui.conflict.delete_conflict_copy": "刪除衝突副本",
   "ui.conflict.original_missing": "原檔案不存在，可能已被刪除",
   "ui.conflict.diff_too_large": "檔案過大，無法產生差異，請使用「並排查看」手動比對",
+  "ui.conflict.diff_skipped": "檔案較大，已略過逐行差異比對。可點擊上方按鈕選用本地/遠端版本，或在右側編輯器直接編輯",
   "ui.conflict.action_failed": "處理衝突失敗，請重試",
   "ui.conflict.resolved_notice": "衝突已解決",
   "ui.conflict.local_title": "本地版本",
