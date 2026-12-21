@@ -40,6 +40,10 @@ interface DownloadCommitMeta {
 
 const downloadCommits = new WeakMap<FastSync, Map<string, string>>()
 
+/**
+ * 获取当前插件实例的未完成下载写盘标记 Map（首次调用时从 localStorage 懒加载并缓存在 WeakMap 中）
+ * Get the pending download commit markers Map for this plugin instance (lazy-loaded from localStorage and cached in a WeakMap)
+ */
 const getDownloadCommits = (plugin: FastSync): Map<string, string> => {
   let commits = downloadCommits.get(plugin)
   if (!commits) {
@@ -55,6 +59,10 @@ const getDownloadCommits = (plugin: FastSync): Map<string, string> => {
   return commits
 }
 
+/**
+ * 将内存中未完成下载写盘标记持久化到 localStorage；集合为空时清除对应存储项
+ * Persist in-memory pending download commit markers to localStorage; clear the stored entry when empty
+ */
 const persistDownloadCommits = (plugin: FastSync, commits: Map<string, string>) => {
   try {
     if (commits.size > 0) plugin.localStorageManager.savePending('pendingDownloadCommits', commits)
@@ -64,6 +72,10 @@ const persistDownloadCommits = (plugin: FastSync, commits: Map<string, string>) 
   }
 }
 
+/**
+ * 读取指定路径的未完成下载写盘元数据，不存在或 JSON 解析失败时返回 null
+ * Read the pending download commit metadata for a path, returning null if absent or invalid JSON
+ */
 const readDownloadCommit = (plugin: FastSync, path: string): DownloadCommitMeta | null => {
   const raw = getDownloadCommits(plugin).get(normalizePath(path))
   if (!raw) return null
@@ -74,15 +86,44 @@ const readDownloadCommit = (plugin: FastSync, path: string): DownloadCommitMeta 
   }
 }
 
+/**
+ * 写入或更新指定路径的未完成下载写盘标记，并同步持久化到 localStorage
+ * Set or update the pending download commit marker for a path and persist it to localStorage
+ */
 const markDownloadCommit = (plugin: FastSync, path: string, meta: DownloadCommitMeta) => {
   const commits = getDownloadCommits(plugin)
   commits.set(normalizePath(path), JSON.stringify(meta))
   persistDownloadCommits(plugin, commits)
 }
 
+/**
+ * 清除指定路径的未完成下载写盘标记，并在发生变更时同步持久化
+ * Remove the pending download commit marker for a path and persist the change if removed
+ */
 export const clearDownloadCommit = (plugin: FastSync, path: string) => {
   const commits = getDownloadCommits(plugin)
   if (commits.delete(normalizePath(path))) persistDownloadCommits(plugin, commits)
+}
+
+/**
+ * 将未完成下载写盘标记从旧路径迁移到新路径，可选合并更新元数据并持久化；旧路径无标记时返回 false
+ * Move a pending download commit marker from oldPath to newPath, optionally merging metadata updates and persisting; returns false if oldPath is not marked
+ */
+const moveDownloadCommit = (
+  plugin: FastSync,
+  oldPath: string,
+  newPath: string,
+  patch?: Partial<DownloadCommitMeta>,
+): boolean => {
+  const normalizedOld = normalizePath(oldPath)
+  const normalizedNew = normalizePath(newPath)
+  const meta = readDownloadCommit(plugin, normalizedOld)
+  if (!meta) return false
+  const commits = getDownloadCommits(plugin)
+  commits.delete(normalizedOld)
+  commits.set(normalizedNew, JSON.stringify({ ...meta, ...patch }))
+  persistDownloadCommits(plugin, commits)
+  return true
 }
 
 /**
@@ -464,7 +505,8 @@ export const fileRename = async function (file: TAbstractFile, oldfile: string, 
   // 跨排除边界重命名处理
   if (newExcluded && !oldExcluded) {
     // Moving from normal folder to excluded folder: delete old path on server
-    // 从正常文件夹移至排除文件夹：删除服务端旧路径
+    // 从正常文件夹移至排除文件夹：删除服务端旧路径，并清除旧中断标记
+    clearDownloadCommit(plugin, oldfile)
     void fileDeleteByPath(oldfile, plugin)
     return
   }
@@ -500,17 +542,24 @@ export const fileRename = async function (file: TAbstractFile, oldfile: string, 
         void fileModify(file, plugin)
         dump(`Upload cancelled due to file rename: ${oldfile}`);
       } else {
-
-        let contentHash = plugin.fileHashManager.getPathHash(oldfile)
-        if (contentHash == null) {
-          // 尝试新路径哈希缓存 (Try new path cache)
-          contentHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
+        // 若旧路径有未完成下载写盘标记，迁移到新路径并跳过对残缺文件计算哈希
+        // Move any pending download commit marker to the new path and skip hashing the truncated file
+        const movedPendingCommit = moveDownloadCommit(plugin, oldfile, file.path)
+        let contentHash: string | null = null
+        if (movedPendingCommit) {
+          contentHash = ""
+        } else {
+          contentHash = plugin.fileHashManager.getPathHash(oldfile)
           if (contentHash == null) {
-            if (isLargeBinarySyncRisk(file.stat.size, plugin)) {
-              dump(`Skip rename hash for large attachment (${describeBinarySyncLimit()} limit): ${file.path}`, file.stat.size)
-              return
+            // 尝试新路径哈希缓存 (Try new path cache)
+            contentHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
+            if (contentHash == null) {
+              if (isLargeBinarySyncRisk(file.stat.size, plugin)) {
+                dump(`Skip rename hash for large attachment (${describeBinarySyncLimit()} limit): ${file.path}`, file.stat.size)
+                return
+              }
+              contentHash = await hashFileAsync(plugin.app, file.path)
             }
-            contentHash = await hashFileAsync(plugin.app, file.path)
           }
         }
 
@@ -1333,6 +1382,7 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
   if (plugin.settings.syncEnabled == false) return
 
     if (isPathExcluded(data.path, plugin) || isPathExcluded(data.oldPath, plugin)) {
+    clearDownloadCommit(plugin, data.oldPath)
     plugin.recordSyncCompleted('file', data.pageIndex);
     return
   }
@@ -1343,6 +1393,12 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
 
   const normalizedOldPath = normalizePath(data.oldPath)
   const normalizedNewPath = normalizePath(data.path)
+  const commitPatch: Partial<DownloadCommitMeta> = {
+    ...(data.size !== undefined && { size: data.size }),
+    ...(data.mtime !== undefined && { mtime: data.mtime }),
+    ...(data.ctime !== undefined && { ctime: data.ctime }),
+    ...(data.contentHash && { contentHash: data.contentHash }),
+  }
 
   // Check if there is an active file download session for this old path
   // 检查本地是否存在该旧路径的活跃下载会话
@@ -1356,6 +1412,8 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
 
   if (downloadingSession) {
     dump(`Redirecting active file download session: ${downloadingSession.path} -> ${data.path}`)
+    // 重定向活跃下载会话时同步迁移旧路径上的中断标记 / Move any pending marker alongside the redirected session
+    moveDownloadCommit(plugin, normalizedOldPath, normalizedNewPath, commitPatch)
     downloadingSession.path = data.path
     if (data.contentHash) {
       downloadingSession.contentHash = data.contentHash
@@ -1382,6 +1440,12 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
         }
 
         await plugin.app.vault.rename(file, normalizedNewPath)
+        // 旧路径若有未完成下载写盘标记，迁移到新路径；否则说明是完整文件覆盖新路径，清除新路径上残留的旧标记
+        // Move any pending commit marker from the old path; otherwise clear any stale marker on the overwritten target path
+        const hadPendingOld = moveDownloadCommit(plugin, normalizedOldPath, normalizedNewPath, commitPatch)
+        if (!hadPendingOld) {
+          clearDownloadCommit(plugin, normalizedNewPath)
+        }
 
         if (data.mtime) {
           const renamedFile = plugin.app.vault.getFileByPath(normalizedNewPath)
@@ -1398,8 +1462,12 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
         }
 
         plugin.fileHashManager.removeFileHash(data.oldPath)
-        const renamedFile = plugin.app.vault.getFileByPath(normalizedNewPath)
-        plugin.fileHashManager.setFileHash(data.path, data.contentHash || "", renamedFile instanceof TFile ? renamedFile.stat.mtime : 0, renamedFile instanceof TFile ? renamedFile.stat.size : 0)
+        // 旧路径存在中断标记时，不将服务端完整文件哈希误绑到残缺本地文件上，等待恢复下载完成后更新
+        // Do not bind the server's complete hash to a possibly truncated file; recovery will update it
+        if (!hadPendingOld) {
+          const renamedFile = plugin.app.vault.getFileByPath(normalizedNewPath)
+          plugin.fileHashManager.setFileHash(data.path, data.contentHash || "", renamedFile instanceof TFile ? renamedFile.stat.mtime : 0, renamedFile instanceof TFile ? renamedFile.stat.size : 0)
+        }
 
         // 更新同步时间
         if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
@@ -1426,6 +1494,8 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
           const localContentHash = await hashFileAsync(plugin.app, targetFile.path)
           if (localContentHash === data.contentHash) {
             dump(`Target attachment already exists and matches hash, skipping rename: ${data.path}`)
+            clearDownloadCommit(plugin, normalizedOldPath)
+            clearDownloadCommit(plugin, normalizedNewPath)
             plugin.fileHashManager.setFileHash(data.path, data.contentHash, targetFile.stat.mtime, targetFile.stat.size)
             plugin.recordSyncCompleted('file', data.pageIndex)
             return
@@ -1434,6 +1504,7 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
       }
 
       dump(`Local attachment not found for rename, requesting RePush: ${data.oldPath} -> ${data.path}`)
+      clearDownloadCommit(plugin, normalizedOldPath)
       const rePushData = {
         vault: plugin.settings.vault,
         path: data.path,
@@ -1718,9 +1789,13 @@ export const receiveFileRenameAck = function (data: { lastTime?: number }, plugi
   // Server confirmed rename success, dequeue FIFO and update hashManager
   const pending = plugin.pendingFileRenames.shift()
   if (pending) {
-    const file = plugin.app.vault.getFileByPath(normalizePath(pending.newPath))
-    plugin.fileHashManager.setFileHash(pending.newPath, pending.contentHash, file?.stat.mtime || 0, file?.stat.size || 0)
     plugin.fileHashManager.removeFileHash(pending.oldPath)
+    // 新路径仍有未完成下载写盘标记时不写入残缺文件哈希，待恢复下载完成后写入
+    // Skip caching hash while the new path still has a pending download commit; recovery will update it
+    if (!hasPendingDownloadCommit(plugin, pending.newPath)) {
+      const file = plugin.app.vault.getFileByPath(normalizePath(pending.newPath))
+      plugin.fileHashManager.setFileHash(pending.newPath, pending.contentHash, file?.stat.mtime || 0, file?.stat.size || 0)
+    }
   }
   if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
     plugin.localStorageManager.setMetadata("lastFileSyncTime", data.lastTime)
