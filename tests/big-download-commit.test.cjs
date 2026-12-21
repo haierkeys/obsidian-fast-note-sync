@@ -313,9 +313,27 @@ const getPersistedMarker = (store, filePath) => {
 };
 
 (async () => {
+  // 按分组执行测试并以「英文 / 中文」格式输出结果
+  // Run each test group and report results in "English / Chinese" format
+  let passedGroups = 0;
+  const runGroup = async (index, enTitle, zhTitle, fn) => {
+    try {
+      await fn();
+      passedGroups += 1;
+      console.log(`PASS  [${index}] ${enTitle} / ${zhTitle}`);
+    } catch (err) {
+      console.error(`FAIL  [${index}] ${enTitle} / ${zhTitle}`);
+      throw err;
+    }
+  };
+
   // 1. 大文件覆盖已有文件时逐片追加写入，不整份写盘
   // Large download over an existing file is appended chunk by chunk; no whole-file write.
-  {
+  await runGroup(
+    1,
+    "Large download over an existing file is appended chunk by chunk; no whole-file write",
+    "大文件覆盖已有文件时逐片追加写入，不整份写盘",
+    async () => {
     const chunks = makeThreeChunks();
     const fx = createFixture({ existing: makeBytes(3 * MiB, 9) });
     const session = await fx.createSession(chunks);
@@ -342,11 +360,15 @@ const getPersistedMarker = (store, filePath) => {
     assert.equal(fx.cachedHashes.length, 1, "hash recorded");
     assert.equal(operatorFile.hasPendingDownloadCommit(fx.plugin, "rec.m4a"), false, "marker cleared after a complete write");
     assert.equal(fx.store.has("pendingDownloadCommits"), false, "persisted marker cleared");
-  }
+  });
 
   // 2. 新建大文件：先以第一片 createBinary，再逐片 appendBinary
   // New file: created from the first chunk, then appended.
-  {
+  await runGroup(
+    2,
+    "New file: created from the first chunk, then appended",
+    "新建大文件：先以第一片 createBinary，再逐片 appendBinary",
+    async () => {
     const chunks = makeThreeChunks();
     const fx = createFixture();
     const session = await fx.createSession(chunks);
@@ -355,11 +377,15 @@ const getPersistedMarker = (store, filePath) => {
 
     assert.deepEqual(fx.writes.map((w) => w.kind), ["create", "append", "append"]);
     assert.ok(sameBytes(fx.files.get("rec.m4a").data, concatChunks(chunks)));
-  }
+  });
 
   // 3. 写盘中途被打断：保留标记、不上报上传，并在同步结束后自动重新下载
   // Write interrupted mid-way: marker stays, file is not uploaded, and recovery requests re-download.
-  {
+  await runGroup(
+    3,
+    "Write interrupted mid-way: marker stays, file is not uploaded, and recovery requests re-download",
+    "写盘中途被打断：保留标记、不上报上传，并在同步结束后自动重新下载",
+    async () => {
     const chunks = makeThreeChunks();
     const fx = createFixture({ existing: makeBytes(3 * MiB, 9) });
     fx.vault.failAppendAt = 1;
@@ -382,11 +408,15 @@ const getPersistedMarker = (store, filePath) => {
     assert.equal(req[1].path, "rec.m4a");
     assert.ok(fx.plugin.fileDownloadSessions.has("temp_rec.m4a"), "pending download session created");
     assert.equal(getPersistedMarker(fx.store, "rec.m4a").attempts, 1, "attempt counted");
-  }
+  });
 
   // 4. 重启后从存储恢复的标记继续保护路径；后续完整下载后清除
   // Marker restored after a restart (from storage) keeps protecting the path.
-  {
+  await runGroup(
+    4,
+    "Marker restored after a restart (from storage) keeps protecting the path",
+    "重启后从存储恢复的标记继续保护路径；后续完整下载后清除",
+    async () => {
     const fx = createFixture({ existing: makeBytes(1000, 1) });
     fx.store.set("pendingDownloadCommits", [
       [
@@ -409,11 +439,15 @@ const getPersistedMarker = (store, filePath) => {
     const session = await fx.createSession(chunks);
     await operatorFile.testComplete(session, fx.plugin);
     assert.equal(operatorFile.hasPendingDownloadCommit(fx.plugin, "rec.m4a"), false);
-  }
+  });
 
   // 5. 崩溃前实际已写完：恢复流程仅补记哈希缓存，不重复下载
   // Write actually finished before the crash: recovery only records the cache, no download.
-  {
+  await runGroup(
+    5,
+    "Write actually finished before the crash: recovery only records the cache, no download",
+    "崩溃前实际已写完：恢复流程仅补记哈希缓存，不重复下载",
+    async () => {
     const full = concatChunks(makeThreeChunks());
     const fx = createFixture({ existing: full });
     fx.store.set("pendingDownloadCommits", [
@@ -434,11 +468,15 @@ const getPersistedMarker = (store, filePath) => {
     assert.equal(fx.sent.length, 0);
     assert.equal(fx.cachedHashes.length, 1);
     assert.equal(operatorFile.hasPendingDownloadCommit(fx.plugin, "rec.m4a"), false);
-  }
+  });
 
   // 6. 连续失败 3 次后停止重试并记 error 日志，同时保留标记继续保护文件
   // Recovery gives up after three tries but keeps protecting the file.
-  {
+  await runGroup(
+    6,
+    "Recovery gives up after three tries but keeps protecting the file",
+    "连续失败 3 次后停止重试并记 error 日志，同时保留标记继续保护文件",
+    async () => {
     const fx = createFixture({ existing: makeBytes(1000, 1) });
     fx.store.set("pendingDownloadCommits", [
       [
@@ -458,11 +496,15 @@ const getPersistedMarker = (store, filePath) => {
     assert.equal(fx.sent.length, 0);
     assert.equal(operatorFile.hasPendingDownloadCommit(fx.plugin, "rec.m4a"), true);
     assert.ok(logs.some((entry) => entry[1] === "FileDownloadRecover" && entry[3] === "error"));
-  }
+  });
 
   // 7. 服务端删除该路径时清除标记
   // Server deletes the path: marker dropped.
-  {
+  await runGroup(
+    7,
+    "Server deletes the path: marker dropped",
+    "服务端删除该路径时清除标记",
+    async () => {
     const fx = createFixture({ existing: makeBytes(1000, 1) });
     fx.store.set("pendingDownloadCommits", [
       [
@@ -479,11 +521,15 @@ const getPersistedMarker = (store, filePath) => {
     await operatorFile.receiveFileSyncDelete({ path: "rec.m4a" }, fx.plugin);
     assert.equal(operatorFile.hasPendingDownloadCommit(fx.plugin, "rec.m4a"), false);
     assert.equal(fx.files.has("rec.m4a"), false);
-  }
+  });
 
   // 8. 不支持 appendBinary 的旧版 Obsidian 降级为整份写入
   // Obsidian without appendBinary: one whole write, as before.
-  {
+  await runGroup(
+    8,
+    "Obsidian without appendBinary: one whole write, as before",
+    "不支持 appendBinary 的旧版 Obsidian 降级为整份写入",
+    async () => {
     const chunks = makeThreeChunks();
     const fx = createFixture({ withAppend: false, existing: makeBytes(10, 1) });
     const session = await fx.createSession(chunks);
@@ -495,11 +541,15 @@ const getPersistedMarker = (store, filePath) => {
       [["modify", concatChunks(chunks).byteLength]],
     );
     assert.ok(sameBytes(fx.files.get("rec.m4a").data, concatChunks(chunks)));
-  }
+  });
 
   // 9. 小文件（< 5 MiB）保持整份单次写入
   // Small download (< 5 MiB) keeps the single write.
-  {
+  await runGroup(
+    9,
+    "Small download (< 5 MiB) keeps the single write",
+    "小文件（< 5 MiB）保持整份单次写入",
+    async () => {
     const chunks = [makeBytes(MiB, 1), makeBytes(MiB, 2)];
     const fx = createFixture();
     const session = await fx.createSession(chunks, { memory: true });
@@ -507,11 +557,15 @@ const getPersistedMarker = (store, filePath) => {
     await operatorFile.testComplete(session, fx.plugin);
 
     assert.deepEqual(fx.writes.map((w) => w.kind), ["create"]);
-  }
+  });
 
   // 10. 分片缺失时不触碰目标原文件，也不留下保护标记
   // A missing chunk never touches the existing file.
-  {
+  await runGroup(
+    10,
+    "A missing chunk never touches the existing file",
+    "分片缺失时不触碰目标原文件，也不留下保护标记",
+    async () => {
     const chunks = makeThreeChunks();
     const oldData = makeBytes(3 * MiB, 9);
     const fx = createFixture({ existing: oldData });
@@ -529,11 +583,15 @@ const getPersistedMarker = (store, filePath) => {
     assert.ok(sameBytes(fx.files.get("rec.m4a").data, oldData));
     assert.equal(fx.plugin.fileSyncTasks.failed, 1);
     assert.equal(operatorFile.hasPendingDownloadCommit(fx.plugin, "rec.m4a"), false, "no marker when nothing was written");
-  }
+  });
 
   // 11. 移动端 mtime 更新跳过大文件重写；小文件与桌面端保持不变
   // Mobile mtime update: large file is not rewritten; small file and desktop still are.
-  {
+  await runGroup(
+    11,
+    "Mobile mtime update: large file is not rewritten; small file and desktop still are",
+    "移动端 mtime 更新跳过大文件重写；小文件与桌面端保持不变",
+    async () => {
     Platform.isMobile = true;
 
     const mobileLarge = createFixture({ existing: makeBytes(6 * MiB, 1) });
@@ -559,11 +617,15 @@ const getPersistedMarker = (store, filePath) => {
       desktopLarge.plugin,
     );
     assert.deepEqual(desktopLarge.writes.map((w) => w.kind), ["modify"], "desktop behaviour unchanged");
-  }
+  });
 
   // 12. 恢复重试计数满 1 天冷却期后自动过期重试，同时全程保留保护标记
   // Recovery attempt counter expires after the 1-day cooldown while keeping the marker protected.
-  {
+  await runGroup(
+    12,
+    "Recovery attempt counter expires after the 1-day cooldown while keeping the marker protected",
+    "恢复重试计数满 1 天冷却期后自动过期重试，同时全程保留保护标记",
+    async () => {
     const now = Date.now();
 
     const inCooldown = createFixture({ existing: makeBytes(1000, 1) });
@@ -603,11 +665,15 @@ const getPersistedMarker = (store, filePath) => {
     const saved = getPersistedMarker(expired.store, "rec.m4a");
     assert.equal(saved.attempts, 1, "attempt counter reset to 1");
     assert.ok(saved.lastAttemptAt >= now, "lastAttemptAt refreshed");
-  }
+  });
 
   // 13. resetDownloadCommitAttempts 立即清零尝试计数与冷却时间，但保留标记
   // resetDownloadCommitAttempts resets attempts/cooldown immediately while keeping the marker.
-  {
+  await runGroup(
+    13,
+    "resetDownloadCommitAttempts resets attempts/cooldown immediately while keeping the marker",
+    "resetDownloadCommitAttempts 立即清零尝试计数与冷却时间，但保留标记",
+    async () => {
     const fx = createFixture({ existing: makeBytes(1000, 1) });
     fx.store.set("pendingDownloadCommits", [
       [
@@ -630,11 +696,15 @@ const getPersistedMarker = (store, filePath) => {
     assert.equal(reset.attempts, undefined, "attempts cleared");
     assert.equal(reset.lastAttemptAt, undefined, "lastAttemptAt cleared");
     assert.equal(await operatorFile.recoverInterruptedDownloads(fx.plugin), 1, "immediate recovery allowed");
-  }
+  });
 
   // 14. clearAllDownloadCommits 同步清空内存 WeakMap 与持久化存储
   // clearAllDownloadCommits clears both memory cache and persisted storage.
-  {
+  await runGroup(
+    14,
+    "clearAllDownloadCommits clears both memory cache and persisted storage",
+    "clearAllDownloadCommits 同步清空内存 WeakMap 与持久化存储",
+    async () => {
     const fx = createFixture({ existing: makeBytes(1000, 1) });
     fx.store.set("pendingDownloadCommits", [
       [
@@ -652,11 +722,15 @@ const getPersistedMarker = (store, filePath) => {
     operatorFile.clearAllDownloadCommits(fx.plugin);
     assert.equal(operatorFile.hasPendingDownloadCommit(fx.plugin, "rec.m4a"), false, "memory marker cleared");
     assert.equal(fx.store.has("pendingDownloadCommits"), false, "persisted marker cleared");
-  }
+  });
 
   // 15. 只读同步模式下仍允许恢复中断下载（下行拉取，不上传）
   // Read-only sync mode still recovers interrupted downloads (pull-only, never uploads).
-  {
+  await runGroup(
+    15,
+    "Read-only sync mode still recovers interrupted downloads (pull-only, never uploads)",
+    "只读同步模式下仍允许恢复中断下载（下行拉取，不上传）",
+    async () => {
     const fx = createFixture({ existing: makeBytes(1000, 1), readonly: true });
     fx.store.set("pendingDownloadCommits", [
       [
@@ -675,11 +749,15 @@ const getPersistedMarker = (store, filePath) => {
     const req = fx.sent.find((x) => x[0] === "FileChunkDownload");
     assert.ok(req, "FileChunkDownload sent in read-only mode");
     assert.equal(req[1].path, "rec.m4a");
-  }
+  });
 
   // 16. 恰好 5 MiB 边界：逐片写入与移动端 mtime/rename 跳过整份重写均生效
   // Exact 5 MiB boundary: uses chunked commit and skips mobile mtime rewrite in both mtime and rename handlers.
-  {
+  await runGroup(
+    16,
+    "Exact 5 MiB boundary: uses chunked commit and skips mobile mtime rewrite in both mtime and rename handlers",
+    "恰好 5 MiB 边界：逐片写入与移动端 mtime/rename 跳过整份重写均生效",
+    async () => {
     const exactChunks = [makeBytes(2 * MiB, 4), makeBytes(3 * MiB, 5)];
     const exactFx = createFixture();
     const session = await exactFx.createSession(exactChunks);
@@ -713,11 +791,15 @@ const getPersistedMarker = (store, filePath) => {
     } finally {
       Platform.isMobile = false;
     }
-  }
+  });
 
   // 17. 本地重命名联动标记：正常重命名迁移标记且 Ack 不写缓存；移入排除目录清除标记
   // Local rename syncs markers: normal rename migrates marker and skips caching on Ack; excluded target clears marker.
-  {
+  await runGroup(
+    17,
+    "Local rename syncs markers: normal rename migrates marker and skips caching on Ack; excluded target clears marker",
+    "本地重命名联动标记：正常重命名迁移标记且 Ack 不写缓存；移入排除目录清除标记",
+    async () => {
     const fx = createFixture({ existing: makeBytes(1000, 1) });
     fx.store.set("pendingDownloadCommits", [
       [
@@ -751,11 +833,15 @@ const getPersistedMarker = (store, filePath) => {
     await operatorFile.fileRename({ path: "excluded/out.m4a" }, "moved.m4a", fx.plugin, false);
     assert.equal(operatorFile.hasPendingDownloadCommit(fx.plugin, "moved.m4a"), false, "marker cleared when moved to excluded folder");
     assert.ok(fx.sent.some((x) => x[0] === "FileDelete" && x[1].path === "moved.m4a"));
-  }
+  });
 
   // 18. 服务端重命名联动标记：旧路径有标记时迁移并跳过写 hash；完整文件覆盖新路径时清除残留标记
   // Server rename syncs markers: migrates pending marker without binding full hash; clears stale marker on target overwrite.
-  {
+  await runGroup(
+    18,
+    "Server rename syncs markers: migrates pending marker without binding full hash; clears stale marker on target overwrite",
+    "服务端重命名联动标记：旧路径有标记时迁移并跳过写 hash；完整文件覆盖新路径时清除残留标记",
+    async () => {
     // 子用例 A：本地残缺旧文件被服务端重命名 / Case A: truncated local file renamed by server
     const fxA = createFixture({ existing: makeBytes(1000, 1) });
     fxA.store.set("pendingDownloadCommits", [
@@ -826,9 +912,9 @@ const getPersistedMarker = (store, filePath) => {
     assert.equal(fxB.cachedHashes.length, 1, "overwritten target hash recorded");
     assert.equal(fxB.cachedHashes[0][0], "stale.m4a");
     assert.equal(fxB.cachedHashes[0][1], "h1000");
-  }
+  });
 
-  console.log("big download commit tests passed (18 groups)");
+  console.log(`SUMMARY  Big download commit tests passed (${passedGroups} groups) / 大附件分片落盘测试全部通过（共 ${passedGroups} 组）`);
 })().catch((err) => {
   console.error(err);
   process.exitCode = 1;
