@@ -10,6 +10,7 @@ export default defineConfig([
       "main.js",
       "styles.css",
       "dist/**",
+      "tests/**",
       "src/lib/helpers_obsidian_bypass.js"
     ],
   },
