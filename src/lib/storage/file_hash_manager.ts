@@ -81,7 +81,7 @@ export class FileHashManager {
       const mirrored = await this.mirror.read();
       if (mirrored && this.parseAndLoad(mirrored)) {
         dump("FileHashManager: 从文件镜像恢复本地哈希缓存成功");
-        this.saveToStorage();
+        this.saveHashMapToStorage();
         hasRestoredMap = true;
       }
     }
@@ -228,8 +228,9 @@ export class FileHashManager {
         await Promise.all(Array.from(hashInFlight));
       }
 
-      // 保存到 localStorage
-      this.saveToStorage();
+      // 仅保存到本地哈希缓存表，避免在 initialize() 加载 syncHashMap 之前覆盖写入空基准表
+      // Save only the local hash cache so we do not overwrite syncHashMap before initialize() loads it
+      this.saveHashMapToStorage();
 
       notice.setMessage(`文件哈希映射初始化完成! 共处理 ${totalFiles} 个文件`);
       window.setTimeout(() => notice.hide(), 3000);
@@ -290,7 +291,7 @@ export class FileHashManager {
       this.hashMap.set(path, { hash, mtime: stat?.mtime || 0, size: stat?.size || 0 });
       changed = true;
     }
-    if (changed) this.saveToStorage();
+    if (changed) this.saveHashMapToStorage();
   }
 
   /**
@@ -374,7 +375,7 @@ export class FileHashManager {
       }
 
       this.hashMap = migratedMap;
-      if (needsSave) this.saveToStorage();
+      if (needsSave) this.saveHashMapToStorage();
 
       return true;
     } catch (error) {
@@ -384,9 +385,10 @@ export class FileHashManager {
   }
 
   /**
-   * 保存哈希映射到 localStorage，同时镜像写入文件 (兜底移动端 localStorage 被清除)
+   * 仅将本地哈希缓存表 (hashMap) 保存到 localStorage 并镜像写入文件，不触碰同步基准表 (syncHashMap)
+   * Persist only the local hash cache (hashMap) to localStorage and its file mirror without touching syncHashMap
    */
-  private saveToStorage(): void {
+  private saveHashMapToStorage(): void {
     let data: string;
     try {
       const obj = Object.fromEntries(this.hashMap);
@@ -406,7 +408,13 @@ export class FileHashManager {
 
     // 即使 localStorage 写入失败 (如配额)，镜像写入也照常进行
     this.mirror.scheduleWrite(data);
+  }
 
+  /**
+   * 保存哈希映射到 localStorage，同时镜像写入文件 (兜底移动端 localStorage 被清除)
+   */
+  private saveToStorage(): void {
+    this.saveHashMapToStorage();
     // 同步保存基准哈希表
     this.saveSyncToStorage();
   }
@@ -478,19 +486,8 @@ export class FileHashManager {
     }
     if (changed) {
       // 仅触发本地缓存表的 localStorage 和文件镜像保存
-      let data: string;
-      try {
-        const obj = Object.fromEntries(this.hashMap);
-        data = JSON.stringify(obj);
-      } catch {
-        return;
-      }
-      try {
-        this.plugin.app.saveLocalStorage(this.storageKey, data);
-      } catch {
-        // Ignore storage saving error // 忽略本地存储保存错误
-      }
-      this.mirror.scheduleWrite(data);
+      // Persist only the local hash cache and its file mirror
+      this.saveHashMapToStorage();
     }
   }
 
