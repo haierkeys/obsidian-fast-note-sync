@@ -1,4 +1,4 @@
-import { App, PluginSettingTab, Setting, Platform, SearchComponent, MarkdownRenderer, Component, requestUrl, Modal, setIcon } from "obsidian";
+import { App, PluginSettingTab, Setting, Platform, SearchComponent, MarkdownRenderer, Component, requestUrl, Modal, setIcon, SecretComponent } from "obsidian";
 import { createRoot, Root } from "react-dom/client";
 import { unzipSync } from "fflate";
 
@@ -16,6 +16,7 @@ import { RuleEditor } from "./views/rule-editor";
 import { $ } from "./i18n/lang";
 import FastSync from "./main";
 import { updateVaultName } from "./lib/settings/vault_name";
+import { getApiToken } from "./lib/settings/api_token";
 
 
 export interface PluginSettings {
@@ -28,7 +29,7 @@ export interface PluginSettings {
   /** API 基础地址 */
   api: string
   /** API 访问令牌 */
-  apiToken: string
+  apiTokenSecret: string
   /** 库（Vault）标识名称 */
   vault: string
   /** 启动同步延迟时间（毫秒），避免刚启动时大量 IO 冲突 */
@@ -134,8 +135,8 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   logEnabled: "off",
   // API 网关地址
   api: "",
-  // API 令牌
-  apiToken: "",
+  // 保存 API 令牌的密钥名称 (name of the secret holding the API token)
+  apiTokenSecret: "",
   vault: "",
   startupDelay: 500,
   offlineSyncStrategy: "",
@@ -630,7 +631,7 @@ export class SettingTab extends PluginSettingTab {
       settings: {
         ...this.plugin.settings,
         api: maskValue(this.plugin.settings.api),
-        apiToken: this.plugin.settings.apiToken ? "***HIDDEN***" : "",
+        apiToken: getApiToken(this.plugin) ? "***HIDDEN***" : "",
       },
       runtimeInfo: {
         runApi: maskValue(this.plugin.runApi),
@@ -817,7 +818,7 @@ export class SettingTab extends PluginSettingTab {
               // 备份需要保留的远端核心配置
               const backup = {
                 api: this.plugin.settings.api,
-                apiToken: this.plugin.settings.apiToken,
+                apiTokenSecret: this.plugin.settings.apiTokenSecret,
                 vault: this.plugin.settings.vault,
                 debugRemoteUrls: this.plugin.settings.debugRemoteUrls,
                 networkLibrary: this.plugin.settings.networkLibrary,
@@ -830,7 +831,7 @@ export class SettingTab extends PluginSettingTab {
 
               // 恢复备份的远端设置
               this.plugin.settings.api = backup.api
-              this.plugin.settings.apiToken = backup.apiToken
+              this.plugin.settings.apiTokenSecret = backup.apiTokenSecret
               this.plugin.settings.vault = backup.vault
               this.plugin.settings.debugRemoteUrls = backup.debugRemoteUrls
               this.plugin.settings.networkLibrary = backup.networkLibrary
@@ -1311,14 +1312,14 @@ export class SettingTab extends PluginSettingTab {
     new Setting(set)
       .setClass("fns-setting-item-vertical")
       .setName($("setting.remote.api_token"))
-      .addText((text) =>
-        text
-          .setPlaceholder($("setting.remote.api_token_placeholder"))
-          .setValue(this.plugin.settings.apiToken)
+      .addComponent((el) =>
+        new SecretComponent(this.app, el)
+          .setValue(this.plugin.settings.apiTokenSecret)
           .onChange(async (value) => {
-            if (value != this.plugin.settings.apiToken) {
+            const secretName = value ?? ""
+            if (secretName != this.plugin.settings.apiTokenSecret) {
               this.plugin.wsSettingChange = true
-              this.plugin.settings.apiToken = value
+              this.plugin.settings.apiTokenSecret = secretName
               this.plugin.localStorageManager.clearSyncTime()
               await this.plugin.saveAndReloadServices()
             }

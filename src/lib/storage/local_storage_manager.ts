@@ -38,24 +38,29 @@ export class LocalStorageManager {
         return `fns-${field}`;
     }
 
+    private getLegacyKeys(field: string): string[] {
+        const vaultName = this.plugin.app.vault.getName();
+        const remoteVault = this.plugin.settings.vault;
+        // 按由新到旧的顺序尝试历史键格式
+        const legacyKeys = [
+            `fns-${vaultName}-${field}`,                // 上一版：绑定本地库名
+            `fast-note-sync-${vaultName}-${field}`,     // 更早版：绑定本地库名
+        ];
+        // 若设置里存有与当前不同的远端库名，再补上远端库名格式（应对早期改名场景）
+        if (remoteVault && remoteVault !== vaultName) {
+            legacyKeys.push(`fns-${remoteVault}-${field}`);
+            legacyKeys.push(`fast-note-sync-${remoteVault}-${field}`);
+        }
+        return legacyKeys;
+    }
+
     getMetadata(field: 'lastNoteSyncTime' | 'lastFileSyncTime' | 'lastConfigSyncTime' | 'lastFolderSyncTime' | 'lastSyncSuccessTime' | 'clientName' | 'isInitSync' | 'serverVersion' | 'serverChangelog' | 'serverVersionIsNew' | 'serverVersionNewName' | 'serverVersionNewLink' | 'serverVersionNewChangelogContent' | 'serverVersionChangelogContent' | 'pluginVersionIsNew' | 'pluginVersionNewName' | 'pluginVersionNewLink' | 'pluginVersionNewChangelogContent' | 'pluginVersionChangelogContent' | 'internalExcludes' | 'apiToken' | 'apiUrl' | 'vault' | 'autoRedirectEnabled' | 'wsPreProbeEnabled' | 'serverVersionHistory' | 'pluginVersionHistory'): unknown {
         const newKey = this.getInternalKey(field);
         let value = this.read(newKey);
 
         // 迁移逻辑：新 key 读不到时，依次回溯历史格式的键，命中即迁移到新的稳定 key
         if (value === null) {
-            const vaultName = this.plugin.app.vault.getName();
-            const remoteVault = this.plugin.settings.vault;
-            // 按由新到旧的顺序尝试历史键格式
-            const legacyKeys = [
-                `fns-${vaultName}-${field}`,                // 上一版：绑定本地库名
-                `fast-note-sync-${vaultName}-${field}`,     // 更早版：绑定本地库名
-            ];
-            // 若设置里存有与当前不同的远端库名，再补上远端库名格式（应对早期改名场景）
-            if (remoteVault && remoteVault !== vaultName) {
-                legacyKeys.push(`fns-${remoteVault}-${field}`);
-                legacyKeys.push(`fast-note-sync-${remoteVault}-${field}`);
-            }
+            const legacyKeys = this.getLegacyKeys(field);
 
             let oldValue: string | null = null;
             for (const legacyKey of legacyKeys) {
@@ -83,6 +88,16 @@ export class LocalStorageManager {
      */
     setMetadata(field: 'lastNoteSyncTime' | 'lastFileSyncTime' | 'lastConfigSyncTime' | 'lastFolderSyncTime' | 'lastSyncSuccessTime' | 'clientName' | 'isInitSync' | 'serverVersion' | 'serverChangelog' | 'serverVersionIsNew' | 'serverVersionNewName' | 'serverVersionNewLink' | 'serverVersionNewChangelogContent' | 'serverVersionChangelogContent' | 'pluginVersionIsNew' | 'pluginVersionNewName' | 'pluginVersionNewLink' | 'pluginVersionNewChangelogContent' | 'pluginVersionChangelogContent' | 'internalExcludes' | 'apiToken' | 'apiUrl' | 'vault' | 'autoRedirectEnabled' | 'wsPreProbeEnabled' | 'serverVersionHistory' | 'pluginVersionHistory', value: unknown): void {
         this.write(this.getInternalKey(field), String(value));
+    }
+
+    /**
+     * 彻底删除旧版 API Token（含历史格式的键，避免 getMetadata 回溯时复活）
+     * Remove the legacy API token, including old key formats, so getMetadata can't revive it
+     */
+    removeLegacyApiToken(): void {
+        for (const key of [this.getInternalKey('apiToken'), ...this.getLegacyKeys('apiToken')]) {
+            this.write(key, null);
+        }
     }
 
     /**

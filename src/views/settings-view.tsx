@@ -8,15 +8,16 @@ import FastSync from "src/main";
 import { UserDTO, SupportRecord, SupportPager } from "../lib/api/http_api_service";
 import { LucideIcon } from "./note-history/lucide-icon";
 import { $, getLocale } from "../i18n/lang";
+import { getApiToken, setApiToken } from "../lib/settings/api_token";
 
 
 async function getClipboardContent(plugin: FastSync): Promise<void> {
   const clipboardReadTipSave = async (api: string, apiToken: string, Vault: string, tip: string) => {
-    if (plugin.settings.api != api || plugin.settings.apiToken != apiToken) {
+    if (plugin.settings.api != api || getApiToken(plugin) != apiToken) {
       plugin.wsSettingChange = true
     }
     plugin.settings.api = api
-    plugin.settings.apiToken = apiToken
+    setApiToken(plugin, apiToken)
     plugin.settings.vault = Vault
     plugin.clipboardReadTip = tip
 

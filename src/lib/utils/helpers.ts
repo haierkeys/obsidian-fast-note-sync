@@ -1135,17 +1135,8 @@ export function isAllowedRedirect(originalUrl: string, targetUrl: string, whitel
 }
 
 /**
- * 保存 ApiToken：采用混淆加密存储
- */
-export async function saveApiToken(app: App, plugin: FastSync, token: string): Promise<void> {
-  dump(`[ApiToken] Saving token (length: ${token?.length}) to LocalStorage...`)
-  const encrypted = obfuscateToken(app, token);
-  plugin.localStorageManager.setMetadata("apiToken", encrypted)
-  dump("[ApiToken] Saved to LocalStorage (obfuscated)")
-}
-
-/**
- * 获取 ApiToken：从 LocalStorage 获取，支持向前兼容与自动升级混淆加密
+ * 读取旧版 ApiToken（LocalStorage / data.json），仅用于迁移到 SecretStorage
+ * Read a legacy ApiToken, only for migration into SecretStorage
  */
 export async function loadApiToken(app: App, plugin: FastSync, dataJsonToken?: string): Promise<string> {
   // 1. 优先尝试从 LocalStorage 获取
@@ -1167,23 +1158,13 @@ export async function loadApiToken(app: App, plugin: FastSync, dataJsonToken?: s
       return deobfuscateToken(app, token);
     }
 
-    // 旧版 vault 名混淆格式：解码后自动升级为稳定格式（vault 未改名时可恢复，已改名则解出乱码，用户需重输）
+    // 旧版 vault 名混淆格式（vault 未改名时可恢复，已改名则解出乱码，用户需重输）
     if (token.startsWith("fns-enc:")) {
-      const decoded = deobfuscateToken(app, token);
-      if (decoded) {
-        dump("[ApiToken] Migrating legacy vault-keyed token to stable obfuscation...");
-        void saveApiToken(app, plugin, decoded);
-      }
-      return decoded;
+      return deobfuscateToken(app, token);
     }
 
-    // 否则，说明是历史保存的明文 Token：
-    // 1. 兼容性读取
-    const plainToken = token;
-    dump("[ApiToken] Found legacy plain text token, automatically upgrading to obfuscated storage...");
-    // 2. 自动将其安全升级保存
-    void saveApiToken(app, plugin, plainToken);
-    return plainToken;
+    // 否则，说明是历史保存的明文 Token
+    return token;
   }
 
   dump("[ApiToken] No token found in any storage")

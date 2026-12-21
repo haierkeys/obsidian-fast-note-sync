@@ -5,6 +5,7 @@ import { hashContent, addRandomParam, showSyncNotice, dump, dumpError, nativeFet
 import { CLIENT_TYPE } from "../utils/types";
 import { getLocale } from "../../i18n/lang";
 import type FastSync from "../../main";
+import { getApiToken } from "../settings/api_token";
 
 
 export interface NoteHistoryItem {
@@ -300,8 +301,9 @@ export class HttpApiService {
             "x-client-version": (this.plugin.manifest as { version?: string }).version || ""
         };
 
-        if (this.plugin.settings.apiToken && !options.noAuth) {
-            headers["Authorization"] = `Bearer ${this.plugin.settings.apiToken}`;
+        const apiToken = getApiToken(this.plugin);
+        if (apiToken && !options.noAuth) {
+            headers["Authorization"] = `Bearer ${apiToken}`;
         }
 
         if (options.body && !headers["Content-Type"]) {

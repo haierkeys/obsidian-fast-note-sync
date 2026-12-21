@@ -1,4 +1,5 @@
 import type FastSync from "../../main";
+import { getApiToken } from "../settings/api_token";
 
 export class ShareIndicatorManager {
     // 内存中的分享路径集合 / In-memory set of shared paths
@@ -130,7 +131,7 @@ export class ShareIndicatorManager {
         if (this.isSyncing) return;
         this.isSyncing = true;
         try {
-            if (!this.plugin.settings.api || !this.plugin.settings.apiToken) return;
+            if (!this.plugin.settings.api || !getApiToken(this.plugin)) return;
             
             // 新增：仅在 WebSocket 认证通过（确保服务端连通）时才获取分享列表
             if (!this.plugin.websocket.isAuth) return;

@@ -1,6 +1,6 @@
 import { Plugin, Platform, addIcon } from "obsidian";
 
-import { dump, dumpError, checkAndNotifyCaseConflict, setLogEnabled, isPathMatch, parseRules, stringifyRules, getPluginDir, showSyncNotice, loadApiToken, saveApiToken, loadApiUrl, saveApiUrl, loadVault, saveVault, loadAutoRedirect, saveAutoRedirect, loadWsPreProbe, saveWsPreProbe, obfuscateToken } from "./lib/utils/helpers";
+import { dump, dumpError, checkAndNotifyCaseConflict, setLogEnabled, isPathMatch, parseRules, stringifyRules, getPluginDir, showSyncNotice, loadApiToken, loadApiUrl, saveApiUrl, loadVault, saveVault, loadAutoRedirect, saveAutoRedirect, loadWsPreProbe, saveWsPreProbe } from "./lib/utils/helpers";
 import { clearAllTempChunks, abortAllFileOperations, resetFileOperations, clearAllDownloadCommits } from "./lib/sync/operator_file";
 import { SettingTab, PluginSettings, DEFAULT_SETTINGS } from "./setting";
 import { SyncLogView, SYNC_LOG_VIEW_TYPE } from "./views/sync-log-view";
@@ -28,6 +28,7 @@ import { HttpApiService } from "./lib/api/http_api_service";
 import { SyncState } from "./lib/sync/sync_state";
 import { RuntimeConfig } from "./lib/sync/runtime_config";
 import { $ } from "./i18n/lang";
+import { getApiToken, setApiToken, migrateApiToken } from "./lib/settings/api_token";
 import { SsoImportModal } from "./views/sso-import-modal";
 import { StatusBarManager } from "./lib/ui/status_bar_manager";
 import { SyncProgressTracker } from "./lib/sync/sync_progress_tracker";
@@ -430,7 +431,7 @@ export default class FastSync extends Plugin {
           };
 
           const currentApi = (this.settings.api || "").trim();
-          const currentToken = (this.settings.apiToken || "").trim();
+          const currentToken = getApiToken(this).trim();
           const isCurrentEmpty = !currentApi && !currentToken;
 
           const importApi = (data.pushApi || "").trim();
@@ -451,7 +452,9 @@ export default class FastSync extends Plugin {
             () => {
               void (async () => {
                 this.settings.api = data.pushApi;
-                this.settings.apiToken = data.pushApiToken;
+                if (data.pushApiToken) {
+                  setApiToken(this, data.pushApiToken);
+                }
                 if (data?.pushVault) {
                   this.settings.vault = data.pushVault;
                 }
@@ -674,9 +677,11 @@ export default class FastSync extends Plugin {
     this.runApi = api;
     this.runWsApi = api ? api.replace(/^http/, "ws") : "";
 
-    // 3. 处理 API Token (LocalStorage 缓存 > data.json 兜底；data.json 里为混淆形式)
-    const apiToken = await loadApiToken(this.app, this, data?.apiToken);
-    this.settings.apiToken = apiToken;
+    // 3. 旧版 API Token (LocalStorage / data.json) 迁移到 SecretStorage，并清除旧副本
+    // Move a legacy API token into SecretStorage and remove the old copies
+    migrateApiToken(this, await loadApiToken(this.app, this, data?.apiToken));
+    delete (this.settings as PluginSettings & { apiToken?: string }).apiToken;
+    this.localStorageManager.removeLegacyApiToken();
 
     // 4. 处理自动重定向设置 (LocalStorage > data.json)
     const autoRedirect = await loadAutoRedirect(this.app, this, data?.autoRedirectEnabled);
@@ -687,13 +692,12 @@ export default class FastSync extends Plugin {
     this.settings.wsPreProbeEnabled = wsPreProbe;
 
     // 触发一次保存的场景：
-    // - data.json 仍留有需迁出的旧字段（autoRedirect/wsPreProbe 仍走 LocalStorage，不再写 data.json）
+    // - data.json 仍留有需迁出的旧字段（apiToken 走 SecretStorage，autoRedirect/wsPreProbe 走 LocalStorage）
     // - 连接配置已在内存/LocalStorage 但 data.json 尚未持久兜底（首次升级到「data.json 混淆兜底 + LocalStorage 缓存」双写）
     const dataMissingConn =
-      (!!this.settings.apiToken && data?.apiToken !== obfuscateToken(this.app, this.settings.apiToken)) ||
       (!!this.settings.api && data?.api !== this.settings.api) ||
       (!!this.settings.vault && data?.vault !== this.settings.vault);
-    if (data && (data.autoRedirectEnabled !== undefined || data.wsPreProbeEnabled !== undefined)) {
+    if (data && (data.apiToken !== undefined || data.autoRedirectEnabled !== undefined || data.wsPreProbeEnabled !== undefined)) {
       hasMigration = true;
     }
     if (dataMissingConn) {
@@ -822,7 +826,7 @@ export default class FastSync extends Plugin {
   }
 
   async saveSettings() {
-    if (this.settings.api && this.settings.apiToken) {
+    if (this.settings.api && getApiToken(this)) {
       this.settings.api = this.settings.api.replace(/\/+$/, "") // 去除尾部斜杠
     }
     this.fileHashManager?.cleanupExcludedHashes()
@@ -838,22 +842,18 @@ export default class FastSync extends Plugin {
     this.localStorageManager.setInternalExcludes(internalRules);
 
     // autoRedirectEnabled / wsPreProbeEnabled 仍只走 LocalStorage，不入 data.json
-    const { apiToken, api, vault, autoRedirectEnabled, wsPreProbeEnabled, ...restSettings } = this.settings;
+    const { api, vault, autoRedirectEnabled, wsPreProbeEnabled, ...restSettings } = this.settings;
 
     // --- 连接配置持久化：LocalStorage(缓存) + data.json(持久兜底) 双写 ---
     // iOS 上 Obsidian 的 LocalStorage 是 webview 存储，系统在存储压力下会清掉；连接配置若只存这里，
-    // 被清后 api/token/vault 同时消失且无处恢复 → 手机端「配好、用一阵、同步设置全丢、无法同步」。
-    // 因此同时把连接配置写进 data.json（随库文件持久、不被 iOS 清、可跨设备），token 以混淆形式落盘（不明文）。
+    // 被清后 api/vault 同时消失且无处恢复 → 手机端「配好、用一阵、同步设置全丢、无法同步」。
+    // 因此同时把连接配置写进 data.json（随库文件持久、不被 iOS 清、可跨设备）。token 只存 SecretStorage，不入 data.json。
     // 空值兜底：saveSettings 会被 onExternalSettingsChange 及每次无关开关触发，一旦此刻内存值因偶发读空为空，
     // 沿用存储中已有的非空值，绝不用空覆盖好值（重置按钮走独立备份/恢复流程，不受影响）。
-    const storedTokenEnc = (this.localStorageManager.getMetadata("apiToken") as string) || "";
     const storedApi = (this.localStorageManager.getMetadata("apiUrl") as string) || "";
     const storedVault = (this.localStorageManager.getMetadata("vault") as string) || "";
 
     // 1) 写 LocalStorage 缓存（内存值为空且存储已有非空值时跳过）
-    if (apiToken || !storedTokenEnc) {
-      await saveApiToken(this.app, this, apiToken || "");
-    }
     if (api || !storedApi) {
       await saveApiUrl(this.app, this, api || "");
     }
@@ -863,16 +863,14 @@ export default class FastSync extends Plugin {
     await saveAutoRedirect(this.app, this, autoRedirectEnabled || false);
     await saveWsPreProbe(this.app, this, wsPreProbeEnabled !== false);
 
-    // 2) 计算 data.json 兜底值：优先用内存有效值，否则沿用 LocalStorage 里已有的（token 存混淆串）
-    //    三者同时为空才会写空——此时 LocalStorage 与内存皆空，说明确实无配置，不构成误删。
-    const persistTokenEnc = apiToken ? obfuscateToken(this.app, apiToken) : storedTokenEnc;
+    // 2) 计算 data.json 兜底值：优先用内存有效值，否则沿用 LocalStorage 里已有的
+    //    两者同时为空才会写空——此时 LocalStorage 与内存皆空，说明确实无配置，不构成误删。
     const persistApi = api || storedApi;
     const persistVault = vault || storedVault;
 
     const settingsToSave = {
       ...restSettings,
       syncExcludeFolders: stringifyRules(externalRules),
-      apiToken: persistTokenEnc,
       api: persistApi,
       vault: persistVault,
     };
@@ -891,7 +889,7 @@ export default class FastSync extends Plugin {
       this.runWsApi = this.settings.api ? this.settings.api.replace(/^http/, "ws") : "";
     }
 
-    if (forceRegister && this.settings.api && this.settings.apiToken) {
+    if (forceRegister && this.settings.api && getApiToken(this)) {
       const runRegister = () => {
         if (this.wsSettingChange) {
           this.websocket?.unRegister()

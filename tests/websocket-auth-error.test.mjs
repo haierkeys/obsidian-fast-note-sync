@@ -72,6 +72,8 @@ const requireStub = (id) => {
       return { WebSocketClient: class {} };
     case "../utils/types":
       return { CLIENT_TYPE: "obsidian" };
+    case "../settings/api_token":
+      return { getApiToken: () => "" };
     case "../../i18n/lang":
       return { $: (key) => key };
     default:

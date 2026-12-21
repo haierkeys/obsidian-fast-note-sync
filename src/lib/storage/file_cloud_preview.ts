@@ -4,6 +4,7 @@ import { ViewPlugin, ViewUpdate, EditorView } from "@codemirror/view";
 import { hashContent, showSyncNotice, dumpError } from "../utils/helpers";
 import { CLIENT_TYPE } from "../utils/types";
 import type FastSync from "../../main";
+import { getApiToken } from "../settings/api_token";
 
 
 /**
@@ -546,7 +547,8 @@ export class FileCloudPreview {
   }
 
   private async getCloudUrl(filePath: string, sourcePath: string, subpath: string): Promise<string | null> {
-    const { api, vault, apiToken, cloudPreviewEnabled, cloudPreviewTypeRestricted, cloudPreviewRemoteUrl } = this.plugin.settings;
+    const { api, vault, cloudPreviewEnabled, cloudPreviewTypeRestricted, cloudPreviewRemoteUrl } = this.plugin.settings;
+    const apiToken = getApiToken(this.plugin);
     if (!cloudPreviewEnabled || !api || !apiToken) return null;
 
     // Use the link path as written in the markdown. processEmbed() has already

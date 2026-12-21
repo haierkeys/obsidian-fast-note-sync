@@ -10,6 +10,7 @@ import { WebSocketClient } from "./websocket_client";
 import { CLIENT_TYPE } from "../utils/types";
 import type FastSync from "../../main";
 import { $ } from "../../i18n/lang";
+import { getApiToken } from "../settings/api_token";
 
 
 // 冲突相关错误码
@@ -160,7 +161,7 @@ export class WebSocketManager {
         return true;
       },
       onOpen: (client) => {
-        client.Send(WSAction.ClientReceiveAuth, this.plugin.settings.apiToken);
+        client.Send(WSAction.ClientReceiveAuth, getApiToken(this.plugin));
         dump("Service authorization");
       },
       onClose: (client, code, reason) => {
