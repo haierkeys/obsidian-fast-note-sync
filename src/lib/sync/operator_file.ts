@@ -1653,7 +1653,7 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
  * cache is updated; otherwise the server's current version is requested to overwrite it.
  */
 export const recoverInterruptedDownloads = async function (plugin: FastSync): Promise<number> {
-  if (plugin.settings.syncEnabled == false || plugin.settings.readonlySyncEnabled) return 0
+  if (plugin.settings.syncEnabled == false) return 0
   const commits = getDownloadCommits(plugin)
   if (commits.size === 0) return 0
   let requested = 0
