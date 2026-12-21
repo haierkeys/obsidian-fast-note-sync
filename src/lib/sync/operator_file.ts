@@ -1008,6 +1008,30 @@ export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdate
 }
 
 /**
+ * 服务端可能同时存有同一文件名的 NFC 与 NFD 两条记录（例如 macOS/iOS 上传过 NFD 路径）。本地路径统一是 NFC，
+ * 删除其中 NFD 那条时，消息路径会被规范化到本地这一个文件上，把仍在服务端存在的 NFC 版本的本地文件删掉。
+ * 删除消息的路径不是规范形式时，先查服务端是否还有规范路径的记录：还有就保留本地文件。
+ * The server may hold both an NFC and an NFD record for the same name (e.g. an NFD path uploaded from
+ * macOS/iOS). Local paths are always NFC, so deleting the NFD record normalizes onto the one local file and
+ * removes the local copy of the NFC record that still exists. When the delete path is not in canonical form,
+ * ask the server whether the canonical path still has a record; if so, keep the file.
+ */
+const keepFileForVariantDelete = async (plugin: FastSync, rawPath: string, normalizedPath: string): Promise<boolean> => {
+  if (rawPath === normalizedPath || rawPath.normalize("NFC") === rawPath) return false
+  try {
+    const info = await new HttpApiService(plugin).getFileInfo(normalizedPath)
+    if (!info) return false
+    SyncLogManager.getInstance().addLog('receive', 'FileDeleteVariantSkipped', 'Remote delete was for a differently encoded duplicate (NFD/NFC); the canonical file still exists on the server, so the local file is kept', 'success', normalizedPath)
+    return true
+  } catch (e) {
+    // 查不到（记录不存在或请求失败）就按原来的方式删除，否则别处删掉的文件会被重新上传
+    // If the lookup fails (no record, or the request failed), delete as before; otherwise files deleted elsewhere would be re-uploaded
+    dump(`Canonical record not found before variant delete, deleting as before: ${normalizedPath}`, e)
+    return false
+  }
+}
+
+/**
  * 接收服务端文件删除通知
  */
 export const receiveFileSyncDelete = async function (data: ReceivePathMessage, plugin: FastSync) {
@@ -1044,6 +1068,7 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
     clearDownloadCommit(plugin, normalizedPath)
     const file = plugin.app.vault.getFileByPath(normalizedPath)
     if (file instanceof TFile) {
+      if (await keepFileForVariantDelete(plugin, data.path, normalizedPath)) return
       plugin.addIgnoredFile(normalizedPath)
       // 记录待删除路径
       plugin.lastSyncPathDeleted.add(normalizedPath)
