@@ -28,6 +28,7 @@ export class ConflictResolveModal extends Modal {
   private editorEl: HTMLTextAreaElement;
   private editorContainerEl: HTMLElement;
   private resolved: boolean = false;
+  private resizeObservers: ResizeObserver[] = []; // Registered ResizeObservers cleaned up on modal close // 模态框关闭时需断开的 ResizeObserver 列表
 
   public static activePaths: Set<string> = new Set();
 
@@ -619,18 +620,9 @@ export class ConflictResolveModal extends Modal {
         lineNumbers.scrollTop = textarea.scrollTop;
       });
       observer.observe(textarea);
-
-      // Clean up observer on close.
-      // Capture the current onClose via bind() so the saved reference is not
-      // affected by the this.onClose reassignment below. Using an arrow fn
-      // (() => this.onClose()) here reads this.onClose lazily at call time,
-      // which after the reassignment resolves back to the wrapper itself and
-      // recurses until "Maximum call stack size exceeded".
-      const originalOnClose = this.onClose.bind(this);
-      this.onClose = () => {
-        observer.disconnect();
-        originalOnClose();
-      };
+      // Track observer so onClose() can disconnect it without reassigning this.onClose
+      // 记录观察器，在 onClose() 中统一断开，避免覆盖 this.onClose 引发递归风险
+      this.resizeObservers.push(observer);
     }
 
     return { textarea, lineNumbers };
@@ -656,6 +648,10 @@ export class ConflictResolveModal extends Modal {
   }
 
   onClose() {
+    for (const observer of this.resizeObservers) {
+      observer.disconnect();
+    }
+    this.resizeObservers = [];
     ConflictResolveModal.activePaths.delete(this.file.path);
     this.contentEl.empty();
   }
