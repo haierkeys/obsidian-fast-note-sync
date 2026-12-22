@@ -20,8 +20,9 @@ function load(file) {
   vm.runInNewContext(code, { module, exports: module.exports, console,
     window: { setTimeout: fn => { fn(); return 1; } },
     require: id => id === 'obsidian' ? { TFile, TFolder, normalizePath: x => x.replace(/\\/g, '/') }
-      : id.includes('helpers_obsidian_bypass') ? { ...helpers, vaultDelete: forbidden }
-      : id.includes('helpers') ? { ...helpers, vaultDelete: forbidden }
+      : id.includes('helpers_obsidian_bypass') ? { ...helpers, vaultDelete: forbidden, vaultTrash: (vault, item) => vault.trash(item, false) }
+      : id.includes('helpers') ? { ...helpers, vaultDelete: forbidden, vaultTrash: (vault, item) => vault.trash(item, false) }
+      : id.includes('remote_path_guard') ? { blockAliasedRemoteMutation: () => false }
       : id.includes('sync_log_manager') ? { SyncLogManager: { getInstance: () => ({ addLog: noop }) } }
       : {} });
   return module.exports;

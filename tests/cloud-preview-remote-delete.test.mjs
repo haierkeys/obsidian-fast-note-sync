@@ -19,7 +19,7 @@ vm.runInNewContext(code, { module, exports: module.exports, console,
     : id.includes('remote_path_guard') ? { blockAliasedRemoteMutation: () => false }
     : id.includes('helpers') ? new Proxy({ isPathExcluded: () => false, isLargeBinarySyncRisk: () => false,
         checkAndNotifyCaseConflict: () => false, getPluginDir: () => 'plugin',
-        vaultDelete: (vault, f) => vault.delete(f) }, { get: (t, k) => t[k] ?? noop })
+        vaultDelete: (vault, f) => vault.delete(f), vaultTrash: (vault, f) => vault.trash(f, false) }, { get: (t, k) => t[k] ?? noop })
     : id.includes('sync_log_manager') ? { SyncLogManager: { getInstance: () => ({ addLog: noop }) } }
     : {} });
 const ops = module.exports;
