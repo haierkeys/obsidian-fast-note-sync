@@ -1,7 +1,7 @@
 import { TFolder, TFile, normalizePath } from "obsidian";
 
-import { receiveFileUpload, receiveFileSyncUpdate, receiveFileSyncDelete, receiveFileSyncMtime, receiveFileSyncChunkDownload, receiveFileSyncEnd, checkAndUploadAttachments, receiveFileSyncRename, receiveFileRenameAck, receiveFileUploadAck, receiveFileDeleteAck, isPluginUnloading, sweepStalledDownloadSessions } from "./operator_file";
-import { hashContent, hashContentAsync, dump, isPathExcluded, isFolderSyncPathExcluded, configIsPathExcluded, getConfigSyncCustomDirs, generateUUID, showSyncNotice, isLargeBinarySyncRisk, describeBinarySyncLimit, hashFileAsync, formatFileSize, yieldToMain, getPluginDir } from "../utils/helpers";
+import { receiveFileUpload, receiveFileSyncUpdate, receiveFileSyncDelete, receiveFileSyncMtime, receiveFileSyncChunkDownload, receiveFileSyncEnd, checkAndUploadAttachments, receiveFileSyncRename, receiveFileRenameAck, receiveFileUploadAck, receiveFileDeleteAck, isPluginUnloading, sweepStalledDownloadSessions, hasPendingDownloadCommit, recoverInterruptedDownloads, resetDownloadCommitAttempts } from "./operator_file";
+import { hashContent, hashContentAsync, dump, isPathExcluded, isFolderSyncPathExcluded, configIsPathExcluded, getConfigSyncCustomDirs, generateUUID, showSyncNotice, isLargeBinarySyncRisk, describeBinarySyncLimit, hashFileAsync, formatFileSize, yieldToMain, getPluginDir, dumpError } from "../utils/helpers";
 import { receiveConfigSyncModify, receiveConfigUpload, receiveConfigSyncMtime, receiveConfigSyncDelete, receiveConfigSyncEnd, configAllPaths, receiveConfigSyncClear, receiveConfigModifyAck, receiveConfigDeleteAck } from "./operator_config";
 import { receiveNoteSyncModify, receiveNoteUpload, receiveNoteSyncMtime, receiveNoteSyncDelete, receiveNoteSyncEnd, receiveNoteSyncRename, receiveNoteModifyAck, receiveNoteRenameAck, receiveNoteDeleteAck } from "./operator_note";
 import { SyncMode, SnapFile, SnapFolder, SyncEndData, PathHashFile, NoteSyncData, FileSyncData, ConfigSyncData, FolderSyncData } from "../utils/types";
@@ -55,6 +55,9 @@ export const startupFullSync = async (plugin: FastSync) => {
 
 export const resetSettingSyncTime = async (plugin: FastSync, silent = false) => {
   plugin.localStorageManager.clearSyncTime();
+  // 保留中断标记以防残缺文件上传，但立即清零重试计数以便重新触发恢复下载
+  // Keep pending markers to prevent uploading truncated files, but reset attempt counts for immediate recovery
+  resetDownloadCommitAttempts(plugin);
   if (!silent) {
     showSyncNotice($("setting.debug.clear_time_success"));
   }
@@ -281,6 +284,9 @@ export function checkSyncCompletion(plugin: FastSync, intervalId?: number, syncS
       plugin.localStorageManager.setMetadata("lastSyncSuccessTime", Date.now());
     }
 
+    // 重新下载上次写盘被打断的附件 / Download again attachments whose last write was interrupted
+    void recoverInterruptedDownloads(plugin).catch(e => dumpError("[Sync] Interrupted download recovery failed", e));
+
     // 如果开启了云预览，在首次同步后检查所有附件在服务端的状态
     if (plugin.settings.cloudPreviewEnabled) {
       void checkAndUploadAttachments(plugin);
@@ -296,7 +302,7 @@ export function checkSyncCompletion(plugin: FastSync, intervalId?: number, syncS
     let statusText = $("ui.status.syncing");
     if (bufferedAmount > 0) {
       const bufferMB = (bufferedAmount / 1024 / 1024).toFixed(2);
-      statusText = `${$("ui.status.syncing")} (缓冲区: ${bufferMB}MB)`;
+      statusText = `${$("ui.status.syncing")} (${$("ui.status.buffer", { mb: bufferMB })})`;
     }
 
     const detailText = plugin.progressTracker.getDetailText();
@@ -829,7 +835,7 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
                 await scheduleHashTask(async () => {
                   try {
                     const contentHash = await Promise.race([
-                      hashContentAsync(await plugin.app.vault.read(file)),
+                      plugin.app.vault.read(file).then(content => hashContentAsync(content)),
                       new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error(`Hash timeout`)), 15000))
                     ]);
                     plugin.scannedNoteHashes.set(notePath, { hash: contentHash, mtime: noteMtime, size: noteSize });
@@ -850,8 +856,10 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
               }
             } else {
               if (isLargeBinarySyncRisk(file.stat.size, plugin)) continue;
-              const attachmentLimit = (plugin.settings.attachmentSyncLimit ?? 50) * 1024 * 1024;
-              if (file.stat.size > attachmentLimit) continue;
+              // 上次下载写盘被打断，本地文件可能残缺：本轮不列入（不上传），同步结束后重新下载
+              // The last download write was interrupted and the local file may be truncated: leave it out
+              // of this round (no upload); it is downloaded again after the round
+              if (hasPendingDownloadCommit(plugin, file.path)) continue;
               const skipSync = plugin.settings.cloudPreviewEnabled && (!plugin.settings.cloudPreviewTypeRestricted || FileCloudPreview.isRestrictedType("." + file.extension));
               if (skipSync) continue;
 
@@ -925,6 +933,9 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
           if (++delCount % 100 === 0) await yieldToMain();
           if (isPathExcluded(path, plugin)) continue;
           if (!localPathsSet.has(path)) {
+            // 写盘被打断时本地文件可能不存在，这不是用户删除，不上报
+            // An interrupted download write may leave no local file; that is not a user deletion
+            if (hasPendingDownloadCommit(plugin, path)) continue;
             const item = { path: path, pathHash: hashContent(path) };
             if (path.endsWith(".md")) {
               delNotes.push(item);
@@ -1047,7 +1058,7 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
             plugin.scannedConfigHashes.set(path, { hash: contentHash, mtime: stat.mtime, size: stat.size });
             // 注意：hashFileAsync 内部已经带了 [Calc] 类型的 dump
           } catch (e) {
-            console.warn(`[FastNoteSync] 哈希配置失败，跳过: ${path}`, e);
+            console.warn(`[FastNoteSync] config hash failed, skipping: ${path}`, e);
             continue;
           }
         } else {
@@ -1064,7 +1075,7 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
         });
       } catch (e) {
         const errorMsg = e instanceof Error ? e.message : String(e);
-        console.warn(`[FastNoteSync] 跳过异常配置文件 ${path}: ${errorMsg}`);
+        console.warn(`[FastNoteSync] skipping invalid config file ${path}: ${errorMsg}`);
         dump(`Error processing config file ${path}:`, e);
       }
     }

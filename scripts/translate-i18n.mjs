@@ -63,6 +63,7 @@ const TARGET_LANGS = {
   en: "English",
   ja: "Japanese (日本語)",
   ko: "Korean (한국어)",
+  ru: "Russian (Русский)",
   "zh-TW": "Traditional Chinese (繁體中文)",
 };
 

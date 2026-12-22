@@ -1,7 +1,7 @@
-import { Plugin, Platform, addIcon } from "obsidian";
+import { Plugin, Platform, addIcon, normalizePath } from "obsidian";
 
 import { dump, dumpError, checkAndNotifyCaseConflict, setLogEnabled, isPathMatch, parseRules, stringifyRules, getPluginDir, showSyncNotice, loadApiToken, saveApiToken, loadApiUrl, saveApiUrl, loadVault, saveVault, loadAutoRedirect, saveAutoRedirect, loadWsPreProbe, saveWsPreProbe, obfuscateToken } from "./lib/utils/helpers";
-import { clearAllTempChunks, abortAllFileOperations, resetFileOperations } from "./lib/sync/operator_file";
+import { clearAllTempChunks, abortAllFileOperations, resetFileOperations, clearAllDownloadCommits } from "./lib/sync/operator_file";
 import { SettingTab, PluginSettings, DEFAULT_SETTINGS } from "./setting";
 import { SyncLogView, SYNC_LOG_VIEW_TYPE } from "./views/sync-log-view";
 import { ShareIndicatorManager } from "./lib/ui/share_indicator_manager";
@@ -457,6 +457,7 @@ export default class FastSync extends Plugin {
                 }
                 this.wsSettingChange = true;
                 this.localStorageManager.clearSyncTime();
+                clearAllDownloadCommits(this);
                 await this.saveSettings();
                 showSyncNotice($("ui.status.config_imported"), 5000);
                 void this.reloadServices();
@@ -467,7 +468,7 @@ export default class FastSync extends Plugin {
         }
       });
     } catch (e) {
-      console.warn(`Fast Note Sync: Protocol handler ${ssoAction} registration skipped or already exists. / 协议处理器注册跳过或已存在:`, e);
+      console.warn(`Fast Note Sync: Protocol handler ${ssoAction} registration skipped or already exists:`, e);
     }
 
     // 提前创建 MenuManager 并初始化 ribbon，必须在 onLayoutReady 之前完成，
@@ -632,7 +633,21 @@ export default class FastSync extends Plugin {
       this.applyMobileToastTop()
 
       // 从本地存储还原当前处于手动合并冲突锁定状态的文件路径
-      this.syncState.conflictedPaths = this.localStorageManager.getConflictedPaths()
+      // Restore the paths currently locked by an unresolved manual merge conflict
+      const storedConflictedPaths = this.localStorageManager.getConflictedPaths()
+      this.syncState.conflictedPaths = storedConflictedPaths
+      // 清理失效冲突记录：冲突笔记若已在其他端被删除，本地已无对应文件，
+      // 该条目会永久残留在冲突列表中，且点击「去解决冲突」没有任何反馈。
+      // Prune stale records: when the conflicted note was deleted on another device the
+      // local file is gone, so the entry can never be resolved and lingers as a ghost item.
+      const staleConflictedPaths = this.syncState.pruneMissingConflicts(
+        (conflictedPath) => this.app.vault.getFileByPath(conflictedPath) !== null,
+        normalizePath
+      )
+      if (staleConflictedPaths.length > 0) {
+        this.localStorageManager.setConflictedPaths(storedConflictedPaths)
+        console.warn("[FastNoteSync] pruned stale conflict records:", staleConflictedPaths)
+      }
     })
   }
 
@@ -814,10 +829,24 @@ export default class FastSync extends Plugin {
     }
   }
 
+  private applyingExternalSettings = false
+
   async onExternalSettingsChange() {
     dump("onExternalSettingsChange")
-    await this.loadSettings()
-    await this.saveSettings()
+    // Saving unconditionally rewrote data.json (and the token cache) on every external change.
+    // With iCloud or config sync touching data.json, that write could raise another external
+    // change, producing a continuous save loop. Save only when the loaded settings differ.
+    if (this.applyingExternalSettings) return
+    this.applyingExternalSettings = true
+    try {
+      const before = JSON.stringify(this.settings)
+      await this.loadSettings()
+      if (JSON.stringify(this.settings) !== before) {
+        await this.saveSettings()
+      }
+    } finally {
+      this.applyingExternalSettings = false
+    }
   }
 
   async saveSettings() {

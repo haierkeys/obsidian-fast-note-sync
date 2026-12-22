@@ -1,6 +1,5 @@
 import { Root, createRoot } from "react-dom/client";
 import { Modal, App, setIcon } from "obsidian";
-import * as React from "react";
 
 import { HistoryView } from "./history-view";
 import type FastSync from "../../main";
