@@ -89,24 +89,40 @@ jobs:
       - name: Prepare Commit Message
         id: prepare
         if: steps.check_version.outputs.should_release == 'true'
+        env:
+          TRANSLATE_API: ${{ vars.TRANSLATE_API }}
+          TRANSLATE_MODEL: ${{ vars.TRANSLATE_MODEL }}
+          TRANSLATE_TOKEN: ${{ secrets.TRANSLATE_TOKEN }}
         run: |
-          # 获取提交文本信息
-          msg=$(git log -1 --pretty=%B)
+          set -euo pipefail
 
-          # 设置 Python 进行翻译
-          pip install deep-translator > /dev/null 2>&1 || true
+          # 获取提交文本信息 / Get commit message
+          export COMMIT_MSG="$(git log -1 --pretty=%B)"
 
-          # 运行翻译脚本
-          export COMMIT_MSG="$msg"
-
-          echo "commit_msg<<EOF" >> $GITHUB_OUTPUT
-          if [ -f "scripts/translate_commit.py" ]; then
-              python3 scripts/translate_commit.py >> $GITHUB_OUTPUT
-          else
-              echo "未找到翻译脚本，使用原始消息"
-              echo "$msg" >> $GITHUB_OUTPUT
+          if [ ! -f "scripts/translate_commit.mjs" ]; then
+            echo "::error title=Release 翻译失败::未找到翻译脚本 scripts/translate_commit.mjs"
+            exit 1
           fi
-          echo "EOF" >> $GITHUB_OUTPUT
+
+          OUT_FILE="$(mktemp)"
+          trap 'rm -f "$OUT_FILE"' EXIT
+
+          # 执行大模型翻译脚本（失败时直接非零退出并中断发布）
+          # Run LLM translation script (exits non-zero on failure to abort release)
+          node scripts/translate_commit.mjs > "$OUT_FILE"
+
+          if [ ! -s "$OUT_FILE" ]; then
+            echo "::error title=Release 翻译失败::翻译脚本输出为空，中断发布"
+            exit 1
+          fi
+
+          EOF_MARKER="COMMIT_MSG_EOF_$(date +%s%N)"
+          {
+            echo "commit_msg<<${EOF_MARKER}"
+            cat "$OUT_FILE"
+            echo ""
+            echo "${EOF_MARKER}"
+          } >> "$GITHUB_OUTPUT"
       - name: Build
         id: build
         # 只有在 check_version 步骤输出 should_release 为 true 时才执行

@@ -1,3 +1,4 @@
+import { blockAliasedRemoteMutation } from "./remote_path_guard";
 import { TFile, TAbstractFile, normalizePath, Platform } from "obsidian";
 
 import { ReceiveFileSyncUpdateMessage, FileUploadMessage, FileSyncChunkDownloadMessage, FileDownloadSession, ReceiveMtimeMessage, ReceivePathMessage, SyncEndData } from "../utils/types";
@@ -56,6 +57,166 @@ function assertDownloadCommittable(plugin: FastSync, session: FileDownloadSessio
 // 下载内存缓冲控制 (20MB 阈值防止 OOM)
 let currentDownloadBufferBytes = 0
 const MAX_DOWNLOAD_BUFFER_BYTES = 20 * 1024 * 1024
+
+// 大文件落盘：Obsidian 移动端的 writeBinary 对 ≥5 MiB 的数据会先把目标文件清空，再以 1 MiB 为单位逐段追加。
+// 若 App 在写入中途被系统杀掉（看门狗 / 内存压力），目标路径上只留下前 N MiB 的残缺文件，下次启动时扫描
+// 会把它当成本地修改上传，覆盖服务端的完整版本。因此：
+// 1) 超过阈值的下载按分片逐段追加写入（不再把整个文件拼进一个内存缓冲）；
+// 2) 写入前记录一个持久化的“提交中”标记，写完并校验大小后才清除；
+// 3) 标记残留（说明上次写入被打断）时，该路径不上传、不作为本地删除上报，同步结束后重新下载。
+// Large-file commits. On mobile, Obsidian's writeBinary for data >= 5 MiB first truncates the target and
+// then appends 1 MiB pieces. If the app is killed mid-write (watchdog / memory pressure) the target path is
+// left holding only the first N MiB, and the next startup scan uploads that truncated file as a local change,
+// overwriting the complete version on the server. So:
+// 1) downloads above the threshold are written chunk by chunk with appendBinary (no whole-file buffer);
+// 2) a persisted "commit in progress" marker is set before writing and cleared only after the size checks out;
+// 3) a leftover marker (an interrupted write) keeps the path from being uploaded or reported as a local
+//    deletion, and the file is downloaded again once the sync round finishes.
+export const STREAM_COMMIT_MIN_BYTES = 5 * 1024 * 1024
+const MAX_DOWNLOAD_RECOVERY_ATTEMPTS = 3
+// 重试计数冷却期（1 天），过期后允许再次尝试恢复下载 / Cooldown before recovery attempts expire (1 day)
+export const DOWNLOAD_RECOVERY_COOLDOWN_MS = 24 * 60 * 60 * 1000
+
+interface DownloadCommitMeta {
+  size: number
+  mtime: number
+  ctime: number
+  contentHash?: string
+  startedAt: number
+  attempts?: number
+  lastAttemptAt?: number
+}
+
+const downloadCommits = new WeakMap<FastSync, Map<string, string>>()
+
+/**
+ * 获取当前插件实例的未完成下载写盘标记 Map（首次调用时从 localStorage 懒加载并缓存在 WeakMap 中）
+ * Get the pending download commit markers Map for this plugin instance (lazy-loaded from localStorage and cached in a WeakMap)
+ */
+const getDownloadCommits = (plugin: FastSync): Map<string, string> => {
+  let commits = downloadCommits.get(plugin)
+  if (!commits) {
+    // 标记存取失败不能影响正常的下载、删除和上传处理 / Marker storage failures must never break normal sync handling
+    try {
+      commits = plugin.localStorageManager.loadPending('pendingDownloadCommits')
+    } catch (e) {
+      dumpError("Failed to load pending download commits", e)
+      commits = new Map<string, string>()
+    }
+    downloadCommits.set(plugin, commits)
+  }
+  return commits
+}
+
+/**
+ * 将内存中未完成下载写盘标记持久化到 localStorage；集合为空时清除对应存储项
+ * Persist in-memory pending download commit markers to localStorage; clear the stored entry when empty
+ */
+const persistDownloadCommits = (plugin: FastSync, commits: Map<string, string>) => {
+  try {
+    if (commits.size > 0) plugin.localStorageManager.savePending('pendingDownloadCommits', commits)
+    else plugin.localStorageManager.clearPending('pendingDownloadCommits')
+  } catch (e) {
+    dumpError("Failed to persist pending download commits", e)
+  }
+}
+
+/**
+ * 读取指定路径的未完成下载写盘元数据，不存在或 JSON 解析失败时返回 null
+ * Read the pending download commit metadata for a path, returning null if absent or invalid JSON
+ */
+const readDownloadCommit = (plugin: FastSync, path: string): DownloadCommitMeta | null => {
+  const raw = getDownloadCommits(plugin).get(normalizePath(path))
+  if (!raw) return null
+  try {
+    return JSON.parse(raw) as DownloadCommitMeta
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 写入或更新指定路径的未完成下载写盘标记，并同步持久化到 localStorage
+ * Set or update the pending download commit marker for a path and persist it to localStorage
+ */
+const markDownloadCommit = (plugin: FastSync, path: string, meta: DownloadCommitMeta) => {
+  const commits = getDownloadCommits(plugin)
+  commits.set(normalizePath(path), JSON.stringify(meta))
+  persistDownloadCommits(plugin, commits)
+}
+
+/**
+ * 清除指定路径的未完成下载写盘标记，并在发生变更时同步持久化
+ * Remove the pending download commit marker for a path and persist the change if removed
+ */
+export const clearDownloadCommit = (plugin: FastSync, path: string) => {
+  const commits = getDownloadCommits(plugin)
+  if (commits.delete(normalizePath(path))) persistDownloadCommits(plugin, commits)
+}
+
+/**
+ * 将未完成下载写盘标记从旧路径迁移到新路径，可选合并更新元数据并持久化；旧路径无标记时返回 false
+ * Move a pending download commit marker from oldPath to newPath, optionally merging metadata updates and persisting; returns false if oldPath is not marked
+ */
+const moveDownloadCommit = (
+  plugin: FastSync,
+  oldPath: string,
+  newPath: string,
+  patch?: Partial<DownloadCommitMeta>,
+): boolean => {
+  const normalizedOld = normalizePath(oldPath)
+  const normalizedNew = normalizePath(newPath)
+  const meta = readDownloadCommit(plugin, normalizedOld)
+  if (!meta) return false
+  const commits = getDownloadCommits(plugin)
+  commits.delete(normalizedOld)
+  commits.set(normalizedNew, JSON.stringify({ ...meta, ...patch }))
+  persistDownloadCommits(plugin, commits)
+  return true
+}
+
+/**
+ * 重置所有未完成下载写盘标记的重试计数与冷却时间，但保留标记本身以继续防止残缺文件上传
+ * Reset recovery attempt counts and cooldown timestamps while keeping all markers to protect against uploading truncated files
+ */
+export const resetDownloadCommitAttempts = (plugin: FastSync): void => {
+  const commits = getDownloadCommits(plugin)
+  if (commits.size === 0) return
+  let changed = false
+  for (const [path, raw] of Array.from(commits.entries())) {
+    try {
+      const meta = JSON.parse(raw) as DownloadCommitMeta
+      if (meta.attempts !== undefined || meta.lastAttemptAt !== undefined) {
+        delete meta.attempts
+        delete meta.lastAttemptAt
+        commits.set(path, JSON.stringify(meta))
+        changed = true
+      }
+    } catch {
+      // 跳过损坏的记录，交给 recoverInterruptedDownloads 清理 / Skip malformed entry; recovery will clear it
+    }
+  }
+  if (changed) persistDownloadCommits(plugin, commits)
+}
+
+/**
+ * 清空当前插件实例的全部未完成下载写盘标记（同步清空内存 WeakMap 与 localStorage）
+ * Clear all pending download commit markers for this plugin instance (both WeakMap and localStorage)
+ */
+export const clearAllDownloadCommits = (plugin: FastSync): void => {
+  const commits = getDownloadCommits(plugin)
+  if (commits.size === 0) return
+  commits.clear()
+  persistDownloadCommits(plugin, commits)
+}
+
+/**
+ * 该路径上次下载写盘是否被打断（本地文件可能残缺）
+ * Whether the last download write to this path was interrupted (the local file may be truncated)
+ */
+export const hasPendingDownloadCommit = (plugin: FastSync, path: string): boolean => {
+  return getDownloadCommits(plugin).has(normalizePath(path))
+}
 
 // 上传中的文件追踪，用于删除时取消上传
 const activeUploadsMap = new Map<string, { cancelled: boolean }>()
@@ -253,9 +414,15 @@ export const fileModify = async function (file: TAbstractFile, plugin: FastSync,
   if (file.path.endsWith(".md")) return
   if (eventEnter && plugin.isIgnoredFile(file.path)) return
   if (isPathExcluded(file.path, plugin)) return
+  // 上次下载写盘被打断，本地文件可能残缺：不上传，等重新下载覆盖
+  // The last download write was interrupted and the local file may be truncated: don't upload it
+  if (hasPendingDownloadCommit(plugin, file.path)) {
+    dump(`Skip file modify: previous download write was interrupted: ${file.path}`)
+    return
+  }
 
   if (isLargeBinarySyncRisk(file.stat.size, plugin)) {
-    dump(`Skip file modify for large attachment (${describeBinarySyncLimit()} limit): ${file.path}`, file.stat.size)
+    dump(`Skip file modify for large attachment (${describeBinarySyncLimit(plugin)} limit): ${file.path}`, file.stat.size)
     notifyLargeFileSkipped(plugin, file.path, file.stat.size, `Fast Note Sync skipped large file: ${file.path}`)
     return
   }
@@ -322,6 +489,9 @@ export const fileDelete = async function (file: TAbstractFile, plugin: FastSync,
     dump(`File delete intercepted: ${file.path}`)
     return
   }
+  // 用户删掉了一个上次没写完的文件：删除照常同步，标记不再需要
+  // The user deleted a file whose last download write was interrupted: sync the delete, drop the marker
+  clearDownloadCommit(plugin, file.path)
 
   await plugin.lockManager.withLock(file.path, async () => {
     // 如果该文件正在上传或在队列中，则标记为取消，且不再发送服务端删除消息
@@ -420,7 +590,8 @@ export const fileRename = async function (file: TAbstractFile, oldfile: string, 
   // 跨排除边界重命名处理
   if (newExcluded && !oldExcluded) {
     // Moving from normal folder to excluded folder: delete old path on server
-    // 从正常文件夹移至排除文件夹：删除服务端旧路径
+    // 从正常文件夹移至排除文件夹：删除服务端旧路径，并清除旧中断标记
+    clearDownloadCommit(plugin, oldfile)
     void fileDeleteByPath(oldfile, plugin)
     return
   }
@@ -456,17 +627,24 @@ export const fileRename = async function (file: TAbstractFile, oldfile: string, 
         void fileModify(file, plugin)
         dump(`Upload cancelled due to file rename: ${oldfile}`);
       } else {
-
-        let contentHash = plugin.fileHashManager.getPathHash(oldfile)
-        if (contentHash == null) {
-          // 尝试新路径哈希缓存 (Try new path cache)
-          contentHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
+        // 若旧路径有未完成下载写盘标记，迁移到新路径并跳过对残缺文件计算哈希
+        // Move any pending download commit marker to the new path and skip hashing the truncated file
+        const movedPendingCommit = moveDownloadCommit(plugin, oldfile, file.path)
+        let contentHash: string | null = null
+        if (movedPendingCommit) {
+          contentHash = ""
+        } else {
+          contentHash = plugin.fileHashManager.getPathHash(oldfile)
           if (contentHash == null) {
-            if (isLargeBinarySyncRisk(file.stat.size, plugin)) {
-              dump(`Skip rename hash for large attachment (${describeBinarySyncLimit()} limit): ${file.path}`, file.stat.size)
-              return
+            // 尝试新路径哈希缓存 (Try new path cache)
+            contentHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
+            if (contentHash == null) {
+              if (isLargeBinarySyncRisk(file.stat.size, plugin)) {
+                dump(`Skip rename hash for large attachment (${describeBinarySyncLimit(plugin)} limit): ${file.path}`, file.stat.size)
+                return
+              }
+              contentHash = await hashFileAsync(plugin.app, file.path)
             }
-            contentHash = await hashFileAsync(plugin.app, file.path)
           }
         }
 
@@ -515,7 +693,7 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
     return
   }
   if (isLargeBinarySyncRisk(file.stat.size, plugin)) {
-    dump(`Skip file upload for large attachment (${describeBinarySyncLimit()} limit): ${data.path}`, file.stat.size)
+    dump(`Skip file upload for large attachment (${describeBinarySyncLimit(plugin)} limit): ${data.path}`, file.stat.size)
     notifyLargeFileSkipped(plugin, data.path, file.stat.size, `Fast Note Sync skipped large file upload: ${data.path}`)
     plugin.recordSyncCompleted('file', data.pageIndex)
     return
@@ -769,6 +947,29 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
 }
 
 /**
+ * Notes (.md) travel on the note channel, and the outbound attachment handlers already skip them
+ * (fileModify, fileDelete, fileDeleteByPath, fileRename). Inbound attachment messages must skip
+ * them as well: the server can hold an attachment record whose path equals a note's path, and
+ * applying its delete, rename, update or mtime message here deleted, overwrote or renamed the note
+ * on every device. Returns true when the message was skipped and its page has been accounted for.
+ *
+ * 笔记 (.md) 走笔记通道，发送端的附件处理已跳过 .md；接收端的附件消息同样须跳过 .md，
+ * 否则服务端一条与笔记同路径的附件记录（删除、改名、更新、mtime）会在所有设备上删除、覆盖或改名该笔记。
+ */
+const skipNotePathAttachmentMessage = (plugin: FastSync, action: string, paths: string[], pageIndex?: number): boolean => {
+  const notePath = paths.find(path => normalizePath(path).endsWith(".md"))
+  if (notePath === undefined) return false
+  dump(`Skip attachment ${action} for a note path: ${notePath}`)
+  SyncLogManager.getInstance().addLog(
+    "receive", `${action}NotePathSkipped`,
+    "Attachment message for a note (.md) path ignored; notes are synced on the note channel.",
+    "error", notePath,
+  )
+  plugin.recordSyncCompleted('file', pageIndex)
+  return true
+}
+
+/**
  * 接收服务端文件更新通知 (FileSyncUpdate)
  */
 export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdateMessage, plugin: FastSync) {
@@ -781,15 +982,16 @@ export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdate
     plugin.recordSyncCompleted('file', data.pageIndex);
     return
   }
+  if (skipNotePathAttachmentMessage(plugin, "FileUpdate", [data.path], data.pageIndex)) return
   if (isLargeBinarySyncRisk(data.size, plugin)) {
-    dump(`Skip file download for large attachment (${describeBinarySyncLimit()} limit): ${data.path}`, data.size)
+    dump(`Skip file download for large attachment (${describeBinarySyncLimit(plugin)} limit): ${data.path}`, data.size)
     notifyLargeFileSkipped(plugin, data.path, data.size, `Fast Note Sync skipped large file download: ${data.path}`)
     plugin.recordSyncCompleted('file', data.pageIndex);
     return
   }
 
-  // 如果开启了云预览，且是初始化同步阶段，由于云预览可以按需加载，跳过所有附件下载
-  if (plugin.localStorageManager.getMetadata("isInitSync") && plugin.settings.cloudPreviewEnabled) {
+  // 按需预览从首次同步起生效，不能依赖首次同步已经成功完成。
+  if (plugin.settings.cloudPreviewEnabled) {
     if (plugin.settings.cloudPreviewTypeRestricted) {
       // 开启了类型限制：仅跳过受限类型 (图片、视频、音频、PDF)
       const ext = data.path.substring(data.path.lastIndexOf(".")).toLowerCase();
@@ -811,6 +1013,13 @@ export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdate
   await plugin.concurrencyLimiter.waitForSlot(slotKey, false, -10) // 优先级设为 -10，延后处理下载
 
   try {
+    // 等待并发槽位时用户可能开启云预览，旧排队任务也必须遵守当前设置。
+    if (plugin.settings.cloudPreviewEnabled && (!plugin.settings.cloudPreviewTypeRestricted ||
+      FileCloudPreview.isRestrictedType(data.path.substring(data.path.lastIndexOf(".")).toLowerCase()))) {
+      plugin.concurrencyLimiter.releaseSlot(slotKey);
+      plugin.recordSyncCompleted('file', data.pageIndex);
+      return;
+    }
     // 下载内存缓冲控制：如果当前内存中待写盘的分块过多，由于下载是异步触发的，此处等待
     while (currentDownloadBufferBytes > MAX_DOWNLOAD_BUFFER_BYTES) {
       await sleep(200);
@@ -848,6 +1057,39 @@ export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdate
   }
 }
 
+// 编码变体删除前的服务端规范路径查询超时时间（毫秒） / Timeout (ms) for canonical path lookup before a variant delete
+const VARIANT_DELETE_LOOKUP_TIMEOUT_MS = 5000
+
+/**
+ * 服务端可能同时存有同一文件名的 NFC 与 NFD 两条记录（例如 macOS/iOS 上传过 NFD 路径）。本地路径统一是 NFC，
+ * 删除其中 NFD 那条时，消息路径会被规范化到本地这一个文件上，把仍在服务端存在的 NFC 版本的本地文件删掉。
+ * 删除消息的路径不是规范形式时，先查服务端是否还有规范路径的记录：还有就保留本地文件。
+ * The server may hold both an NFC and an NFD record for the same name (e.g. an NFD path uploaded from
+ * macOS/iOS). Local paths are always NFC, so deleting the NFD record normalizes onto the one local file and
+ * removes the local copy of the NFC record that still exists. When the delete path is not in canonical form,
+ * ask the server whether the canonical path still has a record; if so, keep the file.
+ */
+const keepFileForVariantDelete = async (plugin: FastSync, rawPath: string, normalizedPath: string): Promise<boolean> => {
+  if (rawPath === normalizedPath || rawPath.normalize("NFC") === rawPath) return false
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined
+  const timeoutId = controller
+    ? window.setTimeout(() => controller.abort(), VARIANT_DELETE_LOOKUP_TIMEOUT_MS)
+    : undefined
+  try {
+    const info = await new HttpApiService(plugin).getFileInfo(normalizedPath, controller?.signal)
+    if (!info || !info.path || info.isRecycle) return false
+    SyncLogManager.getInstance().addLog('receive', 'FileDeleteVariantSkipped', 'Remote delete was for a differently encoded duplicate (NFD/NFC); the canonical file still exists on the server, so the local file is kept', 'success', normalizedPath)
+    return true
+  } catch (e) {
+    // 查不到（记录不存在或请求失败）就按原来的方式删除，否则别处删掉的文件会被重新上传
+    // If the lookup fails (no record, or the request failed), delete as before; otherwise files deleted elsewhere would be re-uploaded
+    dump(`Canonical record not found before variant delete, deleting as before: ${normalizedPath}`, e)
+    return false
+  } finally {
+    if (timeoutId !== undefined) window.clearTimeout(timeoutId)
+  }
+}
+
 /**
  * 接收服务端文件删除通知
  */
@@ -859,27 +1101,40 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
     return
   }
 
-  if (plugin.localStorageManager.getMetadata("isInitSync") && plugin.settings.cloudPreviewEnabled) {
-    if (plugin.settings.cloudPreviewTypeRestricted) {
-      const ext = data.path.substring(data.path.lastIndexOf(".")).toLowerCase();
-      if (FileCloudPreview.isRestrictedType(ext)) {
-        dump(`Cloud Preview: Skipping restricted file delete: ${data.path}`);
-        plugin.recordSyncCompleted('file', data.pageIndex);
-        return;
-      }
-    } else {
-      dump(`Cloud Preview: Skipping all file deletes: ${data.path}`);
-      plugin.recordSyncCompleted('file', data.pageIndex);
-      return;
-    }
-  }
+  if (skipNotePathAttachmentMessage(plugin, "FileDelete", [data.path], data.pageIndex)) return
+
+  // 云预览仅阻止附件下载；服务端删除仍需同步删除本地副本，否则已删附件会残留在本地并在后续对账时被重新上传。
+  // Cloud preview only avoids downloading attachments. A server deletion must still remove a
+  // local copy; skipping it left deleted attachments on the device to be uploaded again.
 
   dump(`Receive file delete: `, data.path)
   const normalizedPath = normalizePath(data.path)
 
+  // 删除路径为非规范编码变体且本地存在文件或未完成下载标记时，先在锁外查服务端规范路径是否仍存在：
+  // 既避免持锁做网络请求阻塞同路径操作，也防止在确认跳过删除前误清 pendingDownloadCommits 保护标记。
+  // When the delete path is a non-canonical encoding variant and a local file or pending download commit
+  // exists, check the canonical path outside the lock first: avoids holding the path lock across network
+  // I/O and prevents clearing pendingDownloadCommits before deciding to skip the delete.
+  const hasLocalOrPending =
+    plugin.app.vault.getFileByPath(normalizedPath) instanceof TFile ||
+    hasPendingDownloadCommit(plugin, normalizedPath)
+  if (hasLocalOrPending && await keepFileForVariantDelete(plugin, data.path, normalizedPath)) {
+    // 推进同步游标，避免实时推送场景下下次增量同步重复拉取同一条 NFD 删除消息
+    // Advance lastFileSyncTime so realtime pushes don't replay the same NFD delete on the next incremental sync
+    if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
+      plugin.localStorageManager.setMetadata("lastFileSyncTime", data.lastTime)
+    }
+    plugin.recordSyncCompleted('file', data.pageIndex)
+    return
+  }
+
   await plugin.lockManager.withLock(normalizedPath, async () => {
     const file = plugin.app.vault.getFileByPath(normalizedPath)
     if (file instanceof TFile) {
+      if (blockAliasedRemoteMutation(plugin, file, data.path, "FileDelete")) return
+      // 服务端已删除该路径，不必再为它重新下载
+      // The server deleted this path; no need to download it again
+      clearDownloadCommit(plugin, normalizedPath)
       plugin.addIgnoredFile(normalizedPath)
       // 记录待删除路径
       plugin.lastSyncPathDeleted.add(normalizedPath)
@@ -899,6 +1154,10 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
           plugin.lastSyncPathDeleted.delete(normalizedPath)
         }, 500);
       }
+    } else {
+      // 本地无文件但可能残留未完成下载标记，服务端已删除该路径时清理标记
+      // No local file, but a pending download commit marker may remain; clear it since server deleted the path
+      clearDownloadCommit(plugin, normalizedPath)
     }
   }, { maxRetries: 5, retryInterval: 100 }).catch(e => {
     dumpError(`[FastSync] Failed to receiveFileSyncDelete: ${normalizedPath}`, e);
@@ -920,20 +1179,11 @@ export const receiveFileSyncMtime = async function (data: ReceiveMtimeMessage, p
     return
   }
 
-  if (plugin.localStorageManager.getMetadata("isInitSync") && plugin.settings.cloudPreviewEnabled) {
-    if (plugin.settings.cloudPreviewTypeRestricted) {
-      const ext = data.path.substring(data.path.lastIndexOf(".")).toLowerCase();
-      if (FileCloudPreview.isRestrictedType(ext)) {
-        dump(`Cloud Preview: Skipping restricted file mtime update: ${data.path}`);
-        plugin.recordSyncCompleted('file', data.pageIndex);
-        return;
-      }
-    } else {
-      dump(`Cloud Preview: Skipping all file mtime updates: ${data.path}`);
-      plugin.recordSyncCompleted('file', data.pageIndex);
-      return;
-    }
-  }
+  if (skipNotePathAttachmentMessage(plugin, "FileMtime", [data.path], data.pageIndex)) return
+
+  // 云预览不跳过 mtime 更新：该处理器仅操作本地已存在的文件，跳过会导致本地时间戳陈旧并在每轮同步中被反复校验。
+  // Cloud preview does not skip mtime updates: the handler only touches files that already
+  // exist locally, and skipping left their mtime stale so every round re-checked them.
 
   dump(`Receive file sync mtime: `, data.path, data.mtime)
   const normalizedPath = normalizePath(data.path)
@@ -941,8 +1191,13 @@ export const receiveFileSyncMtime = async function (data: ReceiveMtimeMessage, p
   await plugin.lockManager.withLock(normalizedPath, async () => {
     const file = plugin.app.vault.getFileByPath(normalizedPath)
     if (file) {
-      if (isLargeBinarySyncRisk(file.stat.size, plugin)) {
-        dump(`Skip binary mtime rewrite for large attachment (${describeBinarySyncLimit()} limit): ${normalizedPath}`, file.stat.size)
+      // 手机端改 mtime 只能整份重写；≥5 MiB 时 Obsidian 会先清空文件再分段追加，中途被杀会留下残缺文件，
+      // 还会白白写入整个文件。只记录同步状态，不重写。
+      // On mobile, setting mtime means rewriting the whole file; for >= 5 MiB Obsidian truncates first and
+      // then appends, so being killed mid-way leaves a truncated file, and the full file is written for
+      // nothing. Only record the sync state instead of rewriting.
+      if (isLargeBinarySyncRisk(file.stat.size, plugin) || (Platform.isMobile && file.stat.size >= STREAM_COMMIT_MIN_BYTES)) {
+        dump(`Skip binary mtime rewrite for large attachment: ${normalizedPath}`, file.stat.size)
         plugin.lastSyncMtime.set(data.path, data.mtime)
         if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
           plugin.localStorageManager.setMetadata("lastFileSyncTime", data.lastTime)
@@ -1238,14 +1493,23 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
   if (plugin.settings.syncEnabled == false) return
 
     if (isPathExcluded(data.path, plugin) || isPathExcluded(data.oldPath, plugin)) {
+    clearDownloadCommit(plugin, data.oldPath)
     plugin.recordSyncCompleted('file', data.pageIndex);
     return
   }
+
+  if (skipNotePathAttachmentMessage(plugin, "FileRename", [data.oldPath, data.path], data.pageIndex)) return
 
   dump(`Receive file rename:`, data.oldPath, "->", data.path)
 
   const normalizedOldPath = normalizePath(data.oldPath)
   const normalizedNewPath = normalizePath(data.path)
+  const commitPatch: Partial<DownloadCommitMeta> = {
+    ...(data.size !== undefined && { size: data.size }),
+    ...(data.mtime !== undefined && { mtime: data.mtime }),
+    ...(data.ctime !== undefined && { ctime: data.ctime }),
+    ...(data.contentHash && { contentHash: data.contentHash }),
+  }
 
   // Check if there is an active file download session for this old path
   // 检查本地是否存在该旧路径的活跃下载会话
@@ -1259,6 +1523,8 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
 
   if (downloadingSession) {
     dump(`Redirecting active file download session: ${downloadingSession.path} -> ${data.path}`)
+    // 重定向活跃下载会话时同步迁移旧路径上的中断标记 / Move any pending marker alongside the redirected session
+    moveDownloadCommit(plugin, normalizedOldPath, normalizedNewPath, commitPatch)
     downloadingSession.path = data.path
     if (data.contentHash) {
       downloadingSession.contentHash = data.contentHash
@@ -1272,6 +1538,8 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
   await plugin.lockManager.withLock(normalizedNewPath, async () => {
     const file = plugin.app.vault.getFileByPath(normalizedOldPath)
     if (file instanceof TFile) {
+      if (blockAliasedRemoteMutation(plugin, file, data.oldPath, "FileRename")) return
+      if (blockAliasedRemoteMutation(plugin, plugin.app.vault.getFileByPath(normalizedNewPath), data.path, "FileRename")) return
       plugin.addIgnoredFile(normalizedNewPath)
       plugin.addIgnoredFile(normalizedOldPath)
 
@@ -1280,17 +1548,25 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
 
       try {
         const targetFile = plugin.app.vault.getFileByPath(normalizedNewPath)
-        if (targetFile) {
+        if (targetFile && targetFile !== file) {
           await vaultDelete(plugin.app.vault, targetFile)
         }
 
         await plugin.app.vault.rename(file, normalizedNewPath)
+        // 旧路径若有未完成下载写盘标记，迁移到新路径；否则说明是完整文件覆盖新路径，清除新路径上残留的旧标记
+        // Move any pending commit marker from the old path; otherwise clear any stale marker on the overwritten target path
+        const hadPendingOld = moveDownloadCommit(plugin, normalizedOldPath, normalizedNewPath, commitPatch)
+        if (!hadPendingOld) {
+          clearDownloadCommit(plugin, normalizedNewPath)
+        }
 
         if (data.mtime) {
           const renamedFile = plugin.app.vault.getFileByPath(normalizedNewPath)
           if (renamedFile instanceof TFile) {
-            if (isLargeBinarySyncRisk(renamedFile.stat.size, plugin)) {
-              dump(`Skip renamed binary mtime rewrite for large attachment (${describeBinarySyncLimit()} limit): ${normalizedNewPath}`, renamedFile.stat.size)
+            // 手机端改 mtime 只能整份重写；≥5 MiB 时 Obsidian 会先清空文件再分段追加，中途被杀会留下残缺文件，只保留本地 mtime，不重写。
+            // On mobile, setting mtime rewrites the whole file; for >= 5 MiB Obsidian truncates first and then appends, so skip rewriting to avoid truncation on kill.
+            if (isLargeBinarySyncRisk(renamedFile.stat.size, plugin) || (Platform.isMobile && renamedFile.stat.size >= STREAM_COMMIT_MIN_BYTES)) {
+              dump(`Skip renamed binary mtime rewrite for large attachment: ${normalizedNewPath}`, renamedFile.stat.size)
             } else {
               const content = await plugin.app.vault.readBinary(renamedFile)
               await plugin.app.vault.modifyBinary(renamedFile, content, { ...((data.ctime ?? 0) > 0 && { ctime: data.ctime }), ...((data.mtime ?? 0) > 0 && { mtime: data.mtime }) })
@@ -1299,8 +1575,12 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
         }
 
         plugin.fileHashManager.removeFileHash(data.oldPath)
-        const renamedFile = plugin.app.vault.getFileByPath(normalizedNewPath)
-        plugin.fileHashManager.setFileHash(data.path, data.contentHash || "", renamedFile instanceof TFile ? renamedFile.stat.mtime : 0, renamedFile instanceof TFile ? renamedFile.stat.size : 0)
+        // 旧路径存在中断标记时，不将服务端完整文件哈希误绑到残缺本地文件上，等待恢复下载完成后更新
+        // Do not bind the server's complete hash to a possibly truncated file; recovery will update it
+        if (!hadPendingOld) {
+          const renamedFile = plugin.app.vault.getFileByPath(normalizedNewPath)
+          plugin.fileHashManager.setFileHash(data.path, data.contentHash || "", renamedFile instanceof TFile ? renamedFile.stat.mtime : 0, renamedFile instanceof TFile ? renamedFile.stat.size : 0)
+        }
 
         // 更新同步时间
         if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
@@ -1320,13 +1600,15 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
         const sizeMatch = data.size === undefined || targetFile.stat.size === data.size
         if (sizeMatch) {
           if (isLargeBinarySyncRisk(targetFile.stat.size, plugin)) {
-            dump(`Skip rename target hash for large attachment (${describeBinarySyncLimit()} limit): ${data.path}`, targetFile.stat.size)
+            dump(`Skip rename target hash for large attachment (${describeBinarySyncLimit(plugin)} limit): ${data.path}`, targetFile.stat.size)
             plugin.recordSyncCompleted('file', data.pageIndex)
             return
           }
           const localContentHash = await hashFileAsync(plugin.app, targetFile.path)
           if (localContentHash === data.contentHash) {
             dump(`Target attachment already exists and matches hash, skipping rename: ${data.path}`)
+            clearDownloadCommit(plugin, normalizedOldPath)
+            clearDownloadCommit(plugin, normalizedNewPath)
             plugin.fileHashManager.setFileHash(data.path, data.contentHash, targetFile.stat.mtime, targetFile.stat.size)
             plugin.recordSyncCompleted('file', data.pageIndex)
             return
@@ -1335,6 +1617,7 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
       }
 
       dump(`Local attachment not found for rename, requesting RePush: ${data.oldPath} -> ${data.path}`)
+      clearDownloadCommit(plugin, normalizedOldPath)
       const rePushData = {
         vault: plugin.settings.vault,
         path: data.path,
@@ -1360,72 +1643,141 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
 /**
  * 完成文件下载
  */
+const readDownloadChunk = async (plugin: FastSync, session: FileDownloadSession, index: number): Promise<ArrayBuffer | undefined> => {
+  if (session.tempDir) {
+    const chunkPath = normalizePath(`${session.tempDir}/${index}.bin`)
+    if (await plugin.app.vault.adapter.exists(chunkPath)) {
+      return await plugin.app.vault.adapter.readBinary(chunkPath)
+    }
+    return undefined
+  }
+  return session.chunks?.get(index)
+}
+
+// 在动目标文件之前确认所有分片都在且总大小正确，避免用不完整的下载覆盖本地文件
+// Confirm every chunk is present and the total size matches before touching the target file,
+// so an incomplete download never overwrites the local file.
+const checkDownloadChunks = async (plugin: FastSync, session: FileDownloadSession): Promise<string | null> => {
+  let total = 0
+  for (let i = 0; i < session.totalChunks; i++) {
+    let size: number | undefined
+    if (session.tempDir) {
+      const stat = await plugin.app.vault.adapter.stat(normalizePath(`${session.tempDir}/${i}.bin`))
+      size = stat?.type === "file" ? stat.size : undefined
+    } else {
+      size = session.chunks?.get(i)?.byteLength
+    }
+    if (size === undefined) return `Missing downloaded chunk ${i}`
+    total += size
+  }
+  if (total !== session.size) return `Downloaded file size mismatch: got ${total}, expected ${session.size}`
+  return null
+}
+
+const ensureParentFolder = async (plugin: FastSync, normalizedPath: string) => {
+  const folder = normalizedPath.split("/").slice(0, -1).join("/")
+  if (folder == "") return
+  if (plugin.app.vault.getFolderByPath(folder) != null) return
+  try {
+    await plugin.app.vault.createFolder(folder)
+  } catch (e) {
+    // 并发竞争时只有一个调用成功，另一方忽略"已存在"错误
+    // In concurrent race only one call succeeds; ignore "already exists" error
+    if (!plugin.app.vault.getFolderByPath(folder)) throw e
+  }
+}
+
 const handleFileChunkDownloadComplete = async function (session: FileDownloadSession, plugin: FastSync) {
   const slotKey = session.initialSlotKey || `download_${session.path}`;
+  const normalizedPath = normalizePath(session.path)
+  const commit = { marked: false }
   try {
     if (isLargeBinarySyncRisk(session.size, plugin)) {
-      dump(`Skip assembling large downloaded attachment (${describeBinarySyncLimit()} limit): ${session.path}`, session.size)
+      dump(`Skip assembling large downloaded attachment (${describeBinarySyncLimit(plugin)} limit): ${session.path}`, session.size)
       await cleanupFileDownloadSession(plugin, session)
       return
     }
-    // 逐片读入后立即写入目标缓冲区并释放分片引用，避免 chunks 数组与整份 buffer 同时驻留内存 (2x 峰值)
-    // Write each chunk into the target buffer as it is read, then drop the reference immediately,
-    // instead of accumulating a chunks array alongside the full assembled buffer (avoids the 2x peak).
-    const completeFile = new Uint8Array(session.size)
-    let offset = 0
-    for (let i = 0; i < session.totalChunks; i++) {
-      let chunk: ArrayBuffer | undefined;
-      if (session.tempDir) {
-        const chunkPath = normalizePath(`${session.tempDir}/${i}.bin`)
-        if (await plugin.app.vault.adapter.exists(chunkPath)) {
-          chunk = await plugin.app.vault.adapter.readBinary(chunkPath)
-        }
-      } else {
-        chunk = session.chunks?.get(i)
-      }
 
-      if (!chunk) {
-        await failFileDownloadSession(plugin, session, `Missing downloaded chunk ${i}`, false)
-        return
-      }
-      if (offset + chunk.byteLength > completeFile.byteLength) {
-        await failFileDownloadSession(plugin, session, `Downloaded file size mismatch: exceeds expected ${session.size}`, false)
-        return
-      }
-      completeFile.set(new Uint8Array(chunk), offset)
-      offset += chunk.byteLength
-    }
-
-    if (offset !== session.size) {
-      await failFileDownloadSession(plugin, session, `Downloaded file size mismatch: got ${offset}, expected ${session.size}`, false)
+    const chunkError = await checkDownloadChunks(plugin, session)
+    if (chunkError) {
+      await failFileDownloadSession(plugin, session, chunkError, false)
       return
     }
 
-    const normalizedPath = normalizePath(session.path)
+    // 大文件逐片追加写入，峰值内存只有一个分片；小文件或不支持 appendBinary 的旧版 Obsidian 仍整份写入
+    // Large files are appended chunk by chunk (peak memory: one chunk); small files, and Obsidian
+    // versions without appendBinary (< 1.12.3), are still written in one piece.
+    // appendBinary 自 Obsidian 1.12.3 起才有；minAppVersion 更低，所以按能力检测 / appendBinary exists since Obsidian 1.12.3, below minAppVersion, so detect it
+    const vault = plugin.app.vault as unknown as { appendBinary?: (file: TFile, data: ArrayBuffer, options?: { ctime?: number; mtime?: number }) => Promise<void> }
+    const streamCommit = session.totalChunks > 1 && session.size >= STREAM_COMMIT_MIN_BYTES && typeof vault.appendBinary === "function"
+
+    let completeFile: Uint8Array | null = null
+    if (!streamCommit) {
+      // 逐片读入后立即写入目标缓冲区并释放分片引用，避免 chunks 数组与整份 buffer 同时驻留内存 (2x 峰值)
+      // Write each chunk into the target buffer as it is read, then drop the reference immediately,
+      // instead of accumulating a chunks array alongside the full assembled buffer (avoids the 2x peak).
+      completeFile = new Uint8Array(session.size)
+      let offset = 0
+      for (let i = 0; i < session.totalChunks; i++) {
+        const chunk = await readDownloadChunk(plugin, session, i)
+        if (!chunk) {
+          await failFileDownloadSession(plugin, session, `Missing downloaded chunk ${i}`, false)
+          return
+        }
+        if (offset + chunk.byteLength > completeFile.byteLength) {
+          await failFileDownloadSession(plugin, session, `Downloaded file size mismatch: exceeds expected ${session.size}`, false)
+          return
+        }
+        completeFile.set(new Uint8Array(chunk), offset)
+        offset += chunk.byteLength
+      }
+
+      if (offset !== session.size) {
+        await failFileDownloadSession(plugin, session, `Downloaded file size mismatch: got ${offset}, expected ${session.size}`, false)
+        return
+      }
+    }
+
     await plugin.lockManager.withLock(normalizedPath, async () => {
       assertDownloadCommittable(plugin, session)
       plugin.addIgnoredFile(normalizedPath)
+      const timeOptions = { ...(session.ctime > 0 && { ctime: session.ctime }), ...(session.mtime > 0 && { mtime: session.mtime }) }
+      markDownloadCommit(plugin, normalizedPath, { size: session.size, mtime: session.mtime, ctime: session.ctime, contentHash: session.contentHash || undefined, startedAt: Date.now() })
+      commit.marked = true
       try {
-        const file = plugin.app.vault.getFileByPath(normalizedPath)
-        if (file) {
-          await plugin.app.vault.modifyBinary(file, completeFile.buffer, { ...(session.ctime > 0 && { ctime: session.ctime }), ...(session.mtime > 0 && { mtime: session.mtime }) })
-        } else {
-          const folder = normalizedPath.split("/").slice(0, -1).join("/")
-          if (folder != "") {
-            const dirExists = plugin.app.vault.getFolderByPath(folder)
-            if (dirExists == null) {
-              try {
-                await plugin.app.vault.createFolder(folder)
-              } catch (e) {
-                // 并发竞争时只有一个调用成功，另一方忽略"已存在"错误
-                // In concurrent race only one call succeeds; ignore "already exists" error
-                if (!plugin.app.vault.getFolderByPath(folder)) throw e
-              }
-            }
+        if (completeFile) {
+          const file = plugin.app.vault.getFileByPath(normalizedPath)
+          if (file) {
+            await plugin.app.vault.modifyBinary(file, completeFile.buffer as ArrayBuffer, timeOptions)
+          } else {
+            await ensureParentFolder(plugin, normalizedPath)
+            // Folder creation yields; a local create or cancellation may have won meanwhile.
+            assertDownloadCommittable(plugin, session)
+            await plugin.app.vault.createBinary(normalizedPath, completeFile.buffer as ArrayBuffer, timeOptions)
           }
-          // Folder creation yields; a local create or cancellation may have won meanwhile.
-          assertDownloadCommittable(plugin, session)
-          await plugin.app.vault.createBinary(normalizedPath, completeFile.buffer, { ...(session.ctime > 0 && { ctime: session.ctime }), ...(session.mtime > 0 && { mtime: session.mtime }) })
+        } else {
+          const first = await readDownloadChunk(plugin, session, 0)
+          if (!first) throw new Error(`Missing downloaded chunk 0`)
+          let file = plugin.app.vault.getFileByPath(normalizedPath)
+          if (file) {
+            await plugin.app.vault.modifyBinary(file, first)
+          } else {
+            await ensureParentFolder(plugin, normalizedPath)
+            // Folder creation yields; a local create or cancellation may have won meanwhile.
+            assertDownloadCommittable(plugin, session)
+            await plugin.app.vault.createBinary(normalizedPath, first)
+            file = plugin.app.vault.getFileByPath(normalizedPath)
+            if (!file) throw new Error(`Created file not found: ${normalizedPath}`)
+          }
+          for (let i = 1; i < session.totalChunks; i++) {
+            const chunk = await readDownloadChunk(plugin, session, i)
+            if (!chunk) throw new Error(`Missing downloaded chunk ${i}`)
+            await vault.appendBinary!(file, chunk, i === session.totalChunks - 1 ? timeOptions : undefined)
+          }
+          const written = await plugin.app.vault.adapter.stat(normalizedPath)
+          if (!written || written.size !== session.size) {
+            throw new Error(`Written file size mismatch: got ${written?.size}, expected ${session.size}`)
+          }
         }
       } finally {
         window.setTimeout(() => {
@@ -1440,7 +1792,7 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
       // 下载完成后自动计算哈希并更新缓存 (如果服务器传了内容哈希就直接使用，否则重新计算以兼容旧版本)
       let contentHash = session.contentHash
       if (!contentHash) {
-        contentHash = await hashArrayBuffer(completeFile.buffer)
+        contentHash = completeFile ? await hashArrayBuffer(completeFile.buffer as ArrayBuffer) : await hashFileAsync(plugin.app, normalizedPath)
         dump(`Download complete: server missing hash, local calculated: ${session.path}`, contentHash)
       } else {
         dump(`Download complete: using server provided hash: ${session.path}`, contentHash)
@@ -1448,6 +1800,8 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
       plugin.fileHashManager.setFileHash(session.path, contentHash, session.mtime, session.size)
       // 记录同步后的 mtime
       plugin.lastSyncMtime.set(session.path, session.mtime)
+      clearDownloadCommit(plugin, normalizedPath)
+      commit.marked = false
       dump(`Download complete and hash updated for: ${session.path}`, contentHash)
     }, { maxRetries: 5, retryInterval: 100 });
 
@@ -1462,6 +1816,10 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
     plugin.recordSyncCompleted('file', session.pageIndex)
   } catch (e) {
     dumpError(`Error completing file download for ${session.path}`, e)
+    // 写盘失败：若目标路径上没有文件，就没有残缺文件需要保护，撤掉标记；否则保留，交给同步结束后的重新下载
+    // Write failed: with no file at the target there is nothing truncated to protect, so drop the marker;
+    // otherwise keep it so the path is downloaded again after the sync round.
+    if (commit.marked && !plugin.app.vault.getFileByPath(normalizedPath)) clearDownloadCommit(plugin, normalizedPath)
     if (!checkAndNotifyCaseConflict(e, session.path, plugin, 'FileDownload')) {
       SyncLogManager.getInstance().addOrUpdateLog({
         id: session.sessionId,
@@ -1479,6 +1837,81 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
   }
 }
 
+/**
+ * 重新下载上次写盘被打断的附件（同步一轮结束后调用）
+ * Download again the attachments whose last write was interrupted (called after a sync round).
+ * 本地文件大小与哈希都和记录一致时视为其实已写完，只补记缓存；否则请求服务端当前版本覆盖。
+ * If the local file's size and hash already match the record the write did finish, so only the
+ * cache is updated; otherwise the server's current version is requested to overwrite it.
+ */
+export const recoverInterruptedDownloads = async function (plugin: FastSync): Promise<number> {
+  if (plugin.settings.syncEnabled == false) return 0
+  const commits = getDownloadCommits(plugin)
+  if (commits.size === 0) return 0
+  let requested = 0
+  for (const path of Array.from(commits.keys())) {
+    if (isPluginUnloading || !plugin.settings.syncEnabled) break
+    if (Array.from(plugin.fileDownloadSessions.values()).some(s => normalizePath(s.path) === path)) continue
+    const meta = readDownloadCommit(plugin, path)
+    if (!meta) {
+      clearDownloadCommit(plugin, path)
+      continue
+    }
+    try {
+      const stat = await plugin.app.vault.adapter.stat(path)
+      if (stat?.type === "file" && stat.size === meta.size && meta.contentHash) {
+        const localHash = await hashFileAsync(plugin.app, path)
+        if (localHash === meta.contentHash) {
+          plugin.fileHashManager.setFileHash(path, localHash, stat.mtime, stat.size)
+          plugin.lastSyncMtime.set(path, stat.mtime)
+          clearDownloadCommit(plugin, path)
+          dump(`Interrupted download was complete after all: ${path}`)
+          continue
+        }
+      }
+    } catch (e) {
+      dumpError(`Failed to check interrupted download: ${path}`, e)
+    }
+
+    const now = Date.now()
+    const prevAttempts = meta.attempts || 0
+    // 超过 1 天冷却期后重置尝试计数，让中断下载可以自动重试，同时全程保留保护标记
+    // Reset attempt count after the 1-day cooldown so interrupted downloads retry automatically while staying protected
+    const attemptsExpired = prevAttempts >= MAX_DOWNLOAD_RECOVERY_ATTEMPTS
+      && meta.lastAttemptAt !== undefined
+      && (now - meta.lastAttemptAt) >= DOWNLOAD_RECOVERY_COOLDOWN_MS
+    const attempts = (attemptsExpired ? 0 : prevAttempts) + 1
+    if (attempts > MAX_DOWNLOAD_RECOVERY_ATTEMPTS) {
+      // 多次重下仍未成功：保留标记（不上传可能残缺的本地文件），只记日志，1 天后再允许重新尝试
+      // Still not recovered after several tries: keep the marker (never upload the possibly truncated
+      // local file), log once, and allow retrying again after the 1-day cooldown.
+      if (attempts === MAX_DOWNLOAD_RECOVERY_ATTEMPTS + 1) {
+        markDownloadCommit(plugin, path, { ...meta, attempts, lastAttemptAt: meta.lastAttemptAt ?? now })
+        SyncLogManager.getInstance().addLog('receive', 'FileDownloadRecover', `Interrupted download could not be recovered after ${MAX_DOWNLOAD_RECOVERY_ATTEMPTS} tries; the local file is kept and not uploaded`, 'error', path)
+      } else if (meta.lastAttemptAt === undefined) {
+        // 兼容旧版本遗留的超限记录，补记冷却起点以便 1 天后自动恢复重试
+        // Backfill cooldown timestamp for legacy exhausted markers so they can retry after 1 day
+        markDownloadCommit(plugin, path, { ...meta, lastAttemptAt: now })
+      }
+      continue
+    }
+    markDownloadCommit(plugin, path, { ...meta, attempts, lastAttemptAt: now })
+    SyncLogManager.getInstance().addLog('receive', 'FileDownloadRecover', 'Previous download was interrupted while writing; downloading the file again', 'success', path)
+    requested++
+    await receiveFileSyncUpdate({
+      vault: plugin.settings.vault,
+      path,
+      pathHash: hashContent(path),
+      contentHash: meta.contentHash || "",
+      size: meta.size,
+      mtime: meta.mtime,
+      ctime: meta.ctime,
+      lastTime: 0,
+    }, plugin)
+  }
+  return requested
+}
+
 // 收到 FileRenameAck，服务端确认后更新 hashManager（FIFO 出队）并更新 lastFileSyncTime
 // Receive FileRenameAck, update hashManager after server confirmation (FIFO dequeue) and update lastFileSyncTime
 export const receiveFileRenameAck = function (data: { lastTime?: number }, plugin: FastSync) {
@@ -1486,9 +1919,13 @@ export const receiveFileRenameAck = function (data: { lastTime?: number }, plugi
   // Server confirmed rename success, dequeue FIFO and update hashManager
   const pending = plugin.pendingFileRenames.shift()
   if (pending) {
-    const file = plugin.app.vault.getFileByPath(normalizePath(pending.newPath))
-    plugin.fileHashManager.setFileHash(pending.newPath, pending.contentHash, file?.stat.mtime || 0, file?.stat.size || 0)
     plugin.fileHashManager.removeFileHash(pending.oldPath)
+    // 新路径仍有未完成下载写盘标记时不写入残缺文件哈希，待恢复下载完成后写入
+    // Skip caching hash while the new path still has a pending download commit; recovery will update it
+    if (!hasPendingDownloadCommit(plugin, pending.newPath)) {
+      const file = plugin.app.vault.getFileByPath(normalizePath(pending.newPath))
+      plugin.fileHashManager.setFileHash(pending.newPath, pending.contentHash, file?.stat.mtime || 0, file?.stat.size || 0)
+    }
   }
   if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
     plugin.localStorageManager.setMetadata("lastFileSyncTime", data.lastTime)
