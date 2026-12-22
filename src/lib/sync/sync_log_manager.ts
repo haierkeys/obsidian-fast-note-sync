@@ -5,6 +5,7 @@ const safeMoment = moment as unknown as (inp?: unknown) => { format(format: stri
 import FastSync from "../../main";
 import { dumpError } from "../utils/helpers";
 import { $ } from "../../i18n/lang";
+import { mirrorSyncLog } from "../utils/sync_diagnostics";
 
 
 // 常见错误码 -> i18n 人话文案键映射表（覆盖客户端已知的鉴权/冲突/上传会话等高频错误码，
@@ -143,11 +144,13 @@ export class SyncLogManager {
 
             // 如果旧状态已经是成功或失败，则不允许被改回 pending
             let targetStatus = log.status || existingLog.status;
-            const statusChanged = existingLog.status !== targetStatus;
 
             if (existingLog.status !== 'pending' && targetStatus === 'pending') {
                 targetStatus = existingLog.status;
             }
+            // 先回夹 pending 再判状态变化，避免 error 条目被重复镜像进诊断缓冲
+            // Clamp pending back to the existing status before diffing so error entries are not mirrored twice
+            const statusChanged = existingLog.status !== targetStatus;
 
             // 确保进度条只增不减，防止由于分片乱序完成导致的进度跳变
             let targetProgress = log.progress ?? existingLog.progress;
@@ -171,6 +174,10 @@ export class SyncLogManager {
 
             if (statusChanged) {
                 this.onStatusTransition(existingLog.status, targetStatus);
+                // error / cancelled 的条目以固定类别转存诊断缓冲，摘要只留白名单数字/开关字段
+                // error / cancelled entries are mirrored using fixed categories; summaries keep
+                // only whitelisted numeric/boolean fields
+                mirrorSyncLog(updatedLog);
             }
 
             // 仅在状态从 pending 变为 success/error 时记录到文件，避免进度更新刷屏
@@ -195,6 +202,7 @@ export class SyncLogManager {
             if (newLog.status === 'error') {
                 this.onStatusTransition(undefined, 'error');
             }
+            mirrorSyncLog(newLog);
 
             if (this.logs.size > this.MAX_LOGS) {
                 // 淘汰最早插入的一条非失败记录（失败项不受总量上限淘汰，见 enforceFailedCap）

@@ -408,7 +408,13 @@ export class WebSocketManager {
       }
     } else {
       if (typeof data === "object" && "vault" in data && data.vault != null && data.vault !== "" && data.vault !== this.plugin.settings.vault) {
-        dump("Service vault " + data.vault + " not match " + this.plugin.settings.vault);
+        // 库名放进结构化字段，落日志时与脱敏口径一致地遮成 [vault]
+        // Keep vault names as structured fields so the log redaction masks them as [vault]
+        dump("Service vault mismatch", {
+          action: msgAction,
+          remoteVault: data.vault,
+          localVault: this.plugin.settings.vault,
+        });
         return;
       }
 
