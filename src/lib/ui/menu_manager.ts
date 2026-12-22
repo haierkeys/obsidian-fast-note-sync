@@ -764,6 +764,15 @@ export class MenuManager {
     }
   }
 
+  removeConflictedPath(path: string): void {
+    const normalizedPath = normalizePath(path);
+    this.plugin.syncState.dropConflict(
+      normalizedPath,
+      (paths) => this.plugin.localStorageManager.setConflictedPaths(paths),
+      () => this.plugin.statusBarManager.updateConflictBadge()
+    );
+  }
+
   async openConflictResolverForPath(path: string) {
     const normalizedPath = normalizePath(path);
     if (!this.plugin.syncState.conflictedPaths.has(normalizedPath)) {
@@ -773,15 +782,18 @@ export class MenuManager {
     const file = this.plugin.app.vault.getFileByPath(normalizedPath);
     if (!file) {
       // 冲突记录指向的笔记已不存在（通常是在其他设备上被删除）：
-      // 清理这条失效记录，避免冲突列表里出现点了没反应的幽灵条目。
+      // 清理这条失效记录，避免冲突列表里出现点了没反应的幽灵条目，
+      // 同时打开笔记历史，方便从服务端历史版本恢复。
       // The conflicted note no longer exists (usually deleted on another device):
-      // drop the stale record so the conflict list cannot keep an item that does nothing.
+      // drop the stale record so the conflict list cannot keep an item that does nothing,
+      // and open note history so the user can still restore a server version.
       this.plugin.syncState.dropConflict(
         normalizedPath,
         (paths) => this.plugin.localStorageManager.setConflictedPaths(paths),
         () => this.plugin.statusBarManager.updateConflictBadge()
       );
-      new Notice($("ui.conflict.original_missing") || "原文件不存在，可能已被删除");
+      new Notice($("ui.conflict.missing_local", { path: normalizedPath }) || $("ui.conflict.original_missing") || "原文件不存在，可能已被删除");
+      new NoteHistoryModal(this.plugin.app, this.plugin, normalizedPath).open();
       return;
     }
 
@@ -831,6 +843,7 @@ export class MenuManager {
       new ConflictResolveModal(this.plugin.app, this.plugin, file, localContent, serverContent, baseContent, serverHash).open();
     } catch (e) {
       console.error("Failed to open conflict resolver for path:", e);
+      new Notice($("ui.conflict.open_failed", { path: normalizedPath }));
     }
   }
 }
