@@ -54,6 +54,22 @@ function assertDownloadCommittable(plugin: FastSync, session: FileDownloadSessio
   }
 }
 
+// 建目录后再检查一次；这时还没写入任何内容，失败就撤掉进行中标记，
+// 否则标记旁边若是用户刚新建的文件，恢复流程会把它当成残缺文件重新下载覆盖。
+// Check again after creating the parent folder. Nothing has been written yet, so drop the in-progress
+// marker on failure; left beside a file the user created meanwhile, it would make recovery download over it.
+function assertCreateCommittable(plugin: FastSync, session: FileDownloadSession, path: string, commit: { marked: boolean }): void {
+  try {
+    assertDownloadCommittable(plugin, session)
+  } catch (e) {
+    if (commit.marked) {
+      clearDownloadCommit(plugin, path)
+      commit.marked = false
+    }
+    throw e
+  }
+}
+
 // 下载内存缓冲控制 (20MB 阈值防止 OOM)
 let currentDownloadBufferBytes = 0
 const MAX_DOWNLOAD_BUFFER_BYTES = 20 * 1024 * 1024
@@ -1752,7 +1768,7 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
           } else {
             await ensureParentFolder(plugin, normalizedPath)
             // Folder creation yields; a local create or cancellation may have won meanwhile.
-            assertDownloadCommittable(plugin, session)
+            assertCreateCommittable(plugin, session, normalizedPath, commit)
             await plugin.app.vault.createBinary(normalizedPath, completeFile.buffer as ArrayBuffer, timeOptions)
           }
         } else {
@@ -1764,7 +1780,7 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
           } else {
             await ensureParentFolder(plugin, normalizedPath)
             // Folder creation yields; a local create or cancellation may have won meanwhile.
-            assertDownloadCommittable(plugin, session)
+            assertCreateCommittable(plugin, session, normalizedPath, commit)
             await plugin.app.vault.createBinary(normalizedPath, first)
             file = plugin.app.vault.getFileByPath(normalizedPath)
             if (!file) throw new Error(`Created file not found: ${normalizedPath}`)
