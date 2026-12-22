@@ -3,7 +3,7 @@ import { TFolder, TFile, normalizePath } from "obsidian";
 import { receiveFileUpload, receiveFileSyncUpdate, receiveFileSyncDelete, receiveFileSyncMtime, receiveFileSyncChunkDownload, receiveFileSyncEnd, checkAndUploadAttachments, receiveFileSyncRename, receiveFileRenameAck, receiveFileUploadAck, receiveFileDeleteAck, isPluginUnloading, hasPendingDownloadCommit, recoverInterruptedDownloads, resetDownloadCommitAttempts } from "./operator_file";
 import { hashContent, hashContentAsync, dump, isPathExcluded, isFolderSyncPathExcluded, configIsPathExcluded, getConfigSyncCustomDirs, generateUUID, showSyncNotice, isLargeBinarySyncRisk, describeBinarySyncLimit, hashFileAsync, formatFileSize, yieldToMain, getPluginDir, dumpError } from "../utils/helpers";
 import { receiveConfigSyncModify, receiveConfigUpload, receiveConfigSyncMtime, receiveConfigSyncDelete, receiveConfigSyncEnd, configAllPaths, receiveConfigSyncClear, receiveConfigModifyAck, receiveConfigDeleteAck } from "./operator_config";
-import { receiveNoteSyncModify, receiveNoteUpload, receiveNoteSyncMtime, receiveNoteSyncDelete, receiveNoteSyncEnd, receiveNoteSyncRename, receiveNoteModifyAck, receiveNoteRenameAck, receiveNoteDeleteAck } from "./operator_note";
+import { receiveNoteSyncModify, receiveNoteUpload, receiveNoteSyncMtime, receiveNoteSyncDelete, receiveNoteSyncEnd, receiveNoteSyncRename, receiveNoteModifyAck, receiveNoteRenameAck, receiveNoteDeleteAck, probeEmptyNoteInsteadOfUpload } from "./operator_note";
 import { SyncMode, SnapFile, SnapFolder, SyncEndData, PathHashFile, NoteSyncData, FileSyncData, ConfigSyncData, FolderSyncData } from "../utils/types";
 import { receiveFolderSyncModify, receiveFolderSyncDelete, receiveFolderSyncRename, receiveFolderSyncEnd } from "./operator_folder";
 import { FileCloudPreview } from "../storage/file_cloud_preview";
@@ -813,6 +813,22 @@ export const handleSync = async function (plugin: FastSync, isLoadLastTime: bool
               // Skip excessively large .md files (>noteSyncLimit MB)
               const noteLimit = (plugin.settings.noteSyncLimit ?? 20) * 1024 * 1024;
               if (file.stat.size > noteLimit) continue;
+
+              // #205 扫描路径：与实时路径一致，0 字节且没有任何同步基线的笔记先探测服务端是否
+              // 已有该笔记：服务端有内容则由 NoteSyncModify 覆盖本地（否则扫描照常以
+              // baseHashMissing 上报，空日记永远补不上）；服务端没有则由 NoteSyncDelete 触发
+              // 保留并重传空文件完成新建。只读、仅手动同步与已有基线的有意清空保持原行为。
+              // #205 scan path: mirror the live path — a zero-byte note with no sync baseline
+              // probes the server first with NoteRePush: server has content -> NoteSyncModify
+              // overwrites the local empty file (otherwise the scan reports baseHashMissing and the
+              // empty daily note never fills in); server doesn't -> NoteSyncDelete keeps and
+              // re-uploads the empty file as a genuine create. Read-only, manual-only and a
+              // deliberate clear with an existing baseline keep the previous behavior.
+              if (!plugin.settings.readonlySyncEnabled
+                && !plugin.settings.manualSyncEnabled
+                && file.stat.size === 0
+                && plugin.fileHashManager.getPathHash(file.path) === null
+                && probeEmptyNoteInsteadOfUpload(plugin, file.path, "", null)) continue;
 
               const cachedNoteHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
               if (cachedNoteHash !== null) {

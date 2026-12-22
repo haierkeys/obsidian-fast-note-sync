@@ -64,6 +64,12 @@ const requireStub = (id) => {
         startupFullSync: () => undefined,
         settleAllBatchSendSessionsOnClose: () => undefined,
       };
+    case "./operator_note":
+      return {
+        clearEmptyNoteProbes: () => undefined,
+        releaseEmptyNoteProbe: () => undefined,
+        isEmptyNoteProbePending: () => false,
+      };
     case "./sync_log_manager":
       return { SyncLogManager: { getInstance: () => ({ logReceivedMessage: () => undefined, logSentMessage: () => undefined }) } };
     case "./websocket_action":

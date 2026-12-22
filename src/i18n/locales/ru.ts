@@ -361,6 +361,7 @@ export default {
   "ui.log.action.NoteSyncRename": "Синхронизация заметок: переименование",
   "ui.log.action.NoteModify": "Изменение заметки",
   "ui.log.action.NoteModifyConflict": "Конфликт при изменении заметки",
+  "ui.log.action.NoteEmptyProbe": "Проверка пустой заметки на сервере",
   "ui.log.action.ConfigModifyConflict": "Конфликт при изменении конфигурации",
   "ui.log.action.FolderDeleteSkipped": "Удаление папки пропущено",
   "ui.log.action.NoteDelete": "Удаление заметки",
