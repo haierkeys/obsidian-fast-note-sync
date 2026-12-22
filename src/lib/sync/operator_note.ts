@@ -1,4 +1,5 @@
 import { blockAliasedRemoteMutation } from "./remote_path_guard";
+import { firstKeepWithoutBaseline } from "./remote_delete_guard";
 import { TFile, TAbstractFile, normalizePath } from "obsidian";
 
 import { ReceiveMessage, ReceiveMtimeMessage, ReceivePathMessage, SyncEndData } from "../utils/types";
@@ -479,12 +480,42 @@ export const receiveNoteSyncDelete = async function (data: ReceiveMessage, plugi
   }
   dump(`Receive note delete:`, data.path, data.mtime, data.pathHash)
   const normalizedPath = normalizePath(data.path)
+  let keptLocal: TFile | null = null
 
   try {
     await plugin.lockManager.withLock(normalizedPath, async () => {
       const file = plugin.app.vault.getFileByPath(normalizedPath)
       if (file instanceof TFile) {
         if (blockAliasedRemoteMutation(plugin, file, data.path, "NoteDelete")) return
+        // 本地有未同步的改动时不执行远端删除：保留本地并重新上传（#277）。只读端以服务端为准，照常删除
+        // Unsynced local edits win over a remote delete: keep the note and upload it again (#277).
+        // A read-only device mirrors the server and still deletes
+        if (!plugin.settings.readonlySyncEnabled) {
+          const baseHash = plugin.fileHashManager.getPathHash(normalizedPath)
+          let changed = plugin.pendingNoteModifies.has(normalizedPath)
+          if (!changed && baseHash !== null) {
+            const localHash = plugin.fileHashManager.getValidHash(normalizedPath, file.stat.mtime, file.stat.size)
+              ?? await hashContentAsync(await plugin.app.vault.read(file))
+            changed = localHash !== baseHash
+          }
+          // 无同步基线：服务端从未确认过这份内容（离线新建、外部工具写入），不能按远端删除处理。
+          // 本连接内首次：保留并重新上传；已重传过：只保留（haierkeys/fast-note-sync-service#514 #391）
+          // No sync baseline: the server never confirmed this content (created offline, written by an
+          // external tool), so a remote delete must not remove it. First time on this connection: keep
+          // and upload again; already re-uploaded: keep only
+          if (!changed && baseHash === null) {
+            if (!firstKeepWithoutBaseline(plugin, normalizedPath)) {
+              SyncLogManager.getInstance().addLog('receive', 'NoteDeleteConflict', `本地文件尚未同步且已重新上传，等待服务端确认，保留本地: ${normalizedPath}`, 'cancelled', data.path)
+              return
+            }
+            changed = true
+          }
+          if (changed) {
+            SyncLogManager.getInstance().addLog('receive', 'NoteDeleteConflict', `本地存在未同步的改动，保留本地并重新上传: ${normalizedPath}`, 'cancelled', data.path)
+            keptLocal = file
+            return
+          }
+        }
         plugin.addIgnoredFile(normalizedPath)
         // 记录待删除路径，用于拦截本地删除事件
         plugin.lastSyncPathDeleted.add(normalizedPath)
@@ -517,6 +548,7 @@ export const receiveNoteSyncDelete = async function (data: ReceiveMessage, plugi
   } finally {
     plugin.recordSyncCompleted('note', data.pageIndex)
   }
+  if (keptLocal) void noteModify(keptLocal, plugin)
 }
 
 /**

@@ -38,6 +38,7 @@ function load(name) {
     require(id) {
       if (id === "obsidian") return { TFile, TFolder, normalizePath, Platform: { isMobile: false } };
       if (id === "./remote_path_guard") return load("remote_path_guard");
+      if (id === "./remote_delete_guard") return load("remote_delete_guard");
       if (id === "./sync_log_manager") return { SyncLogManager: logger };
       if (id === "../../i18n/lang") return { $: key => key };
       if (id === "../utils/helpers") return helpers;
@@ -84,7 +85,9 @@ async function check(kind, operation, mode, rawAlias = "notes/A\u00a0B.md") {
   onWait = mode === "lateAlias" ? () => physical.set(sourcePath, alias)
     : mode === "foreignLate" ? () => physical.set(sourcePath, foreignPath) : () => {};
   const deleted = [], renamed = [], removedHashes = [], ignored = [], completed = [];
-  const pending = new Map([[sourcePath, "unsent edit"]]);
+  const blocked = ["physicalSource", "foreign", "foreignSource", "foreignTarget", "foreignNested", "foreignLate"].includes(mode);
+  // An unsent edit makes an unblocked delete keep the note (#277); only blocked cases carry one here.
+  const pending = new Map(blocked || operation !== "Delete" ? [[sourcePath, "unsent edit"]] : []);
   let pendingCommits = new Map();
   const plugin = {
     settings: { syncEnabled: true, cloudPreviewEnabled: false },
@@ -96,8 +99,8 @@ async function check(kind, operation, mode, rawAlias = "notes/A\u00a0B.md") {
     lockManager: { withLock: async (_, callback) => callback() },
     addIgnoredFile: p => ignored.push(p), removeIgnoredFile() {},
     lastSyncPathDeleted: new Set(), lastSyncPathRenamed: new Set(), lastSyncMtime: new Map(),
-    pendingNoteModifies: pending, fileDownloadSessions: new Map(),
-    fileHashManager: { removeFileHash: p => removedHashes.push(p), setFileHash() {} },
+    pendingNoteModifies: pending, fileDownloadSessions: new Map(), pendingUploadHashes: new Map(),
+    fileHashManager: { removeFileHash: p => removedHashes.push(p), setFileHash() {}, getPathHash: () => "synced", getValidHash: () => "synced" },
     folderSnapshotManager: { removeFolder() {}, setFolderMtime() {} },
     localStorageManager: {
       getMetadata: () => 0,
@@ -113,7 +116,6 @@ async function check(kind, operation, mode, rawAlias = "notes/A\u00a0B.md") {
   await handler({ path: rawTarget, oldPath: rawSource, pageIndex: 7, contentHash: "1" }, plugin);
   // Unicode/no-break-space spellings of the same canonical path are the same file; only a
   // physical path that resolves elsewhere is an alias.
-  const blocked = ["physicalSource", "foreign", "foreignSource", "foreignTarget", "foreignNested", "foreignLate"].includes(mode);
   const skipped = blocked || mode === "nonempty";
   const label = JSON.stringify({ kind, operation, mode, alias });
   // A raw source that canonicalizes to the target is the same file: rename in place, nothing replaced.
@@ -178,7 +180,8 @@ async function checkPendingDownloadCommit(scenario) {
     lockManager: { withLock: async (_, callback) => callback() },
     addIgnoredFile() {}, removeIgnoredFile() {},
     lastSyncPathDeleted: new Set(), lastSyncMtime: new Map(),
-    fileHashManager: { removeFileHash() {} },
+    pendingUploadHashes: new Map(),
+    fileHashManager: { removeFileHash() {}, getPathHash: () => "synced", getValidHash: () => "synced" },
     localStorageManager: {
       getMetadata: () => 0,
       setMetadata() {},

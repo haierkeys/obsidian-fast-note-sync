@@ -361,6 +361,8 @@ export default {
   "ui.log.action.NoteSyncRename": "Note Sync Rename",
   "ui.log.action.NoteModify": "Note Modify",
   "ui.log.action.NoteModifyConflict": "Note Modify Conflict",
+  "ui.log.action.NoteDeleteConflict": "Note Delete Conflict",
+  "ui.log.action.FileDeleteConflict": "Attachment Delete Conflict",
   "ui.log.action.ConfigModifyConflict": "Config Modify Conflict",
   "ui.log.action.FolderDeleteSkipped": "Folder Delete Skipped",
   "ui.log.action.NoteDelete": "Note Delete",

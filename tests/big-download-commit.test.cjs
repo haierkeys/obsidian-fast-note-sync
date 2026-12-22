@@ -80,6 +80,7 @@ vm.runInNewContext(transpiled, {
     }
     if (id === "../utils/helpers") return helpers;
     if (id === "./remote_path_guard") return { blockAliasedRemoteMutation: () => false };
+    if (id === "./remote_delete_guard") return { firstKeepWithoutBaseline: () => true };
     if (id.includes("sync_log_manager")) {
       return {
         SyncLogManager: {
@@ -249,8 +250,8 @@ function createFixture({ withAppend = true, existing = null, readonly = false } 
     },
     fileHashManager: {
       setFileHash: (...args) => cachedHashes.push(args),
-      getPathHash: () => null,
-      getValidHash: () => null,
+      getPathHash: () => "synced",
+      getValidHash: () => "synced",
       removeFileHash: (p) => removedHashes.push(p),
     },
     concurrencyLimiter: {
