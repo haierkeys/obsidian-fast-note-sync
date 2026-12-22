@@ -1,9 +1,9 @@
 import { TFolder, TFile, normalizePath } from "obsidian";
 
-import { receiveFileUpload, receiveFileSyncUpdate, receiveFileSyncDelete, receiveFileSyncMtime, receiveFileSyncChunkDownload, receiveFileSyncEnd, checkAndUploadAttachments, receiveFileSyncRename, receiveFileRenameAck, receiveFileUploadAck, receiveFileDeleteAck, isPluginUnloading, hasPendingDownloadCommit, recoverInterruptedDownloads, resetDownloadCommitAttempts } from "./operator_file";
+import { receiveFileUpload, receiveFileSyncUpdate, receiveFileSyncDelete, receiveFileSyncMtime, receiveFileSyncChunkDownload, receiveFileSyncEnd, checkAndUploadAttachments, receiveFileSyncRename, receiveFileRenameAck, receiveFileUploadAck, receiveFileDeleteAck, isPluginUnloading, hasPendingDownloadCommit, recoverInterruptedDownloads, resetDownloadCommitAttempts, cleanupFileUploadGuards } from "./operator_file";
 import { hashContent, hashContentAsync, dump, isPathExcluded, isFolderSyncPathExcluded, configIsPathExcluded, getConfigSyncCustomDirs, generateUUID, showSyncNotice, isLargeBinarySyncRisk, describeBinarySyncLimit, hashFileAsync, formatFileSize, yieldToMain, getPluginDir, dumpError } from "../utils/helpers";
-import { receiveConfigSyncModify, receiveConfigUpload, receiveConfigSyncMtime, receiveConfigSyncDelete, receiveConfigSyncEnd, configAllPaths, receiveConfigSyncClear, receiveConfigModifyAck, receiveConfigDeleteAck } from "./operator_config";
-import { receiveNoteSyncModify, receiveNoteUpload, receiveNoteSyncMtime, receiveNoteSyncDelete, receiveNoteSyncEnd, receiveNoteSyncRename, receiveNoteModifyAck, receiveNoteRenameAck, receiveNoteDeleteAck } from "./operator_note";
+import { receiveConfigSyncModify, receiveConfigUpload, receiveConfigSyncMtime, receiveConfigSyncDelete, receiveConfigSyncEnd, configAllPaths, receiveConfigSyncClear, receiveConfigModifyAck, receiveConfigDeleteAck, cleanupConfigUploadGuards } from "./operator_config";
+import { receiveNoteSyncModify, receiveNoteUpload, receiveNoteSyncMtime, receiveNoteSyncDelete, receiveNoteSyncEnd, receiveNoteSyncRename, receiveNoteModifyAck, receiveNoteRenameAck, receiveNoteDeleteAck, cleanupNoteUploadGuards } from "./operator_note";
 import { SyncMode, SnapFile, SnapFolder, SyncEndData, PathHashFile, NoteSyncData, FileSyncData, ConfigSyncData, FolderSyncData } from "../utils/types";
 import { receiveFolderSyncModify, receiveFolderSyncDelete, receiveFolderSyncRename, receiveFolderSyncEnd } from "./operator_folder";
 import { FileCloudPreview } from "../storage/file_cloud_preview";
@@ -1246,6 +1246,10 @@ export function cancelSync(plugin: FastSync): void {
   plugin.localStorageManager.clearPending('pendingNoteModifies');
   plugin.pendingUploadHashes.clear();
   plugin.localStorageManager.clearPending('pendingUploadHashes');
+  // 清理在途上传快照与补传定时器，避免卸载/取消后仍触发回调或残留旧快照
+  cleanupNoteUploadGuards(plugin);
+  cleanupFileUploadGuards(plugin);
+  cleanupConfigUploadGuards(plugin);
 
   plugin.progressTracker.forceComplete();
   plugin.updateStatusBar($("ui.status.cancelled") || "Sync Cancelled");
@@ -1492,9 +1496,15 @@ function settleBatchSendSessionOnSyncEnd(batchAckEvent: string): void {
 /**
  * 连接断开时清空所有在途批发送会话的 timer（设计稿 §3.2 异常路径表，挂在 websocket_manager onClose 现有清理处）。
  */
-export function settleAllBatchSendSessionsOnClose(): void {
+export function settleAllBatchSendSessionsOnClose(plugin?: FastSync): void {
   for (const session of Array.from(activeBatchSendSessions.values())) {
     session.settleFromClose();
+  }
+  if (plugin) {
+    // 断线清理在途上传快照与补传定时器（pending 持久化保留，重连后按扫描补传）
+    cleanupNoteUploadGuards(plugin);
+    cleanupFileUploadGuards(plugin);
+    cleanupConfigUploadGuards(plugin);
   }
 }
 

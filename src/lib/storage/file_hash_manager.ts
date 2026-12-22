@@ -285,6 +285,22 @@ export class FileHashManager {
   }
 
   /**
+   * 仅更新已确认的同步基准哈希，不缓存当前文件的 stat 与本地哈希
+   * 用于 Ack 确认时本地内容已再次变更：只能确认服务端持有发送时的旧哈希，
+   * 不能把当前新内容标成已同步；同时丢弃该路径可能残留的旧本地缓存，迫使后续重新计算哈希
+   * Update only the confirmed sync baseline without caching a local stat/hash.
+   * Used when local content changed again before Ack: confirm the sent hash while keeping
+   * the current bytes unsynced and dropping any stale local cache entry for that path.
+   */
+  setBaselineHash(path: string, hash: string): void {
+    const cacheDeleted = this.hashMap.delete(path);
+    const previous = this.syncHashMap.get(path);
+    const baselineChanged = previous !== hash;
+    if (baselineChanged) this.syncHashMap.set(path, hash);
+    if (baselineChanged || cacheDeleted) this.scheduleSave();
+  }
+
+  /**
    * SyncEnd 兜底补偿写入 (仅更新本地缓存, 绝不更新同步基准表)
    * SyncEnd fallback cannot prove server confirmed the write; only Ack path may update syncHashMap
    */

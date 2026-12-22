@@ -22,6 +22,126 @@ export const CONFIG_THEME_EXTS_TO_WATCH = [".css", ".json"]
 let reloadTimer: number | null = null
 const pendingConfigUpdates: Map<string, string> = new Map()
 
+interface SentConfigUploadSnapshot {
+    hash: string;
+    mtime: number;
+    size: number;
+}
+
+const MAX_SENT_CONFIG_UPLOADS_PER_PATH = 32;
+
+// 记录每次实际发出的 SettingModify 内容快照，供 Ack 确认时判断本地配置是否又被修改
+// Record each sent SettingModify snapshot so Ack can detect local edits made while it was in flight
+const sentConfigUploads = new WeakMap<FastSync, Map<string, SentConfigUploadSnapshot[]>>();
+const configUploadFollowupTimers = new WeakMap<FastSync, Map<string, number>>();
+
+const getSentConfigUploads = (plugin: FastSync): Map<string, SentConfigUploadSnapshot[]> => {
+    let map = sentConfigUploads.get(plugin);
+    if (!map) {
+        map = new Map();
+        sentConfigUploads.set(plugin, map);
+    }
+    return map;
+};
+
+const recordSentConfigUpload = (plugin: FastSync, path: string, hash: string, mtime: number, size: number): void => {
+    const map = getSentConfigUploads(plugin);
+    let queue = map.get(path);
+    if (!queue) {
+        queue = [];
+        map.set(path, queue);
+    }
+    queue.push({ hash, mtime, size });
+    if (queue.length > MAX_SENT_CONFIG_UPLOADS_PER_PATH) {
+        queue.splice(0, queue.length - MAX_SENT_CONFIG_UPLOADS_PER_PATH);
+    }
+};
+
+const takeSentConfigUpload = (plugin: FastSync, path: string): SentConfigUploadSnapshot | undefined => {
+    const map = sentConfigUploads.get(plugin);
+    const queue = map?.get(path);
+    if (!map || !queue || queue.length === 0) return undefined;
+    const snapshot = queue.shift();
+    if (queue.length === 0) map.delete(path);
+    return snapshot;
+};
+
+const hasSentConfigUpload = (plugin: FastSync, path: string, hash: string): boolean => {
+    const queue = sentConfigUploads.get(plugin)?.get(path);
+    return queue ? queue.some((snapshot) => snapshot.hash === hash) : false;
+};
+
+const clearConfigFollowupTimer = (plugin: FastSync, path: string): void => {
+    const timers = configUploadFollowupTimers.get(plugin);
+    const timerId = timers?.get(path);
+    if (timers && timerId !== undefined) {
+        window.clearTimeout(timerId);
+        timers.delete(path);
+        if (timers.size === 0) configUploadFollowupTimers.delete(plugin);
+    }
+};
+
+const clearConfigUploadPathGuard = (plugin: FastSync, path: string): void => {
+    const map = sentConfigUploads.get(plugin);
+    if (map) {
+        map.delete(path);
+        if (map.size === 0) sentConfigUploads.delete(plugin);
+    }
+    clearConfigFollowupTimer(plugin, path);
+};
+
+/** 清理插件实例的所有配置上传快照与补传定时器（断线、取消同步或卸载时调用） */
+export const cleanupConfigUploadGuards = (plugin: FastSync): void => {
+    const timers = configUploadFollowupTimers.get(plugin);
+    if (timers) {
+        for (const timerId of timers.values()) window.clearTimeout(timerId);
+        timers.clear();
+        configUploadFollowupTimers.delete(plugin);
+    }
+    sentConfigUploads.delete(plugin);
+};
+
+const confirmConfigBaselineWithoutCache = (plugin: FastSync, path: string, hash: string): void => {
+    const manager = plugin.configHashManager;
+    if (!manager || !manager.isReady()) return;
+    const baselineWriter = manager as typeof manager & { setBaselineHash?: (path: string, hash: string) => void };
+    if (typeof baselineWriter.setBaselineHash === "function") {
+        baselineWriter.setBaselineHash(path, hash);
+    } else {
+        manager.setFileHash(path, hash, 0, 0);
+    }
+};
+
+const scheduleConfigUploadFollowup = (plugin: FastSync, path: string): void => {
+    let timers = configUploadFollowupTimers.get(plugin);
+    if (!timers) {
+        timers = new Map();
+        configUploadFollowupTimers.set(plugin, timers);
+    }
+    if (timers.has(path)) return;
+    const timerId = window.setTimeout(() => {
+        const activeTimers = configUploadFollowupTimers.get(plugin);
+        if (activeTimers?.get(path) === timerId) {
+            activeTimers.delete(path);
+            if (activeTimers.size === 0) configUploadFollowupTimers.delete(plugin);
+        }
+        const prefix = plugin.localStorageManager.syncPathPrefix;
+        const isVirtual = typeof prefix === "string" && path.startsWith(prefix);
+        let content: string | undefined;
+        if (isVirtual) {
+            const key = plugin.localStorageManager.pathToKey(path);
+            if (!key) return;
+            const value = plugin.localStorageManager.getItemValue(key);
+            if (value === null || value === undefined) return;
+            content = value;
+        }
+        void configModify(path, plugin, false, content).catch((e) => {
+            dumpError(`[FastSync] Config follow-up upload failed: ${path}`, e);
+        });
+    }, 0);
+    timers.set(path, timerId);
+};
+
 /**
  * 清理模块级 reloadTimer（插件卸载时调用，避免定时器在插件卸载后仍触发回调）
  * Clean up the module-level reloadTimer (called on plugin unload to prevent the
@@ -48,12 +168,14 @@ export const configModify = async function (path: string, plugin: FastSync, even
 
     let contentStr = content || ""
     let contentHash = ""
+    let contentSize = 0
     let mtime = 0
     let ctime = 0
 
     if (content !== undefined) {
         // 直接使用传入的内容（通常是 LocalStorage）
         contentHash = hashContent(content)
+        contentSize = content.length
         mtime = Date.now()
         ctime = Date.now()
     } else {
@@ -67,6 +189,7 @@ export const configModify = async function (path: string, plugin: FastSync, even
                     contentHash = await hashFileAsync(plugin.app, filePath)
                     const contentBuf = await plugin.app.vault.adapter.readBinary(filePath)
                     contentStr = new TextDecoder().decode(contentBuf)
+                    contentSize = stat.size
                     mtime = stat.mtime
                     ctime = getSafeCtime(stat)
                 }
@@ -112,6 +235,7 @@ export const configModify = async function (path: string, plugin: FastSync, even
     plugin.pendingConfigModifies.set(path, contentHash)
     plugin.localStorageManager.savePending('pendingConfigModifies', plugin.pendingConfigModifies)
     await plugin.concurrencyLimiter.waitForSlot(path)
+    recordSentConfigUpload(plugin, path, contentHash, mtime, contentSize)
     void plugin.websocket.SendMessage("SettingModify", data)
 
     plugin.removeIgnoredConfigFile(path)
@@ -128,6 +252,7 @@ export const configDelete = async function (path: string, plugin: FastSync, even
         dump(`Config delete intercepted: ${path}`)
         return
     }
+    clearConfigUploadPathGuard(plugin, path)
 
     plugin.addIgnoredConfigFile(path)
     const data = {
@@ -283,6 +408,7 @@ export const receiveConfigUpload = async function (data: ReceivePathMessage, plu
     const filePath = normalizePath(data.path);
     let contentStr = "";
     let contentHash = "";
+    let contentSize = 0;
     let contentBuf: ArrayBuffer | null = null;
     let mtime = 0;
     let ctime = 0;
@@ -296,6 +422,7 @@ export const receiveConfigUpload = async function (data: ReceivePathMessage, plu
                 const contentBufRead = await plugin.app.vault.adapter.readBinary(filePath);
                 contentStr = new TextDecoder().decode(contentBufRead);
                 contentBuf = contentBufRead; // 保持兼容性逻辑
+                contentSize = stat.size;
                 mtime = stat.mtime;
                 ctime = getSafeCtime(stat);
             }
@@ -335,6 +462,7 @@ export const receiveConfigUpload = async function (data: ReceivePathMessage, plu
         plugin.syncState.pendingConfigPushPageIndex.set(data.path, data.pageIndex)
     }
     await plugin.concurrencyLimiter.waitForSlot(data.path)
+    recordSentConfigUpload(plugin, data.path, contentHash, mtime, contentSize)
     void plugin.websocket.SendMessage("SettingModify", sendData, undefined, function () {
         plugin.removeIgnoredConfigFile(data.path);
     }, (data as ReceivePathMessage & { context?: string }).context);
@@ -473,23 +601,87 @@ export const receiveConfigSyncClear = async function (data: unknown, plugin: Fas
  */
 export const receiveConfigModifyAck = async function (data: { lastTime?: number; path?: string }, plugin: FastSync) {
     if (data.path) {
-        const contentHash = plugin.pendingConfigModifies.get(data.path)
-        if (contentHash !== undefined) {
-            if (plugin.configHashManager && plugin.configHashManager.isReady()) {
-                const isVirtual = data.path.startsWith(plugin.localStorageManager.syncPathPrefix)
-                let mtime = 0, size = 0
-                if (isVirtual) {
-                    mtime = Date.now() // LocalStorage 虚拟时间
-                    size = plugin.localStorageManager.getItemValue(plugin.localStorageManager.pathToKey(data.path) || "")?.length || 0
-                } else {
-                    const stat = await plugin.app.vault.adapter.stat(normalizePath(data.path));
-                    mtime = stat?.mtime || 0
-                    size = stat?.size || 0
+        const path = data.path
+        const pendingHash = plugin.pendingConfigModifies.get(path)
+        const sent = takeSentConfigUpload(plugin, path)
+        const confirmedHash = sent?.hash ?? pendingHash
+        if (confirmedHash !== undefined) {
+            const prefix = plugin.localStorageManager.syncPathPrefix
+            const isVirtual = typeof prefix === "string" && path.startsWith(prefix)
+            let diskHash: string | null = null
+            let verified = false
+            let exists = false
+            let checkFailed = false
+            let mtime = 0, size = 0
+            if (isVirtual) {
+                try {
+                    const key = plugin.localStorageManager.pathToKey(path) || ""
+                    const value = plugin.localStorageManager.getItemValue(key)
+                    if (value !== null && value !== undefined) {
+                        exists = true
+                        verified = true
+                        diskHash = hashContent(value)
+                        mtime = Date.now()
+                        size = value.length
+                    }
+                } catch (e) {
+                    checkFailed = true
+                    dumpError(`[FastSync] SettingModifyAck failed to read virtual config: ${path}`, e)
                 }
-                plugin.configHashManager.setFileHash(data.path, contentHash, mtime, size)
+            } else {
+                try {
+                    const filePath = normalizePath(path)
+                    const stat = await plugin.app.vault.adapter.stat(filePath)
+                    if (stat) {
+                        exists = true
+                        diskHash = await hashFileAsync(plugin.app, filePath)
+                        verified = true
+                        mtime = stat.mtime || 0
+                        size = stat.size || 0
+                    }
+                } catch (e) {
+                    checkFailed = true
+                    dumpError(`[FastSync] SettingModifyAck failed to verify current config: ${path}`, e)
+                }
             }
-            plugin.pendingConfigModifies.delete(data.path)
-            plugin.localStorageManager.savePending('pendingConfigModifies', plugin.pendingConfigModifies)
+            if (verified && diskHash === confirmedHash) {
+                if (plugin.configHashManager && plugin.configHashManager.isReady()) {
+                    plugin.configHashManager.setFileHash(path, confirmedHash, mtime, size)
+                }
+                const currentPending = plugin.pendingConfigModifies.get(path)
+                if (currentPending === confirmedHash) {
+                    plugin.pendingConfigModifies.delete(path)
+                    plugin.localStorageManager.savePending('pendingConfigModifies', plugin.pendingConfigModifies)
+                }
+                if (currentPending === undefined || currentPending === confirmedHash) {
+                    clearConfigFollowupTimer(plugin, path)
+                }
+            } else if (verified && diskHash !== null && diskHash !== confirmedHash) {
+                confirmConfigBaselineWithoutCache(plugin, path, confirmedHash)
+                const currentPending = plugin.pendingConfigModifies.get(path)
+                const hasNewerPending = currentPending === diskHash
+                const hasNewerSent = hasSentConfigUpload(plugin, path, diskHash)
+                if (currentPending !== diskHash) {
+                    plugin.pendingConfigModifies.set(path, diskHash)
+                    plugin.localStorageManager.savePending('pendingConfigModifies', plugin.pendingConfigModifies)
+                }
+                if (!hasNewerPending && !hasNewerSent) {
+                    scheduleConfigUploadFollowup(plugin, path)
+                }
+            } else if (!exists && !checkFailed) {
+                // 配置文件已不存在：仅确认服务端基准，不绑定当前 stat，由删除流程收尾
+                // Config file is gone: confirm only the server baseline without caching current stat
+                confirmConfigBaselineWithoutCache(plugin, path, confirmedHash)
+                const currentPending = plugin.pendingConfigModifies.get(path)
+                if (currentPending === confirmedHash) {
+                    plugin.pendingConfigModifies.delete(path)
+                    plugin.localStorageManager.savePending('pendingConfigModifies', plugin.pendingConfigModifies)
+                }
+                clearConfigFollowupTimer(plugin, path)
+            } else {
+                // 读取失败无法校验磁盘内容：只确认服务端基准，不写当前 stat 缓存，保留 pending 以免静默丢失
+                confirmConfigBaselineWithoutCache(plugin, path, confirmedHash)
+            }
         }
     }
     if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastConfigSyncTime"))) {

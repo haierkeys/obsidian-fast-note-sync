@@ -231,6 +231,19 @@ export class ConfigHashManager {
         this.scheduleSave();
     }
 
+    /**
+     * 仅更新已确认的同步基准哈希，不绑定当前文件的 mtime/size
+     * 用于 Ack 确认时本地配置已再次变更：getPathHash 仍返回服务端已确认的旧哈希，
+     * 但 getValidHash 会因 mtime 为 0 强制失效，后续必须重新读取校验与补传
+     * Update only the confirmed baseline hash without binding the current file stat.
+     * Used when local config changed again before Ack: getPathHash keeps the server-confirmed
+     * hash while getValidHash stays invalid (mtime 0) so the local content is re-checked/uploaded.
+     */
+    setBaselineHash(path: string, hash: string): void {
+        this.hashMap.set(path, { hash, mtime: 0, size: 0 });
+        this.scheduleSave();
+    }
+
     async setFileHashes(entries: Iterable<[string, string]>, getStat?: (path: string) => Promise<{ mtime?: number; size?: number } | null | undefined> | { mtime?: number; size?: number } | null | undefined): Promise<void> {
         let changed = false;
         for (const [path, hash] of entries) {

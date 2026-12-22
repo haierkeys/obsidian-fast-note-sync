@@ -7,6 +7,117 @@ import { SyncLogManager } from "./sync_log_manager";
 import type FastSync from "../../main";
 
 
+interface SentUploadSnapshot {
+  hash: string;
+  mtime: number;
+  size: number;
+}
+
+const MAX_SENT_NOTE_UPLOADS_PER_PATH = 32;
+
+// 记录每次实际发出的 NoteModify 对应内容快照，供 Ack 确认时判断本地是否又发生了新编辑
+// Record the content snapshot of each sent NoteModify so Ack can detect edits made while it was in flight
+const sentNoteUploads = new WeakMap<FastSync, Map<string, SentUploadSnapshot[]>>();
+const noteUploadFollowupTimers = new WeakMap<FastSync, Map<string, number>>();
+
+const getSentNoteUploads = (plugin: FastSync): Map<string, SentUploadSnapshot[]> => {
+  let map = sentNoteUploads.get(plugin);
+  if (!map) {
+    map = new Map();
+    sentNoteUploads.set(plugin, map);
+  }
+  return map;
+};
+
+const recordSentNoteUpload = (plugin: FastSync, path: string, hash: string, mtime: number, size: number): void => {
+  const map = getSentNoteUploads(plugin);
+  let queue = map.get(path);
+  if (!queue) {
+    queue = [];
+    map.set(path, queue);
+  }
+  queue.push({ hash, mtime, size });
+  if (queue.length > MAX_SENT_NOTE_UPLOADS_PER_PATH) {
+    queue.splice(0, queue.length - MAX_SENT_NOTE_UPLOADS_PER_PATH);
+  }
+};
+
+const takeSentNoteUpload = (plugin: FastSync, path: string): SentUploadSnapshot | undefined => {
+  const map = sentNoteUploads.get(plugin);
+  const queue = map?.get(path);
+  if (!map || !queue || queue.length === 0) return undefined;
+  const snapshot = queue.shift();
+  if (queue.length === 0) map.delete(path);
+  return snapshot;
+};
+
+const hasSentNoteUpload = (plugin: FastSync, path: string, hash: string): boolean => {
+  const queue = sentNoteUploads.get(plugin)?.get(path);
+  return queue ? queue.some((snapshot) => snapshot.hash === hash) : false;
+};
+
+const clearNoteFollowupTimer = (plugin: FastSync, path: string): void => {
+  const timers = noteUploadFollowupTimers.get(plugin);
+  const timerId = timers?.get(path);
+  if (timers && timerId !== undefined) {
+    window.clearTimeout(timerId);
+    timers.delete(path);
+    if (timers.size === 0) noteUploadFollowupTimers.delete(plugin);
+  }
+};
+
+const clearNoteUploadPathGuard = (plugin: FastSync, path: string): void => {
+  const map = sentNoteUploads.get(plugin);
+  if (map) {
+    map.delete(path);
+    if (map.size === 0) sentNoteUploads.delete(plugin);
+  }
+  clearNoteFollowupTimer(plugin, path);
+};
+
+/** 清理插件实例的所有在途上传快照与补传定时器（断线、取消同步或卸载时调用） */
+export const cleanupNoteUploadGuards = (plugin: FastSync): void => {
+  const timers = noteUploadFollowupTimers.get(plugin);
+  if (timers) {
+    for (const timerId of timers.values()) window.clearTimeout(timerId);
+    timers.clear();
+    noteUploadFollowupTimers.delete(plugin);
+  }
+  sentNoteUploads.delete(plugin);
+};
+
+const confirmNoteBaselineWithoutCache = (plugin: FastSync, path: string, hash: string, snapshot?: SentUploadSnapshot): void => {
+  const manager = plugin.fileHashManager as typeof plugin.fileHashManager & { setBaselineHash?: (path: string, hash: string) => void };
+  if (typeof manager.setBaselineHash === "function") {
+    manager.setBaselineHash(path, hash);
+  } else {
+    manager.setFileHash(path, hash, snapshot?.mtime ?? 0, snapshot?.size ?? 0);
+  }
+};
+
+const scheduleNoteUploadFollowup = (plugin: FastSync, path: string): void => {
+  let timers = noteUploadFollowupTimers.get(plugin);
+  if (!timers) {
+    timers = new Map();
+    noteUploadFollowupTimers.set(plugin, timers);
+  }
+  if (timers.has(path)) return;
+  const timerId = window.setTimeout(() => {
+    const activeTimers = noteUploadFollowupTimers.get(plugin);
+    if (activeTimers?.get(path) === timerId) {
+      activeTimers.delete(path);
+      if (activeTimers.size === 0) noteUploadFollowupTimers.delete(plugin);
+    }
+    const current = plugin.app.vault.getFileByPath(normalizePath(path));
+    if (!current) return;
+    void noteModify(current, plugin, false).catch((e) => {
+      dumpError(`[FastSync] Note follow-up upload failed: ${path}`, e);
+    });
+  }, 0);
+  timers.set(path, timerId);
+};
+
+
 /**
  * 笔记修改事件处理
  */
@@ -42,10 +153,12 @@ export const noteModify = async function (file: TAbstractFile, plugin: FastSync,
 
       if (content === null) content = await plugin.app.vault.read(file)
 
+      const sentMtime = file.stat.mtime
+      const sentSize = file.stat.size
       const data = {
         vault: plugin.settings.vault,
         ctime: getSafeCtime(file.stat),
-        mtime: file.stat.mtime,
+        mtime: sentMtime,
         path: file.path,
         pathHash: hashContent(file.path),
         content: content,
@@ -63,6 +176,7 @@ export const noteModify = async function (file: TAbstractFile, plugin: FastSync,
         plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
       }
       await plugin.concurrencyLimiter.waitForSlot(file.path)
+      recordSentNoteUpload(plugin, file.path, contentHash, sentMtime, sentSize)
       void plugin.websocket.SendMessage("NoteModify", data)
       dump(`Note modify send`, data.path, data.contentHash, data.mtime, data.pathHash)
     } finally {
@@ -88,6 +202,7 @@ export const noteDelete = async function (file: TAbstractFile, plugin: FastSync,
   }
 
   await plugin.lockManager.withLock(file.path, async () => {
+    clearNoteUploadPathGuard(plugin, file.path)
     // 清理可能存在的待确认上传记录，避免 pending map 内存泄漏
     // Clean up any pending note modify record to avoid memory leak
     plugin.pendingNoteModifies.delete(file.path)
@@ -124,6 +239,7 @@ export const noteDeleteByPath = async function (filePath: string, plugin: FastSy
   if (plugin.lastSyncPathDeleted.has(filePath)) return
 
   await plugin.lockManager.withLock(filePath, async () => {
+    clearNoteUploadPathGuard(plugin, filePath)
     // 清理可能存在的待确认上传记录，避免 pending map 内存泄漏
     // Clean up any pending note modify record to avoid memory leak
     plugin.pendingNoteModifies.delete(filePath)
@@ -393,10 +509,12 @@ export const receiveNoteUpload = async function (data: ReceivePathMessage, plugi
     dump(`Empty note upload: ${data.path}`);
   }
 
+  const sentMtime = file.stat.mtime
+  const sentSize = file.stat.size
   const sendData = {
     vault: plugin.settings.vault,
     ctime: getSafeCtime(file.stat),
-    mtime: file.stat.mtime,
+    mtime: sentMtime,
     path: file.path,
     pathHash: hashContent(file.path),
     content: content,
@@ -411,6 +529,7 @@ export const receiveNoteUpload = async function (data: ReceivePathMessage, plugi
   plugin.pendingNoteModifies.set(file.path, contentHash)
   plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
   await plugin.concurrencyLimiter.waitForSlot(file.path)
+  recordSentNoteUpload(plugin, file.path, contentHash, sentMtime, sentSize)
   void plugin.websocket.SendMessage("NoteModify", sendData, undefined, () => {
     plugin.removeIgnoredFile(file.path)
   }, (data as ReceivePathMessage & { context?: string }).context)
@@ -644,17 +763,74 @@ export const receiveNoteSyncRename = async function (data: { path: string, oldPa
 
 // 收到 NoteModifyAck，将 pending hash 转移到正式 hashManager 并更新 lastNoteSyncTime
 // Receive NoteModifyAck, move pending hash to formal hashManager and update lastNoteSyncTime
-export const receiveNoteModifyAck = function (data: { lastTime?: number; path?: string }, plugin: FastSync) {
-  // 服务端确认笔记写入成功，将 pending hash 转移到正式 hashManager
-  // Server confirmed note write success, move pending hash to formal hashManager
+export const receiveNoteModifyAck = async function (data: { lastTime?: number; path?: string }, plugin: FastSync) {
+  // 服务端确认笔记写入成功，仅确认实际发送出去的版本；若本地已再次编辑，保持脏状态并补传最新内容
+  // Server confirmed the note write: confirm only the version actually sent. If the local
+  // file was edited again, keep it dirty and schedule a follow-up upload of the latest content.
   if (data.path) {
-    const contentHash = plugin.pendingNoteModifies.get(data.path)
-    if (contentHash !== undefined) {
-      // 尝试获取本地文件信息以存入缓存
-      const file = plugin.app.vault.getFileByPath(normalizePath(data.path))
-      plugin.fileHashManager.setFileHash(data.path, contentHash, file?.stat.mtime || 0, file?.stat.size || 0)
-      plugin.pendingNoteModifies.delete(data.path)
-      plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
+    const path = data.path
+    const pendingHash = plugin.pendingNoteModifies.get(path)
+    const sent = takeSentNoteUpload(plugin, path)
+    const confirmedHash = sent?.hash ?? pendingHash
+    if (confirmedHash !== undefined) {
+      let file: TFile | null = null
+      try {
+        file = plugin.app.vault.getFileByPath(normalizePath(path))
+      } catch {
+        file = null
+      }
+      let diskHash: string | null = null
+      let verified = false
+      let frozenMtime = 0
+      let frozenSize = 0
+      if (file) {
+        // 先固定 stat 再读内容：等待期间若文件又被编辑，绝不能用新 stat 配旧哈希写入缓存
+        // Snapshot stat before reading: if the file changes while awaiting, never pair the new stat with the old hash
+        frozenMtime = file.stat.mtime
+        frozenSize = file.stat.size
+        try {
+          const content = await plugin.app.vault.read(file)
+          diskHash = await hashContentAsync(content)
+          verified = true
+        } catch (e) {
+          dumpError(`[FastSync] NoteModifyAck failed to read current note: ${path}`, e)
+        }
+      }
+      if (verified && diskHash === confirmedHash) {
+        plugin.fileHashManager.setFileHash(path, confirmedHash, frozenMtime, frozenSize)
+        const currentPending = plugin.pendingNoteModifies.get(path)
+        if (currentPending === confirmedHash) {
+          plugin.pendingNoteModifies.delete(path)
+          plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
+        }
+        if (currentPending === undefined || currentPending === confirmedHash) {
+          clearNoteFollowupTimer(plugin, path)
+        }
+      } else if (verified && diskHash !== null && diskHash !== confirmedHash) {
+        confirmNoteBaselineWithoutCache(plugin, path, confirmedHash, sent)
+        const currentPending = plugin.pendingNoteModifies.get(path)
+        const hasNewerPending = currentPending === diskHash
+        const hasNewerSent = hasSentNoteUpload(plugin, path, diskHash)
+        if (currentPending !== diskHash) {
+          plugin.pendingNoteModifies.set(path, diskHash)
+          plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
+        }
+        if (!hasNewerPending && !hasNewerSent) {
+          scheduleNoteUploadFollowup(plugin, path)
+        }
+      } else if (!file) {
+        // 文件在途期间被删除：不把旧内容绑定到当前 stat，仅保留服务端已确认基准，由删除流程收尾
+        confirmNoteBaselineWithoutCache(plugin, path, confirmedHash, sent)
+        const currentPending = plugin.pendingNoteModifies.get(path)
+        if (currentPending === confirmedHash) {
+          plugin.pendingNoteModifies.delete(path)
+          plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
+        }
+        clearNoteFollowupTimer(plugin, path)
+      } else {
+        // 读取失败无法校验磁盘内容：只确认服务端基准，不写当前 stat 缓存，保留 pending 以免静默丢失
+        confirmNoteBaselineWithoutCache(plugin, path, confirmedHash, sent)
+      }
     } else {
       dump(`NoteModifyAck received for non-pending path: ${data.path}`)
     }
