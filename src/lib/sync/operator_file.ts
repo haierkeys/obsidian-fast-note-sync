@@ -9,6 +9,67 @@ import { HttpApiService } from "../api/http_api_service";
 import type FastSync from "../../main";
 
 
+// Download commit guard. A download may only overwrite the local path if, at commit time, it is
+// still the newest request for that path in the current connection and the local file has not
+// changed, been deleted or gained pending local work since the request was sent. Only file
+// stats are captured (after the concurrency slot is held), so no file is read ahead of time.
+const downloadOwners = new WeakMap<FastSync, Map<string, object>>()
+const downloadEpochs = new WeakMap<FastSync, number>()
+
+export function invalidateFileDownloads(plugin: FastSync): void {
+  downloadEpochs.set(plugin, (downloadEpochs.get(plugin) || 0) + 1)
+  downloadOwners.delete(plugin)
+}
+
+function captureDownloadGuard(plugin: FastSync, path: string): NonNullable<FileDownloadSession["commitGuard"]> {
+  const owners = downloadOwners.get(plugin) || new Map<string, object>()
+  downloadOwners.set(plugin, owners)
+  const owner = {}
+  owners.set(path, owner)
+  const file = plugin.app.vault.getFileByPath(normalizePath(path))
+  return { owner, epoch: downloadEpochs.get(plugin) || 0, file, mtime: file?.stat.mtime, size: file?.stat.size }
+}
+
+function releaseDownloadOwner(plugin: FastSync, session: FileDownloadSession): void {
+  const owners = downloadOwners.get(plugin)
+  if (session.commitGuard && owners?.get(session.path) === session.commitGuard.owner) owners.delete(session.path)
+}
+
+function assertDownloadCommittable(plugin: FastSync, session: FileDownloadSession): void {
+  const guard = session.commitGuard
+  if (!guard) return
+  if (isPluginUnloading || plugin.settings.syncEnabled === false ||
+    plugin.fileDownloadSessions.get(session.sessionId) !== session ||
+    downloadOwners.get(plugin)?.get(session.path) !== guard.owner ||
+    (downloadEpochs.get(plugin) || 0) !== guard.epoch) {
+    throw new Error("Download superseded by a newer request, cancellation or reconnect")
+  }
+  if (plugin.pendingUploadHashes.has(session.path) || plugin.pendingDeleteFilePaths.has(session.path) ||
+    plugin.pendingFileDeleteAcks.has(session.path)) {
+    throw new Error("Download skipped: local change pending upload or deletion")
+  }
+  const current = plugin.app.vault.getFileByPath(normalizePath(session.path))
+  if (current !== guard.file || current?.stat.mtime !== guard.mtime || current?.stat.size !== guard.size) {
+    throw new Error("Download skipped: local file changed during download")
+  }
+}
+
+// 建目录后再检查一次；这时还没写入任何内容，失败就撤掉进行中标记，
+// 否则标记旁边若是用户刚新建的文件，恢复流程会把它当成残缺文件重新下载覆盖。
+// Check again after creating the parent folder. Nothing has been written yet, so drop the in-progress
+// marker on failure; left beside a file the user created meanwhile, it would make recovery download over it.
+function assertCreateCommittable(plugin: FastSync, session: FileDownloadSession, path: string, commit: { marked: boolean }): void {
+  try {
+    assertDownloadCommittable(plugin, session)
+  } catch (e) {
+    if (commit.marked) {
+      clearDownloadCommit(plugin, path)
+      commit.marked = false
+    }
+    throw e
+  }
+}
+
 // 下载内存缓冲控制 (20MB 阈值防止 OOM)
 let currentDownloadBufferBytes = 0
 const MAX_DOWNLOAD_BUFFER_BYTES = 20 * 1024 * 1024
@@ -263,6 +324,7 @@ const formatDownloadError = (e: unknown) => {
 // completion detection / page ACK unchanged), so failures aren't surfaced as success in the status bar
 const cleanupFileDownloadSession = async (plugin: FastSync, session: FileDownloadSession, failed = false) => {
   releaseSessionMemory(session)
+  releaseDownloadOwner(plugin, session)
   plugin.fileDownloadSessions.delete(session.sessionId)
   // 清理临时目录失败不能中断记账：否则会话已移除，但失败计数、页完成与名额释放都会丢失
   // A temp-dir cleanup failure must not abort bookkeeping; otherwise the session is gone but
@@ -1017,6 +1079,7 @@ export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdate
     dump(`Receive file sync update(download): `, data.path)
     const tempKey = `temp_${data.path}`
     const tempSession: FileDownloadSession = {
+      commitGuard: captureDownloadGuard(plugin, data.path),
       path: data.path,
       contentHash: data.contentHash,
       ctime: data.ctime,
@@ -1039,12 +1102,7 @@ export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdate
     }
     void plugin.websocket.SendMessage("FileChunkDownload", requestData)
     plugin.totalFilesToDownload++
-
-    // 更新同步时间
-    // Update sync time
-    if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
-      plugin.localStorageManager.setMetadata("lastFileSyncTime", data.lastTime)
-    }
+    // lastFileSyncTime advances when the download commits, so a failed download stays eligible.
   } catch (e) {
     plugin.concurrencyLimiter.releaseSlot(slotKey)
     throw e;
@@ -1250,41 +1308,29 @@ export const receiveFileSyncChunkDownload = async function (data: FileSyncChunkD
 
   const tempKey = `temp_${data.path}`
   const tempSession = plugin.fileDownloadSessions.get(tempKey)
-  let session: FileDownloadSession
-
-  if (tempSession) {
-    session = {
-      path: data.path,
-      contentHash: data.contentHash,
-      ctime: data.ctime,
-      mtime: data.mtime,
-      lastTime: tempSession.lastTime,
-      sessionId: data.sessionId,
-      totalChunks: data.totalChunks,
-      size: data.size,
-      pageIndex: tempSession.pageIndex,
-      initialSlotKey: tempSession.initialSlotKey,
-      lastActivityAt: Date.now(),
-      ...createDownloadStorage(plugin, data.sessionId, data.size),
-    }
-    plugin.fileDownloadSessions.set(data.sessionId, session)
-    plugin.fileDownloadSessions.delete(tempKey)
-  } else {
-    session = {
-      path: data.path,
-      contentHash: data.contentHash,
-      ctime: data.ctime,
-      mtime: data.mtime,
-      lastTime: 0,
-      sessionId: data.sessionId,
-      totalChunks: data.totalChunks,
-      size: data.size,
-      initialSlotKey: `download_${data.path}`,
-      lastActivityAt: Date.now(),
-      ...createDownloadStorage(plugin, data.sessionId, data.size),
-    }
-    plugin.fileDownloadSessions.set(data.sessionId, session)
+  // A reply without a pending request (e.g. one sent before a reconnect) must not write to disk.
+  // The reply's metadata describes the server's current version and is used as is.
+  if (!tempSession) {
+    dump(`Ignore unsolicited file chunk download reply: ${data.path}`)
+    return
   }
+  const session: FileDownloadSession = {
+    commitGuard: tempSession.commitGuard,
+    path: data.path,
+    contentHash: data.contentHash,
+    ctime: data.ctime,
+    mtime: data.mtime,
+    lastTime: tempSession.lastTime,
+    sessionId: data.sessionId,
+    totalChunks: data.totalChunks,
+    size: data.size,
+    pageIndex: tempSession.pageIndex,
+    initialSlotKey: tempSession.initialSlotKey,
+    lastActivityAt: Date.now(),
+    ...createDownloadStorage(plugin, data.sessionId, data.size),
+  }
+  plugin.fileDownloadSessions.set(data.sessionId, session)
+  plugin.fileDownloadSessions.delete(tempKey)
 
   // 确保临时目录存在 (Ensure temp directory exists)
   // 并发下多个下载会话可能同时 mkdir 同一目录而抛错：catch 后复验是否已存在（并发创建属正常，吞掉）；
@@ -1749,6 +1795,7 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
     }
 
     await plugin.lockManager.withLock(normalizedPath, async () => {
+      assertDownloadCommittable(plugin, session)
       plugin.addIgnoredFile(normalizedPath)
       const timeOptions = { ...(session.ctime > 0 && { ctime: session.ctime }), ...(session.mtime > 0 && { mtime: session.mtime }) }
       markDownloadCommit(plugin, normalizedPath, { size: session.size, mtime: session.mtime, ctime: session.ctime, contentHash: session.contentHash || undefined, startedAt: Date.now() })
@@ -1760,6 +1807,8 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
             await plugin.app.vault.modifyBinary(file, completeFile.buffer as ArrayBuffer, timeOptions)
           } else {
             await ensureParentFolder(plugin, normalizedPath)
+            // Folder creation yields; a local create or cancellation may have won meanwhile.
+            assertCreateCommittable(plugin, session, normalizedPath, commit)
             await plugin.app.vault.createBinary(normalizedPath, completeFile.buffer as ArrayBuffer, timeOptions)
           }
         } else {
@@ -1770,6 +1819,8 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
             await plugin.app.vault.modifyBinary(file, first)
           } else {
             await ensureParentFolder(plugin, normalizedPath)
+            // Folder creation yields; a local create or cancellation may have won meanwhile.
+            assertCreateCommittable(plugin, session, normalizedPath, commit)
             await plugin.app.vault.createBinary(normalizedPath, first)
             file = plugin.app.vault.getFileByPath(normalizedPath)
             if (!file) throw new Error(`Created file not found: ${normalizedPath}`)
@@ -1815,6 +1866,7 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
 
     plugin.fileDownloadSessions.delete(session.sessionId)
     if (session.tempDir) await clearTempChunksDir(plugin, session.sessionId)
+    releaseDownloadOwner(plugin, session)
     plugin.downloadedFilesCount++
     plugin.recordSyncCompleted('file', session.pageIndex)
   } catch (e) {
