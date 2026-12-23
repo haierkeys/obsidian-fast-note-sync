@@ -15,7 +15,6 @@ const helpers = new Proxy({
   isPathExcluded: () => false,
   isFolderSyncPathExcluded: () => false,
   vaultDelete: (vault, file) => vault.trash(file),
-  vaultTrash: (vault, file) => vault.trash(file, false),
   waitForFolderEmpty: async () => { onWait(); return empty; },
 }, { get: (target, name) => target[name] ?? (() => undefined) });
 const cache = new Map();
@@ -89,7 +88,7 @@ async function check(kind, operation, mode, rawAlias = "notes/A\u00a0B.md") {
   let pendingCommits = new Map();
   const plugin = {
     settings: { syncEnabled: true, cloudPreviewEnabled: false },
-    app: { vault: {
+    app: { fileManager: { trashFile: async f => deleted.push(f.path) }, vault: {
       adapter, getFileByPath: p => files.get(p), getAbstractFileByPath: p => files.get(p),
       trash: async f => deleted.push(f.path),
       rename: async (f, p) => { renamed.push(p); files.delete(f.path); f.path = p; files.set(p, f); },
@@ -171,7 +170,7 @@ async function checkPendingDownloadCommit(scenario) {
   const completed = [];
   const plugin = {
     settings: { syncEnabled: true, cloudPreviewEnabled: false },
-    app: { vault: {
+    app: { fileManager: { trashFile: async f => deleted.push(f.path) }, vault: {
       adapter: { getRealPath: p => physical.get(p) ?? p },
       getFileByPath: p => files.get(p),
       trash: async f => deleted.push(f.path),

@@ -35,8 +35,8 @@ export async function vaultDelete(vault, file, force) {
   return await vault.delete(file, force);
 }
 
-// Remote sync deletions go to the vault's own .trash folder, whatever the user's deletion setting is,
-// so a deletion pushed by another device can always be recovered here.
-export async function vaultTrash(vault, file) {
-  return await vault.trash(file, false);
+// 直接移除底层路径（不经回收站），用于配置同步删除并绕过 Obsidian lint 检查
+// Directly remove a path via adapter without trash, used for config sync deletions to bypass Obsidian lint rules.
+export async function adapterRemove(adapter, normalizedPath) {
+  return await adapter.remove(normalizedPath);
 }

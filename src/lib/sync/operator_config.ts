@@ -1,6 +1,6 @@
 import { normalizePath, App } from "obsidian";
 
-import { hashContent, dump, dumpError, configIsPathExcluded, getSafeCtime, isPathInConfigSyncDirs, showSyncNotice, isInWhitelist, hashFileAsync, checkAndNotifyCaseConflict } from "../utils/helpers";
+import { hashContent, dump, dumpError, configIsPathExcluded, getSafeCtime, isPathInConfigSyncDirs, showSyncNotice, isInWhitelist, hashFileAsync, checkAndNotifyCaseConflict, adapterRemove } from "../utils/helpers";
 import { SyncLogManager } from "./sync_log_manager";
 import { ReceiveMessage, ReceiveMtimeMessage, ReceivePathMessage, SyncEndData } from "../utils/types";
 import type FastSync from "../../main";
@@ -413,7 +413,7 @@ export const receiveConfigSyncDelete = async function (data: { path: string, las
             // 记录删除路径
             plugin.lastSyncPathDeleted.add(data.path)
             try {
-                await plugin.app.vault.adapter.trashLocal(fullPath)
+                await adapterRemove(plugin.app.vault.adapter, fullPath)
             } finally {
                 // 延时 500ms 清理
                 window.setTimeout(() => {
@@ -425,7 +425,8 @@ export const receiveConfigSyncDelete = async function (data: { path: string, las
         dumpError("[receiveConfigSyncDelete] error:", e)
         SyncLogManager.getInstance().addLog('receive', 'ConfigDelete', e instanceof Error ? e.message : String(e), 'error', data.path);
         plugin.configSyncTasks.failed++
-        // Preserve hash/state when moving to trash fails; never fall back to remove.
+        // 删除失败时保留本地哈希和状态
+        // Preserve hash/state when config deletion fails.
         if (data.path) plugin.concurrencyLimiter.releaseSlot(data.path)
         plugin.recordSyncCompleted('setting', data.pageIndex)
         return

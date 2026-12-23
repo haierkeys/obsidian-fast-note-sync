@@ -15,8 +15,7 @@ let deleted = [];
 const helpers = { dump: noop, dumpError: noop, isPathExcluded: () => false,
   checkAndNotifyCaseConflict: () => false, isLargeBinarySyncRisk: () => false,
   describeBinarySyncLimit: () => '50 MB', sleep: async () => {}, logMemorySnapshot: noop,
-  vaultDelete: async (_vault, f) => deleted.push(['delete', f.path]),
-  vaultTrash: async (_vault, f) => deleted.push(['trash', f.path]) };
+  vaultDelete: async (_vault, f) => deleted.push(['delete', f.path]) };
 const code = ts.transpileModule(fs.readFileSync('src/lib/sync/operator_file.ts', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
 }).outputText;
@@ -36,7 +35,7 @@ function fixture(paths) {
   deleted = touched;
   const p = {
     settings: { syncEnabled: true, cloudPreviewEnabled: false },
-    app: { vault: {
+    app: { fileManager: { trashFile: async f => touched.push(['trash', f.path]) }, vault: {
       getFileByPath: path => items.get(path) ?? null,
       getAbstractFileByPath: path => items.get(path) ?? null,
       getFolderByPath: () => ({}),

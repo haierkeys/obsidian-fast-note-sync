@@ -57,6 +57,7 @@ const helpersRequireStub = (id) => {
       return {
         nativeFetch: () => undefined,
         vaultDelete: () => undefined,
+        adapterRemove: () => undefined,
         dump: () => undefined,
         dumpError: () => undefined,
         setLogEnabled: () => undefined,

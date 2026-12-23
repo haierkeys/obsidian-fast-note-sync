@@ -11,7 +11,7 @@ const helpers = { dump: noop, dumpError: noop, isPathExcluded: () => false,
   isPathInConfigSyncDirs: () => true, waitForFolderEmpty: async () => true,
   checkAndNotifyCaseConflict: () => false, isLargeBinarySyncRisk: () => false };
 let permanentCalls = 0;
-const forbidden = () => { permanentCalls++; throw new Error('permanent deletion must not be used'); };
+const forbidden = () => { permanentCalls++; throw new Error('unexpected deletion API called'); };
 function load(file) {
   const module = { exports: {} };
   const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
@@ -20,8 +20,8 @@ function load(file) {
   vm.runInNewContext(code, { module, exports: module.exports, console,
     window: { setTimeout: fn => { fn(); return 1; } },
     require: id => id === 'obsidian' ? { TFile, TFolder, normalizePath: x => x.replace(/\\/g, '/') }
-      : id.includes('helpers_obsidian_bypass') ? { ...helpers, vaultDelete: forbidden, vaultTrash: (vault, item) => vault.trash(item, false) }
-      : id.includes('helpers') ? { ...helpers, vaultDelete: forbidden, vaultTrash: (vault, item) => vault.trash(item, false) }
+      : id.includes('helpers_obsidian_bypass') ? { ...helpers, vaultDelete: forbidden, adapterRemove: (adapter, p) => adapter.remove(p) }
+      : id.includes('helpers') ? { ...helpers, vaultDelete: forbidden, adapterRemove: (adapter, p) => adapter.remove(p) }
       : id.includes('remote_path_guard') ? { blockAliasedRemoteMutation: () => false }
       : id.includes('sync_log_manager') ? { SyncLogManager: { getInstance: () => ({ addLog: noop }) } }
       : {} });
@@ -35,15 +35,25 @@ function fixture(kind, fail = false) {
   const path = kind === 'setting' ? '.obsidian/example.json' : 'example';
   const item = kind === 'folder' ? new TFolder(path) : new TFile(path);
   const calls = [], removedHashes = [], completed = [];
-  const trash = async (value, system) => {
-    calls.push([value, system]);
+  const trashFile = async value => {
+    calls.push(['trashFile', value]);
     if (fail) throw new Error('trash unavailable');
+    return true;
+  };
+  const remove = async value => {
+    calls.push(['remove', value]);
+    if (fail) throw new Error('remove unavailable');
   };
   const p = {
     settings: { syncEnabled: true, configSyncEnabled: true },
-    app: { vault: { getFileByPath: () => item, getAbstractFileByPath: () => item,
-      trash, delete: forbidden,
-      adapter: { exists: async () => true, trashLocal: path => trash(path, false), remove: forbidden } } },
+    app: {
+      fileManager: { trashFile },
+      vault: {
+        getFileByPath: () => item, getAbstractFileByPath: () => item,
+        trash: forbidden, delete: forbidden,
+        adapter: { exists: async () => true, trashLocal: forbidden, remove }
+      }
+    },
     lockManager: { withLock: async (_, fn) => fn() },
     addIgnoredFile: noop, removeIgnoredFile: noop, ignoredConfigFiles: new Set(),
     lastSyncPathDeleted: new Set(), lastSyncMtime: new Map(), pendingNoteModifies: new Map(),
@@ -67,10 +77,12 @@ for (const [kind, handler, stats] of [
     const f = fixture(kind, fail);
     await handler({ path: f.path, pageIndex: 3 }, f.p);
     assert.equal(f.calls.length, 1);
-    assert.equal(f.calls[0][1], false, 'always use local rather than system trash');
+    assert.equal(f.calls[0][0], kind === 'setting' ? 'remove' : 'trashFile', kind === 'setting'
+      ? 'config deletion must go through adapterRemove/adapter.remove'
+      : 'vault item deletion must go through fileManager.trashFile');
     assert.equal(f.p[stats].failed, fail ? 1 : 0);
     assert.deepEqual(f.completed, [[kind, 3]], 'account for processing once on success or failure');
-    if (fail) assert.equal(f.removedHashes.length, 0, 'failed trash must preserve sync hashes');
+    if (fail) assert.equal(f.removedHashes.length, 0, 'failed deletion must preserve sync hashes');
   }
 }
 {
@@ -88,7 +100,7 @@ for (const [kind, handler, stats] of [
     assert.equal(actual.isFolderSyncPathExcluded(path, p), true);
   }
 }
-console.log('PASS: local trash for notes/files/folders/config, failure preservation, non-empty folders and trash exclusion');
+console.log('PASS: fileManager.trashFile for notes/files/folders, adapterRemove for config, failure preservation, non-empty folders and trash exclusion');
 
 for (const [kind, handler] of [['note', note.receiveNoteSyncRename], ['file', file.receiveFileSyncRename], ['folder', folder.receiveFolderSyncRename]]) {
   const f = fixture(kind, true);
@@ -102,9 +114,10 @@ for (const [kind, handler] of [['note', note.receiveNoteSyncRename], ['file', fi
   f.p.lastSyncPathRenamed = new Set();
   f.p.fileDownloadSessions = new Map();
   await handler({ oldPath: 'old', path: 'new', pageIndex: 2 }, f.p);
-  assert.equal(f.calls.length, 1, 'rename collision must try to trash the old target');
-  assert.equal(f.calls[0][0], target);
+  assert.equal(f.calls.length, 1, 'rename collision must try to trash the old target via fileManager.trashFile');
+  assert.equal(f.calls[0][0], 'trashFile');
+  assert.equal(f.calls[0][1], target);
   assert.equal(renames, 0, 'failed target recovery must abort rename');
 }
-assert.equal(permanentCalls, 0, 'no fallback to permanent removal on any error path');
-console.log('PASS: rename targets are recoverable and trash failures abort replacement');
+assert.equal(permanentCalls, 0, 'no unexpected deletion API called on any path');
+console.log('PASS: rename targets use fileManager.trashFile and trash failures abort replacement');

@@ -49,7 +49,6 @@ const helpers = {
   getSafeCtime: (stat) => stat.ctime,
   sleep: async () => {},
   vaultDelete: async (vault, file) => vault.trash(file),
-  vaultTrash: async (vault, file) => vault.trash(file, false),
 };
 
 const mod = { exports: {} };
@@ -234,7 +233,7 @@ function createFixture({ withAppend = true, existing = null, readonly = false } 
     lastSyncPathRenamed: new Set(),
     downloadedFilesCount: 0,
     totalFilesToDownload: 0,
-    app: { vault },
+    app: { vault, fileManager: { trashFile: async (file) => { files.delete(file.path); } } },
     lockManager: {
       withLock: async (_path, fn) => fn(),
     },

@@ -43,7 +43,6 @@ const helpers = {
   isPathExcluded: () => false,
   hashContent: (p) => "ph:" + p,
   vaultDelete: async (v, f) => v.delete(f),
-  vaultTrash: async (v, f) => v.delete(f),
 };
 
 const mod = { exports: {} };
@@ -151,6 +150,12 @@ function fixture(options = {}) {
     lastSyncMtime: new Map([[nfc, 100]]),
     lastSyncPathDeleted: new Set(),
     app: {
+      fileManager: {
+        trashFile: async (f) => {
+          deleted.push(f.path);
+          files.delete(f.path);
+        },
+      },
       vault: {
         getFileByPath: (p) => files.get(p),
         delete: async (f) => {
