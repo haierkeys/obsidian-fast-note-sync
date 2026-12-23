@@ -25,7 +25,9 @@ function load(file, extra = {}, globals = {}) {
 }
 
 {
-  const { SyncProgressTracker } = load('src/lib/sync/sync_progress_tracker.ts', {}, {
+  const { SyncProgressTracker } = load('src/lib/sync/sync_progress_tracker.ts', {
+    '../../i18n/lang': { $: key => key }
+  }, {
     window: { setTimeout: () => 1, clearTimeout: noop }
   });
   const tracker = new SyncProgressTracker();
@@ -42,8 +44,41 @@ function load(file, extra = {}, globals = {}) {
 
 console.log('PASS: negotiated page completion');
 {
-  const { checkSyncCompletion } = load('src/lib/sync/operator.ts', {
+  const timers = new Map();
+  let nextId = 1;
+  const { SyncProgressTracker } = load('src/lib/sync/sync_progress_tracker.ts', {
     '../../i18n/lang': { $: key => key }
+  }, {
+    window: {
+      setTimeout: fn => { const id = nextId++; timers.set(id, fn); return id; },
+      clearTimeout: id => timers.delete(id)
+    }
+  });
+  const acks = [];
+  const tracker = new SyncProgressTracker();
+  tracker.onPageComplete = (_type, page) => acks.push(page);
+  tracker.reset(['file']);
+  tracker.recordPageProgress('file', 0, 1, false, true);
+  tracker.recordPageProgress('file', 1, 1, true, true);
+  tracker.recordUploadComplete('file');
+  tracker.recordCompleted('file', 0);
+  tracker.recordCompleted('file', 1);
+  assert.equal(tracker.isTypeFullyDone('file'), true);
+  assert.deepEqual(acks, [0]);
+  const pending = [...timers.values()];
+  timers.clear();
+  for (const fn of pending) fn();
+  assert.deepEqual(acks, [0], 'completed type must not resend stagnation ACK');
+  assert.equal(timers.size, 0, 'completed type must not reschedule stagnation timer');
+}
+console.log('PASS: completed type stops stagnation timer');
+{
+  const { checkSyncCompletion } = load('src/lib/sync/operator.ts', {
+    '../../i18n/lang': { $: key => key },
+    './operator_file': {
+      recoverInterruptedDownloads: async () => {},
+      checkAndUploadAttachments: async () => {}
+    }
   }, { WebSocket: { OPEN: 1 } });
   for (const failed of [0, 1]) {
     const metadata = new Map();

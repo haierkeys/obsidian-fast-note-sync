@@ -405,7 +405,11 @@ export class WebSocketManager {
         } else if (data.data && typeof data.data.path === "string") {
           const path = data.data.path;
           this.plugin.concurrencyLimiter.releaseSlot(path);
-          this.plugin.fileSyncTasks.completed++;
+          // 消费所属下载页索引并按页归账，避免协商分页模式下通用错误导致页桶永久未完成
+          // Consume owning download page index and attribute completion to that page to avoid stalling negotiated paged syncs on generic errors
+          const pushPageIndex = this.plugin.syncState.pendingFilePushPageIndex.get(path);
+          this.plugin.syncState.pendingFilePushPageIndex.delete(path);
+          this.plugin.recordSyncCompleted('file', pushPageIndex);
         }
       }
     } else {

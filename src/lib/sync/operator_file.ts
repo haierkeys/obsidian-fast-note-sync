@@ -1959,7 +1959,11 @@ export const receiveFileUploadSessionNotFound = function (sessionId: string, plu
     }
     plugin.concurrencyLimiter.releaseSlot(path)
     plugin.fileSyncTasks.failed++
-    plugin.fileSyncTasks.completed++
+    // 消费所属下载页索引并按页归账，避免协商分页模式下 463 错误导致页桶永久未完成
+    // Consume owning download page index and attribute completion to that page to avoid stalling negotiated paged syncs on 463 errors
+    const pushPageIndex = plugin.syncState.pendingFilePushPageIndex.get(path)
+    plugin.syncState.pendingFilePushPageIndex.delete(path)
+    plugin.recordSyncCompleted('file', pushPageIndex)
     dump(`FileUploadSessionNotFound: Cleaned active state and completed task for path: ${path} (${sessionId})`)
   }
 }
