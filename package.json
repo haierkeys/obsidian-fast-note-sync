@@ -17,8 +17,8 @@
     "test": "node scripts/run-tests.mjs",
     "ver": "node ./scripts/update-version.js",
     "dist": "npx tsx scripts/copy-dist.ts",
-    "translate": "node scripts/translate-i18n.mjs --model Qwen/Qwen3.6-35B-A3B",
-    "tl": "node scripts/translate-i18n.mjs --model Qwen/Qwen3.6-35B-A3B",
+    "translate": "node scripts/translate-i18n.mjs --model deepseek-ai/DeepSeek-V4.1-Flash",
+    "tl": "node scripts/translate-i18n.mjs --model deepseek-ai/DeepSeek-V4.1-Flash",
     "icons": "node scripts/obfuscate_icons.js --compress --width 300",
     "proto": "pbjs -t static-module -w es6 -o src/pb/v1/sync.js ../../../../../@GoApps/fast-note-sync-service/internal/proto/v1/sync.proto && pbts -o src/pb/v1/sync.d.ts src/pb/v1/sync.js && node scripts/fix-proto.cjs"
   },
