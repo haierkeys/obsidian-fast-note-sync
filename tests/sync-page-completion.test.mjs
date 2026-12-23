@@ -76,6 +76,7 @@ console.log('PASS: completed type stops stagnation timer');
   const { checkSyncCompletion } = load('src/lib/sync/operator.ts', {
     '../../i18n/lang': { $: key => key },
     './operator_file': {
+      sweepStalledDownloadSessions: async () => 0,
       recoverInterruptedDownloads: async () => {},
       checkAndUploadAttachments: async () => {}
     }

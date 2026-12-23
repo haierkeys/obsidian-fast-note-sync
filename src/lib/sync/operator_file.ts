@@ -292,7 +292,7 @@ const failFileDownloadSession = async (plugin: FastSync, session: FileDownloadSe
   });
   await cleanupFileDownloadSession(plugin, session, true)
   if (releaseSlot) {
-    plugin.concurrencyLimiter.releaseSlot(`download_${session.path}`)
+    plugin.concurrencyLimiter.releaseSlot(session.initialSlotKey || `download_${session.path}`)
   }
 }
 
@@ -309,7 +309,7 @@ export const sweepStalledDownloadSessions = async (plugin: FastSync, idleMs = DO
   lastDownloadSweepAt = now
   const stalled: Array<[string, FileDownloadSession]> = []
   for (const [key, session] of plugin.fileDownloadSessions) {
-    if (session.lastActivityAt !== undefined && now - session.lastActivityAt > idleMs) stalled.push([key, session])
+    if (!session.isCompleting && session.lastActivityAt !== undefined && now - session.lastActivityAt > idleMs) stalled.push([key, session])
   }
   for (const [key, session] of stalled) {
     plugin.fileDownloadSessions.delete(key)
@@ -1696,6 +1696,8 @@ const ensureParentFolder = async (plugin: FastSync, normalizedPath: string) => {
 }
 
 const handleFileChunkDownloadComplete = async function (session: FileDownloadSession, plugin: FastSync) {
+  if (session.isCompleting) return
+  session.isCompleting = true
   const slotKey = session.initialSlotKey || `download_${session.path}`;
   const normalizedPath = normalizePath(session.path)
   const commit = { marked: false }

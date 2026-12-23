@@ -117,7 +117,7 @@ export function checkSyncCompletion(plugin: FastSync, intervalId?: number, _sync
   // Completion is determined by acknowledgements, never total elapsed time.
   // Large vaults can keep making progress for hours; request and connection
   // failures retain their own timeout/cleanup paths.
-  void sweepStalledDownloadSessions(plugin);
+  void sweepStalledDownloadSessions(plugin).catch(e => dumpError("[Sync] Stalled download sweep failed", e));
 
   const ws = plugin.websocket.ws;
   const bufferedAmount = ws && ws.readyState === WebSocket.OPEN ? ws.bufferedAmount : 0;

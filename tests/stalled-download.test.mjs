@@ -62,4 +62,23 @@ assert.equal(await sweepStalledDownloadSessions(plugin, 0, now + 1000), 0);
   assert.deepEqual(done, [['file', 7]]);
   assert.equal(p2.fileSyncTasks.failed, 1);
 }
+
+// Completing sessions must not be evicted, and renamed sessions must release initialSlotKey
+{
+  const rel = [], done = [];
+  const p3 = { ...plugin, fileSyncTasks: { failed: 0 },
+    fileDownloadSessions: new Map([
+      ['committing', { path: 'big.zip', sessionId: 'committing', totalChunks: 10, size: 1, pageIndex: 1,
+        tempDir: '.plugin/temp-chunks/committing', downloadedChunks: new Set(), lastActivityAt: now, isCompleting: true }],
+      ['renamed', { path: 'renamed.mp3', sessionId: 'renamed', totalChunks: 3, size: 1, pageIndex: 4,
+        initialSlotKey: 'download_old.mp3', tempDir: '.plugin/temp-chunks/renamed', downloadedChunks: new Set(), lastActivityAt: now }],
+    ]),
+    recordSyncCompleted: (type, page) => done.push([type, page]),
+    concurrencyLimiter: { releaseSlot: key => rel.push(key) } };
+  assert.equal(await sweepStalledDownloadSessions(p3, 120000, now + 400000), 1);
+  assert.deepEqual([...p3.fileDownloadSessions.keys()], ['committing']);
+  assert.deepEqual(rel, ['download_old.mp3']);
+  assert.deepEqual(done, [['file', 4]]);
+  assert.equal(p3.fileSyncTasks.failed, 1);
+}
 console.log('stalled download watchdog tests passed');

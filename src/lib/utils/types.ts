@@ -106,6 +106,8 @@ export interface FileDownloadSession {
     initialSlotKey?: string;
     /** Last time a response or chunk arrived for this session; used by the stalled-download watchdog */
     lastActivityAt?: number;
+    /** 是否已收齐分片进入组装写盘阶段，避免写盘耗时过长被看门狗误杀或重复触发完成 / True once all chunks arrived and commit started, preventing watchdog false positives or duplicate completion */
+    isCompleting?: boolean;
 }
 
 export interface ReceiveMtimeMessage {
