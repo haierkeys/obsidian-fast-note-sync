@@ -333,6 +333,7 @@ export default {
   "ui.log.summary.no_changes": "Изменений нет",
 
   // --- ui.log.action ---
+  "ui.log.action.ConnectionClosed": "Соединение синхронизации закрыто",
   "ui.log.action.VaultScanning_full": "Ход вычисления хешей хранилища (полная синхронизация)",
   "ui.log.action.VaultScanning_incremental": "Ход вычисления хешей хранилища (инкрементная синхронизация)",
   "ui.log.action.VaultScanningSummary_full": "Начало синхронизации (полная) — вычисление хешей",

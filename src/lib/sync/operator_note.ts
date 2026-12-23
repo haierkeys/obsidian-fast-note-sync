@@ -62,7 +62,7 @@ export const noteModify = async function (file: TAbstractFile, plugin: FastSync,
         plugin.pendingNoteModifies.set(file.path, contentHash)
         plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
       }
-      await plugin.concurrencyLimiter.waitForSlot(file.path)
+      if (!await plugin.concurrencyLimiter.waitForSlot(file.path)) return
       void plugin.websocket.SendMessage("NoteModify", data)
       dump(`Note modify send`, data.path, data.contentHash, data.mtime, data.pathHash)
     } finally {
@@ -99,7 +99,7 @@ export const noteDelete = async function (file: TAbstractFile, plugin: FastSync,
         path: file.path,
         pathHash: hashContent(file.path),
       }
-      await plugin.concurrencyLimiter.waitForSlot(file.path)
+      if (!await plugin.concurrencyLimiter.waitForSlot(file.path)) return
       void plugin.websocket.SendMessage("NoteDelete", data, undefined, () => {
         // 消息真正写入 TCP 缓冲区后加入 pending set，等待 NoteDeleteAck 再删 hash
         // Add to pending set only after message is actually buffered; remove hash only on NoteDeleteAck
@@ -130,7 +130,7 @@ export const noteDeleteByPath = async function (filePath: string, plugin: FastSy
     plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
     plugin.addIgnoredFile(filePath)
     try {
-      await plugin.concurrencyLimiter.waitForSlot(filePath)
+      if (!await plugin.concurrencyLimiter.waitForSlot(filePath)) return
       void plugin.websocket.SendMessage("NoteDelete", {
         vault: plugin.settings.vault,
         path: filePath,
@@ -205,7 +205,7 @@ export const noteRename = async function (file: TAbstractFile, oldfile: string, 
       // 将重命名信息存入 Map（key 为 newPath），等待服务端 NoteRenameAck 按 path 精确匹配后再更新 hashManager
       // Store rename info in Map (keyed by newPath), update hashManager only after server NoteRenameAck matches by path
       plugin.pendingNoteRenames.set(file.path, { oldPath: oldfile, newPath: file.path, contentHash })
-      await plugin.concurrencyLimiter.waitForSlot(file.path, true)
+      if (!await plugin.concurrencyLimiter.waitForSlot(file.path, true)) return
       void plugin.websocket.SendMessage("NoteRename", data)
       dump(`Note rename send`, data.path, data.pathHash)
     } finally {
@@ -237,6 +237,7 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
           // Fail-safe: before overwriting, check for unsynced local edits so a server push
           // doesn't blindly clobber changes the user just made
           const hasPendingLocalEdit = plugin.pendingNoteModifies.has(data.path)
+          let localContentHash: string | null = null
           let hasDivergedSinceLastSync = false
           if (!hasPendingLocalEdit) {
             const knownSyncMtime = plugin.lastSyncMtime.get(data.path)
@@ -246,7 +247,7 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
               // mtime is newer than what we last synced; confirm with content hash whether
               // local content actually diverged from the known baseline
               const knownBaseHash = plugin.fileHashManager.getPathHash(normalizedPath)
-              let localContentHash = plugin.fileHashManager.getValidHash(normalizedPath, file.stat.mtime, file.stat.size)
+              localContentHash = plugin.fileHashManager.getValidHash(normalizedPath, file.stat.mtime, file.stat.size)
               if (localContentHash === null) {
                 const localContent = await plugin.app.vault.read(file)
                 localContentHash = await hashContentAsync(localContent)
@@ -256,44 +257,68 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
           }
 
           if (hasPendingLocalEdit || hasDivergedSinceLastSync || plugin.syncState.conflictedPaths.has(normalizedPath)) {
-            dump(`[FastSync] Skip overwrite, local unsynced edit detected: ${normalizedPath}`)
-
-            // 如果存在未同步的本地修改或已在冲突列表中，将服务端最新推送的内容写入/更新到远端备份文件 xxx.remote.md
-            // If local unsynced edit exists or path is in conflict state, write/update the server's latest content into xxx.remote.md
-            try {
-              const adapter = plugin.app.vault.adapter;
-              const conflictDir = `${getPluginDir(plugin)}/conflict-notes`;
-              const safeName = normalizedPath.replace(/\.md$/, "").replace(/[/\\]/g, "_");
-              const pathHash = hashContent(normalizedPath);
-              const baseBackupPath = `${conflictDir}/${safeName}_${pathHash}.base.md`;
-              const remoteBackupPath = `${conflictDir}/${safeName}_${pathHash}.remote.md`;
-
-              if (!(await adapter.exists(conflictDir))) {
-                await adapter.mkdir(conflictDir);
+            // 仅在命中冲突保护分支时按需计算本地与远端内容哈希，优先复用缓存以避免正常覆盖的额外读盘开销
+            // Only resolve local and remote hashes inside the conflict guard, preferring cache to avoid
+            // extra disk reads on normal non-conflicting overwrites
+            if (localContentHash === null) {
+              localContentHash = plugin.fileHashManager.getValidHash(normalizedPath, file.stat.mtime, file.stat.size)
+              if (localContentHash === null) {
+                const localContent = await plugin.app.vault.read(file)
+                localContentHash = await hashContentAsync(localContent)
               }
+            }
+            const remoteContentHash = data.contentHash || await hashContentAsync(data.content)
+            const contentsMatch = localContentHash === remoteContentHash
+            const baseHashNow = plugin.fileHashManager.getPathHash(normalizedPath)
 
-              // 写入服务端最新推送的内容至 remote 备份文件
-              await adapter.write(remoteBackupPath, data.content || "");
-
-              // 若 base 备份不存在，使用当前本地内容建立初始 base 备份
-              if (!(await adapter.exists(baseBackupPath))) {
-                const localContent = await plugin.app.vault.read(file);
-                await adapter.write(baseBackupPath, localContent);
-              }
-
-              dump(`[FastSync] Updated remote backup file for conflict: ${remoteBackupPath}`);
-            } catch (err) {
-              dumpError(`[FastSync] Failed to update remote backup file: ${normalizedPath}`, err);
+            // 服务端仅回放未变更的旧基线时不构成双端并发修改：保留本地修改并记录为待推送
+            // A replay of the unchanged server baseline is not a two-sided edit: keep local changes pending
+            if (!contentsMatch && baseHashNow !== null && remoteContentHash === baseHashNow) {
+              plugin.pendingNoteModifies.set(normalizedPath, localContentHash)
+              plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
+              return
             }
 
-            // 保持在冲突列表中并刷新状态栏
-            plugin.syncState.conflictedPaths.add(normalizedPath);
-            plugin.syncState.newConflictedPathsThisRound.add(normalizedPath);
-            plugin.localStorageManager.setConflictedPaths(plugin.syncState.conflictedPaths);
-            plugin.statusBarManager.updateConflictBadge();
+            if (!contentsMatch) {
+              dump(`[FastSync] Skip overwrite, local unsynced edit detected: ${normalizedPath}`)
 
-            SyncLogManager.getInstance().addLog('receive', 'NoteModifyConflict', `本地存在未同步的改动，跳过服务端覆盖，等待下一轮同步处理冲突: ${normalizedPath}`, 'cancelled', data.path)
-            return
+              // 如果存在未同步的本地修改或已在冲突列表中，将服务端最新推送的内容写入/更新到远端备份文件 xxx.remote.md
+              // If local unsynced edit exists or path is in conflict state, write/update the server's latest content into xxx.remote.md
+              try {
+                const adapter = plugin.app.vault.adapter;
+                const conflictDir = `${getPluginDir(plugin)}/conflict-notes`;
+                const safeName = normalizedPath.replace(/\.md$/, "").replace(/[/\\]/g, "_");
+                const pathHash = hashContent(normalizedPath);
+                const baseBackupPath = `${conflictDir}/${safeName}_${pathHash}.base.md`;
+                const remoteBackupPath = `${conflictDir}/${safeName}_${pathHash}.remote.md`;
+
+                if (!(await adapter.exists(conflictDir))) {
+                  await adapter.mkdir(conflictDir);
+                }
+
+                // 写入服务端最新推送的内容至 remote 备份文件
+                await adapter.write(remoteBackupPath, data.content || "");
+
+                // 若 base 备份不存在，使用当前本地内容建立初始 base 备份
+                if (!(await adapter.exists(baseBackupPath))) {
+                  const localContent = await plugin.app.vault.read(file);
+                  await adapter.write(baseBackupPath, localContent);
+                }
+
+                dump(`[FastSync] Updated remote backup file for conflict: ${remoteBackupPath}`);
+              } catch (err) {
+                dumpError(`[FastSync] Failed to update remote backup file: ${normalizedPath}`, err);
+              }
+
+              // 保持在冲突列表中并刷新状态栏
+              plugin.syncState.conflictedPaths.add(normalizedPath);
+              plugin.syncState.newConflictedPathsThisRound.add(normalizedPath);
+              plugin.localStorageManager.setConflictedPaths(plugin.syncState.conflictedPaths);
+              plugin.statusBarManager.updateConflictBadge();
+
+              SyncLogManager.getInstance().addLog('receive', 'NoteModifyConflict', `本地存在未同步的改动，跳过服务端覆盖，等待下一轮同步处理冲突: ${normalizedPath}`, 'cancelled', data.path)
+              return
+            }
           }
 
           await plugin.app.vault.modify(file, data.content, { ...(data.ctime > 0 && { ctime: data.ctime }), ...(data.mtime > 0 && { mtime: data.mtime }) })
@@ -410,7 +435,10 @@ export const receiveNoteUpload = async function (data: ReceivePathMessage, plugi
   // Overwrites any stale pending entry left by a previously interrupted noteModify.
   plugin.pendingNoteModifies.set(file.path, contentHash)
   plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
-  await plugin.concurrencyLimiter.waitForSlot(file.path)
+  if (!await plugin.concurrencyLimiter.waitForSlot(file.path)) {
+    plugin.removeIgnoredFile(file.path)
+    return
+  }
   void plugin.websocket.SendMessage("NoteModify", sendData, undefined, () => {
     plugin.removeIgnoredFile(file.path)
   }, (data as ReceivePathMessage & { context?: string }).context)
@@ -422,8 +450,12 @@ export const receiveNoteUpload = async function (data: ReceivePathMessage, plugi
  */
 export const receiveNoteSyncMtime = async function (data: ReceiveMtimeMessage, plugin: FastSync) {
   if (plugin.settings.syncEnabled == false) return
+  const pushPageIndex = plugin.syncState.pendingNotePushPageIndex.get(data.path);
+  const completionPageIndex = pushPageIndex ?? data.pageIndex;
+  plugin.syncState.pendingNotePushPageIndex.delete(data.path);
+  plugin.concurrencyLimiter.releaseSlot(data.path);
   if (isPathExcluded(data.path, plugin)) {
-    plugin.recordSyncCompleted('note', data.pageIndex)
+    plugin.recordSyncCompleted('note', completionPageIndex)
     return
   }
   dump(`Receive note sync mtime:`, data.path, data.mtime)
@@ -464,7 +496,7 @@ export const receiveNoteSyncMtime = async function (data: ReceiveMtimeMessage, p
     }
     plugin.noteSyncTasks.failed++
   } finally {
-    plugin.recordSyncCompleted('note', data.pageIndex)
+    plugin.recordSyncCompleted('note', completionPageIndex)
   }
 }
 
