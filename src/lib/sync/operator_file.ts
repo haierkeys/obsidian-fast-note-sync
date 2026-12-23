@@ -584,14 +584,21 @@ export const fileRename = async function (file: TAbstractFile, oldfile: string, 
         // 若旧路径有未完成下载写盘标记，迁移到新路径并跳过对残缺文件计算哈希
         // Move any pending download commit marker to the new path and skip hashing the truncated file
         const movedPendingCommit = moveDownloadCommit(plugin, oldfile, file.path)
+        const { mtime, size } = file.stat
+        // 基准哈希是上次同步的内容；本地若有未同步的修改，就不能和现在的时间、大小配对
+        // The base hash is that of the last synced content; with unsynced local changes it must not be paired
+        // with the current mtime and size
+        const cachedHash = plugin.fileHashManager.getValidHash(oldfile, mtime, size)
         let contentHash: string | null = null
+        let isCurrent = false
         if (movedPendingCommit) {
           contentHash = ""
         } else {
           contentHash = plugin.fileHashManager.getPathHash(oldfile)
+          isCurrent = contentHash != null && contentHash === cachedHash
           if (contentHash == null) {
             // 尝试新路径哈希缓存 (Try new path cache)
-            contentHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
+            contentHash = plugin.fileHashManager.getValidHash(file.path, mtime, size);
             if (contentHash == null) {
               if (isLargeBinarySyncRisk(file.stat.size, plugin)) {
                 dump(`Skip rename hash for large attachment (${describeBinarySyncLimit(plugin)} limit): ${file.path}`, file.stat.size)
@@ -599,6 +606,7 @@ export const fileRename = async function (file: TAbstractFile, oldfile: string, 
               }
               contentHash = await hashFileAsync(plugin.app, file.path)
             }
+            isCurrent = true
           }
         }
 
@@ -611,7 +619,7 @@ export const fileRename = async function (file: TAbstractFile, oldfile: string, 
         }
         // 将重命名推入待确认队列，等待服务端 FileRenameAck 后再更新 hashManager
         // Push rename to pending queue; hashManager will be updated after server FileRenameAck
-        plugin.pendingFileRenames.push({ oldPath: oldfile, newPath: file.path, contentHash })
+        plugin.pendingFileRenames.push({ oldPath: oldfile, newPath: file.path, contentHash, mtime: isCurrent ? mtime : 0, size: isCurrent ? size : 0 })
         await plugin.concurrencyLimiter.waitForSlot(file.path, true)
         void plugin.websocket.SendMessage("FileRename", data)
       }
@@ -1521,6 +1529,9 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
           await vaultDelete(plugin.app.vault, targetFile)
         }
 
+        // 本地内容可能与服务端不同，相同时才能把服务端的哈希和本地文件配对
+        // The local content may differ from the server's; pair the server's hash with the file only if it matches
+        const isCurrent = !!data.contentHash && plugin.fileHashManager.getValidHash(data.oldPath, file.stat.mtime, file.stat.size) === data.contentHash
         await plugin.app.vault.rename(file, normalizedNewPath)
         // 旧路径若有未完成下载写盘标记，迁移到新路径；否则说明是完整文件覆盖新路径，清除新路径上残留的旧标记
         // Move any pending commit marker from the old path; otherwise clear any stale marker on the overwritten target path
@@ -1548,7 +1559,7 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
         // Do not bind the server's complete hash to a possibly truncated file; recovery will update it
         if (!hadPendingOld) {
           const renamedFile = plugin.app.vault.getFileByPath(normalizedNewPath)
-          plugin.fileHashManager.setFileHash(data.path, data.contentHash || "", renamedFile instanceof TFile ? renamedFile.stat.mtime : 0, renamedFile instanceof TFile ? renamedFile.stat.size : 0)
+          plugin.fileHashManager.setFileHash(data.path, data.contentHash || "", isCurrent && renamedFile instanceof TFile ? renamedFile.stat.mtime : 0, isCurrent && renamedFile instanceof TFile ? renamedFile.stat.size : 0)
         }
 
         // 更新同步时间
@@ -1594,8 +1605,8 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
       }
       void plugin.websocket.SendMessage("FileRePush", rePushData)
       if (data.contentHash) {
-        const targetFile = plugin.app.vault.getFileByPath(normalizePath(data.path))
-        plugin.fileHashManager.setFileHash(data.path, data.contentHash, targetFile instanceof TFile ? targetFile.stat.mtime : 0, targetFile instanceof TFile ? targetFile.stat.size : 0)
+        // 本地若有文件，其内容与该哈希不同，不能配对 / A local file, if any, has different content: do not pair it
+        plugin.fileHashManager.setFileHash(data.path, data.contentHash)
       }
     }
   }, { maxRetries: 10, retryInterval: 100 }).catch(e => {
@@ -1886,8 +1897,7 @@ export const receiveFileRenameAck = function (data: { lastTime?: number }, plugi
     // 新路径仍有未完成下载写盘标记时不写入残缺文件哈希，待恢复下载完成后写入
     // Skip caching hash while the new path still has a pending download commit; recovery will update it
     if (!hasPendingDownloadCommit(plugin, pending.newPath)) {
-      const file = plugin.app.vault.getFileByPath(normalizePath(pending.newPath))
-      plugin.fileHashManager.setFileHash(pending.newPath, pending.contentHash, file?.stat.mtime || 0, file?.stat.size || 0)
+      plugin.fileHashManager.setFileHash(pending.newPath, pending.contentHash, pending.mtime, pending.size)
     }
   }
   if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
