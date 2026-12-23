@@ -34,3 +34,9 @@ export async function nativeFetch(input, init) {
 export async function vaultDelete(vault, file, force) {
   return await vault.delete(file, force);
 }
+
+// Remote sync deletions go to the vault's own .trash folder, whatever the user's deletion setting is,
+// so a deletion pushed by another device can always be recovered here.
+export async function vaultTrash(vault, file) {
+  return await vault.trash(file, false);
+}

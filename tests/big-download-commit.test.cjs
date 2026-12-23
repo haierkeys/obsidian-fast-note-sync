@@ -49,6 +49,7 @@ const helpers = {
   getSafeCtime: (stat) => stat.ctime,
   sleep: async () => {},
   vaultDelete: async (vault, file) => vault.trash(file),
+  vaultTrash: async (vault, file) => vault.trash(file, false),
 };
 
 const mod = { exports: {} };

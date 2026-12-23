@@ -43,6 +43,7 @@ const helpers = {
   isPathExcluded: () => false,
   hashContent: (p) => "ph:" + p,
   vaultDelete: async (v, f) => v.delete(f),
+  vaultTrash: async (v, f) => v.delete(f),
 };
 
 const mod = { exports: {} };
