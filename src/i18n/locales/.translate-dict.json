@@ -583,5 +583,18 @@
   "setting.debug.version_install_example": "e4b2055e6e1ad1277eaa3f4d15d7541e",
   "ui.status.stalled_restarting": "2950b4cc22374a753cf45897d2fc0a46",
   "ui.log.summary.title_stalled_full": "12542668e8ee9c1b4c961ee3d0f9cce2",
-  "ui.log.summary.title_stalled_inc": "d398e60cb6a09b4ee65aebe3ffe52047"
+  "ui.log.summary.title_stalled_inc": "d398e60cb6a09b4ee65aebe3ffe52047",
+  "setting.remote.clipboard_unavailable": "c81b42b841656895b8941d056416384f",
+  "setting.remote.clipboard_read_failed": "ed3890633ab33bb6f68247d0f3052944",
+  "setting.remote.invalid_config": "3fb41b023436e92567acc8a7f4631df1",
+  "setting.remote.manual_paste_hint": "871dd12a2adf99479e284ae5a2acdd0e",
+  "setting.remote.manual_paste_placeholder": "69d0d0ff6fa5385602b55ff8c0f70226",
+  "setting.remote.manual_paste_apply": "d4f806d2ae0b3ee51bc71a473dae0e1b",
+  "setting.support.copy_diagnostics": "f024fb8944c1e50d26880a76f2ab40f8",
+  "setting.support.copy_diagnostics_desc": "4c03e54b645e4d18d7cc78a161c2e88e",
+  "setting.support.copy_diagnostics_failed": "8fa7396419dae83a456eed063c1db5bd",
+  "ui.log.action.NoteEmptyProbe": "72ea9d6471db512fb9d5705623858b1c",
+  "ui.conflict.missing_local": "c879c94f42b127bb85a46a87fea6a993",
+  "ui.conflict.open_failed": "d046f38bc3a298af27be20cf03e7f67d",
+  "ui.conflict.remove_from_list": "e6a5da54e1a4c331423475667381a924"
 }
