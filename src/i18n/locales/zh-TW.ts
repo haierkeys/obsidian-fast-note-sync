@@ -374,6 +374,7 @@ export default {
   "ui.log.action.NoteSyncRename": "筆記同步重命名",
   "ui.log.action.NoteModify": "筆記修改",
   "ui.log.action.NoteModifyConflict": "筆記修改衝突",
+  "ui.log.action.NoteEmptyProbe": "空白筆記伺服器探測",
   "ui.log.action.ConfigModifyConflict": "設定修改衝突",
   "ui.log.action.FolderDeleteSkipped": "資料夾刪除跳過",
   "ui.log.action.NoteDelete": "筆記刪除",

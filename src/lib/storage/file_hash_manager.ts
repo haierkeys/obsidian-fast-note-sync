@@ -115,6 +115,10 @@ export class FileHashManager {
     if (!hasRestoredSync) {
       dump("FileHashManager: sync baseline is empty, migrating from local hash cache...");
       for (const [path, cache] of this.hashMap.entries()) {
+        // #205：0 字节空文件没有可信同步基线，迁移时跳过，避免伪造基线绕过空白笔记探测
+        // #205: zero-byte empty files have no trusted sync baseline; skip them in migration
+        // so a fabricated baseline never bypasses the empty-note probe
+        if (cache.size === 0) continue;
         this.syncHashMap.set(path, cache.hash);
       }
       this.saveSyncToStorage();

@@ -4,6 +4,7 @@ import { invalidateFileDownloads, handleFileChunkDownload, BINARY_PREFIX_FILE_SY
 import { dump, addRandomParam, showSyncNotice, safeStringify, getPluginDir, hashContent } from "../utils/helpers";
 import { enSendDTOToProtobuf, deReceivePacket } from "../../pb/protobuf_mapper";
 import { receiveOperators, startupSync, startupFullSync, settleAllBatchSendSessionsOnClose } from "./operator";
+import { clearEmptyNoteProbes, isEmptyNoteProbePending, releaseEmptyNoteProbe } from "./operator_note";
 import { SyncLogManager } from "./sync_log_manager";
 import * as WSAction from "./websocket_action";
 import { WebSocketClient } from "./websocket_client";
@@ -182,6 +183,9 @@ export class WebSocketManager {
         invalidateFileDownloads(this.plugin);
         this.receivedFileDetails.clear();
         clearUploadQueue();
+        // #205：断线后探测结论不会再到达，清空在途空白笔记探测与"已确认缺失"标记
+        // #205: no probe verdict can arrive after the drop; clear in-flight empty-note probes
+        clearEmptyNoteProbes(this.plugin);
         this.plugin.concurrencyLimiter.clear();
         // 断线：清空所有在途上行批发送窗口会话的重传 timer（设计稿 §3.2 异常路径表）；
         // W==0/旧路径下没有会话注册，no-op
@@ -382,6 +386,11 @@ export class WebSocketManager {
     }
 
     if (data.code <= 0 || data.code >= 300) {
+      // #205：空白笔记探测收到普通错误回复（如 NoteRePush 被拒）：放弃在途登记，下一次扫描可重新查询
+      // #205: an empty-note probe got a plain error reply (e.g. NoteRePush rejected): release the
+      // in-flight registration so the next scan can probe again
+      const errorPath = typeof data.data?.path === "string" ? data.data.path : undefined;
+      if (errorPath) releaseEmptyNoteProbe(this.plugin, errorPath);
       // 处理冲突相关错误码
       if (data.code === ERROR_SYNC_CONFLICT) {
         void this.handleConflictError(data);
@@ -439,8 +448,23 @@ export class WebSocketManager {
           && typeof data.data?.path === 'string'
           && this.plugin.pendingNoteModifies.has(data.data.path);
         if (!isControlMsg && !isPendingMtimeAck && data.context !== this.plugin.syncState.activeSyncContext) {
-          dump(`[SyncContext] Discard message ${msgAction} due to mismatched context. Expected: ${this.plugin.syncState.activeSyncContext}, Got: ${data.context}`);
-          return;
+          // #205：服务端 NoteRePush 的应答（NoteSyncModify / NoteSyncDelete）不带 context
+          // （ws_note.go NoteRePush 直接 ToResponse）。探测在途时放行其应答，避免同步轮次
+          // 进行中探测结论被 context 过滤丢弃，空白笔记永远补不上内容。
+          // #205: the server's NoteRePush replies (NoteSyncModify / NoteSyncDelete) carry no
+          // context (ws_note.go NoteRePush responds directly). While an empty-note probe is
+          // in flight for that path, let the verdict through so it is not discarded by the
+          // context filter during an active sync round.
+          const verdictPath = typeof data.data?.path === "string" ? data.data.path : null;
+          const isProbeVerdict = verdictPath !== null
+            && !data.context
+            && (msgAction === WSAction.NoteSyncModify || msgAction === WSAction.NoteSyncDelete)
+            && isEmptyNoteProbePending(this.plugin, verdictPath);
+          if (!isProbeVerdict) {
+            dump(`[SyncContext] Discard message ${msgAction} due to mismatched context. Expected: ${this.plugin.syncState.activeSyncContext}, Got: ${data.context}`);
+            return;
+          }
+          dump(`[SyncContext] Allow empty-note probe verdict ${msgAction} for ${verdictPath} (no matching context)`);
         }
       }
 
