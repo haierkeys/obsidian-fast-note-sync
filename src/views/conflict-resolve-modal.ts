@@ -29,10 +29,23 @@ export class ConflictResolveModal extends Modal {
   private editorEl: HTMLTextAreaElement;
   private editorContainerEl: HTMLElement;
   private resolved: boolean = false;
-  private resizeObservers: ResizeObserver[] = []; // Registered ResizeObservers cleaned up on modal close // 模态框关闭时需断开的 ResizeObserver 列表
+  // Registered ResizeObservers cleaned up on modal close
+  // 模态框关闭时需断开的 ResizeObserver 列表
+  private resizeObservers: ResizeObserver[] = [];
 
   public static activePaths: Set<string> = new Set();
 
+  /**
+   * Creates a new ConflictResolveModal instance.
+   * 创建新的 ConflictResolveModal 实例。
+   * @param app Obsidian App instance / Obsidian 应用实例
+   * @param plugin Plugin instance / 插件实例
+   * @param file Conflicted note file / 冲突的笔记文件
+   * @param localContent Current local file content / 当前本地文件内容
+   * @param serverContent Remote server file content / 远端服务端文件内容
+   * @param baseContent Common ancestor base content / 公共基础版本内容
+   * @param serverHash Remote content hash / 远端内容哈希
+   */
   constructor(
     app: App,
     plugin: FastSync,
@@ -51,6 +64,10 @@ export class ConflictResolveModal extends Modal {
     this.serverHash = serverHash;
   }
 
+  /**
+   * Builds the three-column conflict diff modal, scroll sync, and action controls.
+   * 构建三栏冲突对比弹窗、滚动同步及操作按钮。
+   */
   onOpen() {
     ConflictResolveModal.activePaths.add(this.file.path);
     this.containerEl.addClass("note-history-modal");
@@ -66,7 +83,8 @@ export class ConflictResolveModal extends Modal {
 
     const container = contentEl.createDiv({ cls: "conflict-resolve-container" });
 
-    // Render description bar // 渲染描述文案栏
+    // Render description bar
+    // 渲染描述文案栏
     container.createDiv({
       cls: "conflict-resolve-desc",
       text: $("ui.conflict.modal_desc") || "本地版本和远端版本为只读对照，请在最右侧的「冲突解决版本」中编辑出最终内容，然后点击下方「解决冲突」进行保存和提交。"
@@ -187,12 +205,14 @@ export class ConflictResolveModal extends Modal {
       return 0;
     };
 
-    // 1. Scroll Left Column // 滚动左栏
+    // 1. Scroll Left Column
+    // 1. 滚动左栏
     localScrollEl.addEventListener("scroll", () => {
       if (activeSource && activeSource !== localScrollEl) return;
       if (!activeSource) activeSource = localScrollEl;
 
-      // Top/Bottom Edge Alignment // 首尾边缘拦截对齐
+      // Top/Bottom Edge Alignment
+      // 首尾边缘拦截对齐
       if (localScrollEl.scrollTop <= 5) {
         syncAllToEdge(localScrollEl, "top");
         return;
@@ -205,7 +225,8 @@ export class ConflictResolveModal extends Modal {
       const idx = getVisibleLineIndex(localScrollEl);
       const localLine = localDiffLines[idx];
       if (localLine) {
-        // Sync Middle Column via Base Line Number // 通过 Base 行号同步中栏
+        // Sync Middle Column via Base Line Number
+        // 通过 Base 行号同步中栏
         if (localLine.baseLineNumber !== undefined) {
           const remoteIdx = remoteDiffLines.findIndex(l => l.baseLineNumber === localLine.baseLineNumber);
           if (remoteIdx !== -1) {
@@ -214,10 +235,12 @@ export class ConflictResolveModal extends Modal {
           }
         }
 
-        // Sync Right Column via New Line Number (LineNumber) // 通过新行号同步右栏
+        // Sync Right Column via New Line Number (lineNumber)
+        // 通过新行号同步右栏
         let targetLineNum = localLine.lineNumber;
         if (targetLineNum === undefined) {
-          // If deleted line, find nearest preceding line with a line number // 若是删除行，往前找最近的有行号的行
+          // If deleted line, find nearest preceding line with a line number
+          // 若是删除行，往前找最近的有行号的行
           for (let k = idx - 1; k >= 0; k--) {
             if (localDiffLines[k].lineNumber !== undefined) {
               targetLineNum = localDiffLines[k].lineNumber;
@@ -234,12 +257,14 @@ export class ConflictResolveModal extends Modal {
       }
     });
 
-    // 2. Scroll Middle Column // 滚动中栏
+    // 2. Scroll Middle Column
+    // 2. 滚动中栏
     remoteScrollEl.addEventListener("scroll", () => {
       if (activeSource && activeSource !== remoteScrollEl) return;
       if (!activeSource) activeSource = remoteScrollEl;
 
-      // Top/Bottom Edge Alignment // 首尾边缘拦截对齐
+      // Top/Bottom Edge Alignment
+      // 首尾边缘拦截对齐
       if (remoteScrollEl.scrollTop <= 5) {
         syncAllToEdge(remoteScrollEl, "top");
         return;
@@ -252,7 +277,8 @@ export class ConflictResolveModal extends Modal {
       const idx = getVisibleLineIndex(remoteScrollEl);
       const remoteLine = remoteDiffLines[idx];
       if (remoteLine) {
-        // Sync Left Column via Base Line Number // 通过 Base 行号同步左栏
+        // Sync Left Column via Base Line Number
+        // 通过 Base 行号同步左栏
         let localIdx = -1;
         if (remoteLine.baseLineNumber !== undefined) {
           localIdx = localDiffLines.findIndex(l => l.baseLineNumber === remoteLine.baseLineNumber);
@@ -262,7 +288,8 @@ export class ConflictResolveModal extends Modal {
           }
         }
 
-        // Sync Right Column via Left Column's Line Number // 通过左栏桥接行号同步右栏
+        // Sync Right Column via Left Column's Line Number
+        // 通过左栏桥接行号同步右栏
         if (localIdx !== -1) {
           let targetLineNum = localDiffLines[localIdx].lineNumber;
           if (targetLineNum === undefined) {
@@ -283,15 +310,18 @@ export class ConflictResolveModal extends Modal {
       }
     });
 
-    // 3. Scroll Right Column (Textarea) // 滚动右栏 (编辑器)
+    // 3. Scroll Right Column (Textarea)
+    // 3. 滚动右栏 (编辑器)
     textarea.addEventListener("scroll", () => {
-      // Sync its own line numbers column // 同步滚动右栏自己左侧的行号条
+      // Sync its own line numbers column
+      // 同步滚动右栏自己左侧的行号条
       lineNumbers.scrollTop = textarea.scrollTop;
 
       if (activeSource && activeSource !== textarea) return;
       if (!activeSource) activeSource = textarea;
 
-      // Top/Bottom Edge Alignment // 首尾边缘拦截对齐
+      // Top/Bottom Edge Alignment
+      // 首尾边缘拦截对齐
       if (textarea.scrollTop <= 5) {
         syncAllToEdge(textarea, "top");
         return;
@@ -303,13 +333,15 @@ export class ConflictResolveModal extends Modal {
 
       const rightLineNum = getEditorVisibleLineIndex() + 1;
 
-      // Sync Left Column via Line Number // 通过行号寻找左栏对应行并同步
+      // Sync Left Column via Line Number
+      // 通过行号寻找左栏对应行并同步
       const localIdx = localDiffLines.findIndex(l => l.lineNumber === rightLineNum);
       if (localIdx !== -1) {
         const targetChild = localScrollEl.children[localIdx] as HTMLElement;
         if (targetChild) localScrollEl.scrollTop = targetChild.offsetTop;
 
-        // Sync Middle Column via Left Column's Base Line Number // 通过左栏 Base 行号同步中栏
+        // Sync Middle Column via Left Column's Base Line Number
+        // 通过左栏 Base 行号同步中栏
         const baseLineNum = localDiffLines[localIdx].baseLineNumber;
         if (baseLineNum !== undefined) {
           const remoteIdx = remoteDiffLines.findIndex(l => l.baseLineNumber === baseLineNum);
@@ -321,10 +353,12 @@ export class ConflictResolveModal extends Modal {
       }
     });
 
-    // Bottom Actions // 底部功能按钮行
+    // Bottom Actions
+    // 底部功能按钮行
     const actionEl = container.createDiv({ cls: "conflict-resolve-actions" });
 
-    // Confirm Resolve Button // 确认解决
+    // Confirm Resolve Button
+    // 确认解决
     const resolveBtn = actionEl.createEl("button", {
       text: $("ui.conflict.menu_item") || "解决冲突",
       cls: "mod-cta"
@@ -334,19 +368,23 @@ export class ConflictResolveModal extends Modal {
       resolveBtn.disabled = true;
       cancelBtn.disabled = true;
 
+      // Insert a spinning loader icon at the start of the button
       // 动态在按钮最前面插入旋转的加载图标
       const loaderSpan = resolveBtn.createSpan({ cls: "fns-btn-loader" });
       setIcon(loaderSpan, "loader-2");
       resolveBtn.prepend(loaderSpan);
 
       try {
-        // Use raw textarea content directly — no diff markup to clean // 直接使用编辑器纯文本，无需清洗差异标记
+        // Use raw textarea content directly — no diff markup to clean
+        // 直接使用编辑器纯文本，无需清洗差异标记
         const finalContent = this.editorEl.value;
 
-        // 1. Overwrite local file // 覆写本地文件
+        // 1. Overwrite local file
+        // 1. 覆写本地文件
         await this.app.vault.modify(this.file, finalContent);
 
-        // 2. Repush NoteModify marked as resolved // 向服务器发起携带 resolved 标志的推送
+        // 2. Repush NoteModify marked as resolved
+        // 2. 向服务器发起携带 resolved 标志的推送
         const contentHash = await hashContentAsync(finalContent);
         const data = {
           vault: this.plugin.settings.vault,
@@ -360,9 +398,11 @@ export class ConflictResolveModal extends Modal {
           isConflictResolved: true,
         };
 
-        // Remove path from suppressed collection // 解除路径抑制
+        // Remove path from suppressed collection
+        // 解除路径抑制
         this.plugin.menuManager.removeConflictedPath(this.file.path);
 
+        // Clean up local backup files in conflict-notes (stored under plugin dir with hashed filenames)
         // 清理本地 conflict-notes 中的备份文件 (位于插件目录下，文件名附加路径哈希以防碰撞)
         try {
           await clearConflictBackupsForPath(this.plugin, this.file.path);
@@ -385,7 +425,8 @@ export class ConflictResolveModal extends Modal {
       }
     });
 
-    // Cancel Button // 稍后处理
+    // Cancel Button
+    // 稍后处理
     const cancelBtn = actionEl.createEl("button", {
       text: $("ui.button.cancel") || "稍后处理"
     });
@@ -397,6 +438,12 @@ export class ConflictResolveModal extends Modal {
   /**
    * Creates a read-only diff column (left or middle) with line numbers and color highlighting.
    * 创建只读差异列（左栏或中栏），带行号和颜色高亮，样式类似笔记历史详情。
+   * @param parent Parent container element / 父容器元素
+   * @param title Column title text / 列标题文本
+   * @param diffLines Computed diff lines to render / 要渲染的差异行列表
+   * @param actionText Optional action button label / 可选操作按钮文案
+   * @param actionCallback Optional callback for the action button / 可选操作按钮回调
+   * @returns Scrollable diff content element / 可滚动的差异内容容器元素
    */
   private createDiffColumn(
     parent: HTMLElement,
@@ -407,15 +454,18 @@ export class ConflictResolveModal extends Modal {
   ): HTMLDivElement {
     const col = parent.createDiv({ cls: "conflict-diff-col" });
 
-    // Header // 标题栏
+    // Header
+    // 标题栏
     const header = col.createDiv({ cls: "conflict-col-header" });
     const titleEl = header.createDiv({ cls: "col-title" });
     titleEl.createSpan({ text: title });
-    // Legend badges // 图例标签
+    // Legend badges
+    // 图例标签
     titleEl.createSpan({ cls: "tag-add", text: $("ui.history.added") || "+新增" });
     titleEl.createSpan({ cls: "tag-delete", text: $("ui.history.deleted") || "-删除" });
 
-    // Button group // 按钮组
+    // Button group
+    // 按钮组
     const btnGroup = header.createDiv({ cls: "col-btn-group" });
 
     // Copy button only when there is a per-line diff to copy
@@ -434,7 +484,8 @@ export class ConflictResolveModal extends Modal {
       });
     }
 
-    // Action button if provided // 如果提供了自定义动作按钮（如“使用本地”/“使用云端”）则渲染它
+    // Action button if provided
+    // 如果提供了自定义动作按钮（如“使用本地”/“使用云端”）则渲染它
     if (actionText && actionCallback) {
       const actionBtn = btnGroup.createEl("button", { text: actionText });
       actionBtn.onClickEvent(() => {
@@ -442,7 +493,8 @@ export class ConflictResolveModal extends Modal {
       });
     }
 
-    // Diff content area // 差异内容展示区
+    // Diff content area
+    // 差异内容展示区
     const content = col.createDiv({ cls: "conflict-diff-content" });
 
     // Large-file fallback: diff was skipped in computeDiffLines, show a hint
@@ -457,19 +509,22 @@ export class ConflictResolveModal extends Modal {
       return content;
     }
 
-    // Render each diff line // 渲染每一行差异
+    // Render each diff line
+    // 渲染每一行差异
     diffLines.forEach(line => {
       const lineEl = content.createDiv({
         cls: `history-detail-line type-${line.type}`
       });
 
-      // Line number cell // 行号单元格
+      // Line number cell
+      // 行号单元格
       lineEl.createDiv({
         cls: "line-number",
         text: line.lineNumber !== undefined ? String(line.lineNumber) : ""
       });
 
-      // Line content cell // 行内容单元格
+      // Line content cell
+      // 行内容单元格
       lineEl.createDiv({
         cls: "line-content",
         text: line.text
@@ -499,6 +554,7 @@ export class ConflictResolveModal extends Modal {
   /**
    * Appends a single line from diff columns to the end of the corresponding line in the merged content editor.
    * 将对比栏中的新增行内容追加到最终冲突解决编辑器对应行文字的末尾。
+   * @param line Diff line entry to append / 要追加的差异行对象
    */
   private applyLineToEditor(line: DiffLine): void {
     if (!this.editorEl) return;
@@ -524,11 +580,14 @@ export class ConflictResolveModal extends Modal {
   /**
    * Creates the editable merged-content column (right column) with Use-Local/Use-Remote shortcuts.
    * 创建最终合并内容编辑列（右栏），支持一键填入本地/云端内容。
+   * @param parent Parent container element / 父容器元素
+   * @returns References to the textarea and line numbers column / 文本框和行号列元素引用
    */
   private createEditorColumn(parent: HTMLElement): { textarea: HTMLTextAreaElement, lineNumbers: HTMLDivElement } {
     const col = parent.createDiv({ cls: "conflict-diff-col" });
 
-    // Header // 标题栏
+    // Header
+    // 标题栏
     const header = col.createDiv({ cls: "conflict-col-header" });
     header.createDiv({
       cls: "col-title",
@@ -537,7 +596,8 @@ export class ConflictResolveModal extends Modal {
 
     const btnGroup = header.createDiv({ cls: "col-btn-group" });
 
-    // Copy button // 复制按钮
+    // Copy button
+    // 复制按钮
     const copyBtn = btnGroup.createEl("button", { text: $("ui.history.copy") || "复制" });
     copyBtn.onClickEvent(() => {
       void navigator.clipboard.writeText(textarea.value).then(() => {
@@ -546,18 +606,21 @@ export class ConflictResolveModal extends Modal {
       });
     });
 
-    // Editor container wrapping line numbers and textarea // 编辑器容器，包裹行号和 textarea
+    // Editor container wrapping line numbers and textarea
+    // 编辑器容器，包裹行号和 textarea
     const editorContainer = col.createDiv({ cls: "conflict-editor-container" });
     this.editorContainerEl = editorContainer;
 
-    // Line number container column // 行号条容器
+    // Line number container column
+    // 行号条容器
     const lineNumbers = editorContainer.createDiv({ cls: "conflict-editor-line-numbers" });
 
     // Invisible shadow container for line wrap height calculations
     // 隐藏的影子容器，用于折行高度精确计算，确保行号条与换行内容行号绝对同步对齐
     const shadowDiv = editorContainer.createDiv({ cls: "conflict-editor-shadow" });
 
-    // Editable textarea initialized with local content // 可编辑文本框，初始内容为本地最新内容
+    // Editable textarea initialized with local content
+    // 可编辑文本框，初始内容为本地最新内容
     const textarea = editorContainer.createEl("textarea", { cls: "conflict-editor-textarea" });
     textarea.value = this.localContent;
 
@@ -567,13 +630,16 @@ export class ConflictResolveModal extends Modal {
       const lines = textarea.value.split(/\r?\n/);
       
       // 1. Fill shadow div to measure real folded heights
+      // 1. 填充影子容器以测量真实折行高度
       shadowDiv.empty();
       lines.forEach(lineText => {
         // Empty lines need a space to occupy vertical height
+        // 空行需要占位空格以保持垂直高度
         shadowDiv.createDiv({ text: lineText || " " });
       });
 
       // 2. Clear lineNumbers and reconstruct matching measured heights
+      // 2. 清空行号条并按测量高度重建
       lineNumbers.empty();
       const shadowChildren = shadowDiv.children;
       for (let i = 0; i < shadowChildren.length; i++) {
@@ -583,7 +649,8 @@ export class ConflictResolveModal extends Modal {
       }
     };
 
-    // Update numbers on input change // 当输入改变时更新行号
+    // Update numbers on input change
+    // 当输入改变时更新行号
     textarea.addEventListener("input", updateLineNumbers);
     updateLineNumbers();
 
@@ -593,6 +660,7 @@ export class ConflictResolveModal extends Modal {
       const observer = new ResizeObserver(() => {
         updateLineNumbers();
         // Keep scroll synced after resize
+        // 尺寸变更后保持滚动位置同步
         lineNumbers.scrollTop = textarea.scrollTop;
       });
       observer.observe(textarea);
@@ -612,7 +680,9 @@ export class ConflictResolveModal extends Modal {
     if (!this.editorContainerEl) return;
     
     this.editorContainerEl.removeClass("fns-editor-flash");
-    void this.editorContainerEl.offsetWidth; // Force DOM reflow to make class toggling responsive on rapid clicks
+    // Force DOM reflow to make class toggling responsive on rapid clicks
+    // 强制触发 DOM 回流，确保连续快速点击时闪烁类名切换能立即生效
+    void this.editorContainerEl.offsetWidth;
     
     this.editorContainerEl.addClass("fns-editor-flash");
     
@@ -623,6 +693,10 @@ export class ConflictResolveModal extends Modal {
     }, 50);
   }
 
+  /**
+   * Disconnects ResizeObservers, removes the active path tracking entry, and empties content.
+   * 断开 ResizeObserver、移除活动路径记录并清空弹窗内容。
+   */
   onClose() {
     for (const observer of this.resizeObservers) {
       observer.disconnect();
@@ -638,18 +712,26 @@ export class ConflictResolveModal extends Modal {
  * 表示 Myers 差异算法输出的单行数据。
  */
 interface DiffLine {
-  type: "normal" | "add" | "delete"; // Type of change // 变更类型
-  text: string;                       // Line text content // 行文本内容
-  lineNumber?: number;                // Visible line number in the new version // 在新版本中的显示行号
-  baseLineNumber?: number;            // Mapped line number in the base/previous version // 对应在基础版本中的行号
+  // Type of change
+  // 变更类型
+  type: "normal" | "add" | "delete";
+  // Line text content
+  // 行文本内容
+  text: string;
+  // Visible line number in the new version
+  // 在新版本中的显示行号
+  lineNumber?: number;
+  // Mapped line number in the base/previous version
+  // 对应在基础版本中的行号
+  baseLineNumber?: number;
 }
 
 /**
- * Computes a line-by-line Myers Diff and returns structured DiffLine array.
- * 计算旧文本和新文本之间的行级 Myers 差异，返回结构化的差异行数组。
- *
- * @param oldText - Base/previous version text // 基础（旧）版本文本
- * @param newText - New version text // 新版本文本
+ * Computes a line-by-line LCS diff and returns structured DiffLine entries.
+ * 计算旧文本和新文本之间的行级 LCS 差异，返回结构化的差异行数组。
+ * @param oldText Base/previous version text / 基础（旧）版本文本
+ * @param newText New version text / 新版本文本
+ * @returns Structured diff lines (empty when skipped for large inputs) / 结构化差异行数组（超大输入跳过时为空数组）
  */
 function computeDiffLines(oldText: string, newText: string): DiffLine[] {
   const oldLines = oldText.split(/\r?\n/);
@@ -674,7 +756,8 @@ function computeDiffLines(oldText: string, newText: string): DiffLine[] {
     return [];
   }
 
-  // Build LCS dynamic-programming table // 构建 LCS 动态规划表
+  // Build LCS dynamic-programming table
+  // 构建 LCS 动态规划表
   const dp: number[][] = Array.from({ length: M + 1 }, () => new Array<number>(N + 1).fill(0));
   for (let i = 1; i <= M; i++) {
     for (let j = 1; j <= N; j++) {
@@ -686,7 +769,8 @@ function computeDiffLines(oldText: string, newText: string): DiffLine[] {
     }
   }
 
-  // Traceback to build diff result // 回溯构建差异结果
+  // Traceback to build diff result
+  // 回溯构建差异结果
   const result: DiffLine[] = [];
   let i = M, j = N;
   while (i > 0 || j > 0) {

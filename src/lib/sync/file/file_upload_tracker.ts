@@ -5,20 +5,28 @@ import type FastSync from "../../../main";
 import type { SyncLifecycleParticipant } from "../sync_runtime";
 import { getPluginUnloading } from "./file_runtime";
 
-/** 活跃上传任务状态 / Active upload task state */
+/**
+ * Active upload task state.
+ * 活跃上传任务状态。
+ */
 export interface ActiveUploadState {
-  /** 是否已被取消（删除/重命名/断线） / Whether this upload was cancelled */
+  /**
+   * Whether this upload was cancelled.
+   * 是否已被取消（删除/重命名/断线）。
+   */
   cancelled: boolean;
-  /** 断点续传 checkpoint 键名 / Resume checkpoint storage key */
+  /**
+   * Resume checkpoint storage key.
+   * 断点续传 checkpoint 键名。
+   */
   checkpointKey?: string;
 }
 
 /**
- * 附件上传会话追踪器：管理活跃上传任务、sessionId <-> path 双向映射、
- * ACK 超时定时器、有限重试次数与所属同步上下文。
- *
  * Attachment upload tracker: manages active uploads, sessionId <-> path mappings,
  * ACK timeout timers, bounded retries, and owning sync contexts.
+ * 附件上传会话追踪器：管理活跃上传任务、sessionId <-> path 双向映射、
+ * ACK 超时定时器、有限重试次数与所属同步上下文。
  */
 export class FileUploadTracker implements SyncLifecycleParticipant {
   private readonly activeUploads = new Map<string, ActiveUploadState>();
@@ -28,20 +36,28 @@ export class FileUploadTracker implements SyncLifecycleParticipant {
   private readonly retries = new Map<string, number>();
   private readonly contexts = new Map<string, string | null>();
 
-  /** 断线时清理全部上传追踪状态 / Clear all upload tracking state on disconnect */
+  /**
+   * Clear all upload tracking state on disconnect.
+   * 断线时清理全部上传追踪状态。
+   */
   onDisconnect(): void {
     this.clearAll();
   }
 
   /**
-   * 手动取消同步时清理全部上传追踪状态与定时器
    * Clear all upload tracking state and ACK timers on manual cancelSync.
+   * 手动取消同步时清理全部上传追踪状态与定时器。
    */
   onCancel(): void {
     this.clearAll();
   }
 
-  /** 注册路径与上传会话 ID 的双向映射（自动替换同路径旧会话） / Register path <-> sessionId mapping */
+  /**
+   * Register bidirectional path <-> sessionId mapping, replacing any previous session for the path.
+   * 注册路径与上传会话 ID 的双向映射（自动替换同路径旧会话）。
+   * @param path File path / 文件路径
+   * @param sessionId Upload session ID / 上传会话 ID
+   */
   registerSession(path: string, sessionId: string): void {
     const previousSession = this.pathToSessionId.get(path);
     if (previousSession) this.sessionIdToPath.delete(previousSession);
@@ -49,48 +65,104 @@ export class FileUploadTracker implements SyncLifecycleParticipant {
     this.pathToSessionId.set(path, sessionId);
   }
 
+  /**
+   * Check whether a session ID is currently registered.
+   * 检查指定会话 ID 是否已注册。
+   * @param sessionId Upload session ID / 上传会话 ID
+   * @returns True if registered / 若已注册则返回 true
+   */
   hasSession(sessionId: string): boolean {
     return this.sessionIdToPath.has(sessionId);
   }
 
+  /**
+   * Look up the file path associated with an upload session ID.
+   * 根据上传会话 ID 查询对应的文件路径。
+   * @param sessionId Upload session ID / 上传会话 ID
+   * @returns Associated file path if found / 对应的文件路径（若存在）
+   */
   getPathBySession(sessionId: string): string | undefined {
     return this.sessionIdToPath.get(sessionId);
   }
 
+  /**
+   * Look up the active upload session ID for a file path.
+   * 根据文件路径查询对应的活跃上传会话 ID。
+   * @param path File path / 文件路径
+   * @returns Associated session ID if found / 对应的会话 ID（若存在）
+   */
   getSessionByPath(path: string): string | undefined {
     return this.pathToSessionId.get(path);
   }
 
+  /**
+   * Check whether a file path currently has an active upload state.
+   * 检查指定路径当前是否有活跃上传任务。
+   * @param path File path / 文件路径
+   * @returns True if an active upload exists / 若存在活跃上传任务则返回 true
+   */
   hasActiveUpload(path: string): boolean {
     return this.activeUploads.has(path);
   }
 
+  /**
+   * Record the active upload state for a file path.
+   * 记录指定路径的活跃上传任务状态。
+   * @param path File path / 文件路径
+   * @param state Active upload state object / 活跃上传任务状态对象
+   */
   setActiveUpload(path: string, state: ActiveUploadState): void {
     this.activeUploads.set(path, state);
   }
 
+  /**
+   * Remove the active upload entry only if it still matches the given state instance.
+   * 仅当当前记录与传入状态对象为同一实例时移除活跃上传条目。
+   * @param path File path / 文件路径
+   * @param state Expected active upload state instance / 预期的活跃上传状态实例
+   */
   clearActiveUploadIfSame(path: string, state: ActiveUploadState): void {
     if (this.activeUploads.get(path) === state) {
       this.activeUploads.delete(path);
     }
   }
 
+  /**
+   * Bind the owning sync context identifier to a file path.
+   * 为文件路径绑定所属的同步上下文标识。
+   * @param path File path / 文件路径
+   * @param context Active sync context identifier or null / 活跃同步上下文标识或 null
+   */
   setContext(path: string, context: string | null): void {
     this.contexts.set(path, context);
   }
 
+  /**
+   * Clear any armed ACK timeout timer for a file path.
+   * 清除指定路径已设置的 ACK 超时定时器。
+   * @param path File path / 文件路径
+   */
   clearAckTimer(path: string): void {
     const timer = this.ackTimers.get(path);
     if (timer !== undefined) window.clearTimeout(timer);
     this.ackTimers.delete(path);
   }
 
+  /**
+   * Clear retry count and sync context metadata for a file path.
+   * 清除指定路径的重试计数与同步上下文元数据。
+   * @param path File path / 文件路径
+   */
   clearPathMeta(path: string): void {
     this.retries.delete(path);
     this.contexts.delete(path);
   }
 
-  /** 清理指定路径的活跃上传、定时器与会话映射 / Clear timer, active upload, and session mapping for a path */
+  /**
+   * Clear timer, active upload, and session mapping for a path.
+   * 清理指定路径的活跃上传、定时器与会话映射。
+   * @param path File path / 文件路径
+   */
   clearTracking(path: string): void {
     this.clearAckTimer(path);
     const active = this.activeUploads.get(path);
@@ -102,8 +174,11 @@ export class FileUploadTracker implements SyncLifecycleParticipant {
   }
 
   /**
-   * 取消被本地删除或重命名取代的活跃上传，并结算其所属同步页条目
    * Cancel an upload superseded by a local delete or rename and settle its sync-page item.
+   * 取消被本地删除或重命名取代的活跃上传，并结算其所属同步页条目。
+   * @param path File path / 文件路径
+   * @param plugin Plugin instance / 插件实例
+   * @returns True if an active upload was found and cancelled / 若找到并取消了活跃上传则返回 true
    */
   cancelActive(path: string, plugin: FastSync): boolean {
     const active = this.activeUploads.get(path);
@@ -119,7 +194,8 @@ export class FileUploadTracker implements SyncLifecycleParticipant {
       try {
         plugin.app.saveLocalStorage(checkpointKey, null);
       } catch {
-        /* ignore */
+        // Ignore localStorage cleanup errors
+        // 忽略本地存储清理失败
       }
     }
     plugin.concurrencyLimiter.releaseSlot(path);
@@ -127,7 +203,13 @@ export class FileUploadTracker implements SyncLifecycleParticipant {
     return true;
   }
 
-  /** 启动或重置上传 ACK 超时定时器（60s） / Arm or reset the 60s upload ACK timeout timer */
+  /**
+   * Arm or reset the 60s upload ACK timeout timer.
+   * 启动或重置上传 ACK 超时定时器（60s）。
+   * @param path File path / 文件路径
+   * @param plugin Plugin instance / 插件实例
+   * @param onRetry Retry callback invoked on recovery / 恢复时调用的重试回调
+   */
   armAckTimeout(
     path: string,
     plugin: FastSync,
@@ -141,8 +223,11 @@ export class FileUploadTracker implements SyncLifecycleParticipant {
   }
 
   /**
-   * 上传会话失效或 ACK 超时后的有限重试恢复（最多 2 次）
    * Bounded recovery retry (up to 2 attempts) on expired session or missing ACK.
+   * 上传会话失效或 ACK 超时后的有限重试恢复（最多 2 次）。
+   * @param path File path / 文件路径
+   * @param plugin Plugin instance / 插件实例
+   * @param onRetry Retry callback invoked with the current local file / 传入当前本地文件的重试回调
    */
   recoverUpload(
     path: string,
@@ -171,13 +256,17 @@ export class FileUploadTracker implements SyncLifecycleParticipant {
       return;
     }
     // Recheck current local content; never reuse an expired session or stale bytes.
+    // 重新校验当前本地内容，绝不复用过期会话或陈旧字节。
     void onRetry(file, plugin).catch((error) => {
       dumpError("Upload recovery failed", error);
       this.recoverUpload(path, plugin, onRetry);
     });
   }
 
-  /** 清空全部上传队列追踪状态与定时器 / Clear all tracked uploads, sessions, retries, and timers */
+  /**
+   * Clear all tracked uploads, sessions, retries, and timers.
+   * 清空全部上传队列追踪状态与定时器。
+   */
   clearAll(): void {
     for (const timer of this.ackTimers.values()) window.clearTimeout(timer);
     for (const state of this.activeUploads.values()) state.cancelled = true;
@@ -189,7 +278,10 @@ export class FileUploadTracker implements SyncLifecycleParticipant {
     this.pathToSessionId.clear();
   }
 
-  /** 中止全部活跃上传（插件卸载时调用） / Abort all active uploads on plugin unload */
+  /**
+   * Abort all active uploads on plugin unload.
+   * 中止全部活跃上传（插件卸载时调用）。
+   */
   abortAll(): void {
     this.clearAll();
     for (const upload of this.activeUploads.values()) {

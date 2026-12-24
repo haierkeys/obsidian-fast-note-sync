@@ -7,7 +7,14 @@ import { HttpApiService, ShareListItem } from "../lib/api/http_api_service";
 import type FastSync from "../main";
 import { $ } from "../i18n/lang";
 
-// Go 零值时间序列化后的 ISO 字符串，表示服务端未设置过期时间（永久有效）
+/**
+ * Formats an ISO expiration timestamp into a localized string.
+ * A serialized Go zero-value timestamp indicates the share never expires.
+ * 将 ISO 过期时间戳格式化为本地化时间字符串。
+ * Go 零值时间序列化后的 ISO 字符串表示服务端未设置过期时间（永久有效）。
+ * @param iso Optional ISO timestamp string / 可选的 ISO 时间戳字符串
+ * @returns Localized expiration string or "never" label / 本地化过期时间或永久有效文案
+ */
 function formatExpiresAt(iso?: string): string {
     if (!iso) return $("ui.share.expire.never");
     const ts = new Date(iso).getTime();
@@ -15,6 +22,10 @@ function formatExpiresAt(iso?: string): string {
     return new Date(ts).toLocaleString();
 }
 
+/**
+ * Modal dialog for viewing, copying, editing, and cancelling shared notes.
+ * 用于查看、复制、编辑及取消分享笔记的管理弹窗。
+ */
 export class ShareManageModal extends Modal {
     private plugin: FastSync;
     private api: HttpApiService;
@@ -25,16 +36,30 @@ export class ShareManageModal extends Modal {
     private loading: boolean = false;
     private abortController: AbortController | null = null;
 
+    /**
+     * Creates a new ShareManageModal instance.
+     * 创建新的 ShareManageModal 实例。
+     * @param app Obsidian App instance / Obsidian 应用实例
+     * @param plugin Plugin instance / 插件实例
+     */
     constructor(app: App, plugin: FastSync) {
         super(app);
         this.plugin = plugin;
         this.api = new HttpApiService(plugin);
     }
 
+    /**
+     * Starts loading share entries when the modal opens.
+     * 弹窗打开时加载分享列表数据。
+     */
     onOpen() {
         void this.loadData();
     }
 
+    /**
+     * Aborts any pending request and clears modal content on close.
+     * 弹窗关闭时中止未完成的请求并清空内容。
+     */
     onClose() {
         if (this.abortController) {
             this.abortController.abort();
@@ -44,6 +69,10 @@ export class ShareManageModal extends Modal {
         contentEl.empty();
     }
 
+    /**
+     * Renders the modal header and list container.
+     * 渲染弹窗标题及列表容器。
+     */
     private render() {
         const { contentEl } = this;
         contentEl.empty();
@@ -56,6 +85,11 @@ export class ShareManageModal extends Modal {
         this.renderList(listContainer);
     }
 
+    /**
+     * Renders the share list, empty/offline/loading states, and pagination controls.
+     * 渲染分享列表、空/离线/加载状态及分页控件。
+     * @param listContainer Target container element / 列表容器元素
+     */
     private renderList(listContainer: HTMLElement) {
         listContainer.empty();
 
@@ -132,6 +166,12 @@ export class ShareManageModal extends Modal {
         }
     }
 
+    /**
+     * Renders a single shared note entry row with copy, edit, and cancel actions.
+     * 渲染单条分享记录行，包含复制、编辑及取消操作按钮。
+     * @param container Parent list container / 父级列表容器
+     * @param item Share list entry to render / 要渲染的分享记录项
+     */
     private renderItem(container: HTMLElement, item: ShareListItem) {
         const itemDiv = container.createDiv("fns-share-manage-item");
         itemDiv.addClass("fns-flex-between", "fns-padding-8-10", "fns-border-b");
@@ -197,6 +237,11 @@ export class ShareManageModal extends Modal {
         });
     }
 
+    /**
+     * Cancels a share entry on the server and reloads the list.
+     * 在服务端取消指定分享记录并刷新列表。
+     * @param item Share entry to cancel / 要取消的分享记录
+     */
     private async cancelItem(item: ShareListItem) {
         const success = await this.api.cancelShare(item.notePath);
         if (success) {
@@ -207,6 +252,11 @@ export class ShareManageModal extends Modal {
         }
     }
 
+    /**
+     * Loads a page of shared notes from the server.
+     * 从服务端加载一页分享记录。
+     * @param append Whether to append results to existing items / 是否将结果追加到现有列表
+     */
     private async loadData(append: boolean = false) {
         if (this.abortController) {
             this.abortController.abort();

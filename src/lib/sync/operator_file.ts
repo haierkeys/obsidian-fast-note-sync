@@ -69,37 +69,73 @@ export {
 
 export const BINARY_PREFIX_FILE_SYNC = "00";
 
-/** 作废当前插件实例上所有在途下载会话 / Invalidate all in-flight downloads for this plugin instance */
+/**
+ * Invalidate all in-flight downloads for this plugin instance.
+ * 作废当前插件实例上所有在途下载会话。
+ * @param plugin Plugin instance / 插件实例
+ */
 export function invalidateFileDownloads(plugin: FastSync): void {
   getSyncRuntime(plugin).downloadGuard.invalidate();
 }
 
-/** 捕获当前本地文件 stat 作为下载提交守卫快照 / Capture local file stats for the download commit guard */
+/**
+ * Capture local file stats for the download commit guard.
+ * 捕获当前本地文件 stat 作为下载提交守卫快照。
+ * @param plugin Plugin instance / 插件实例
+ * @param path Target file path / 目标文件路径
+ * @returns Captured commit guard snapshot / 捕获的提交守卫快照
+ */
 function captureDownloadGuard(plugin: FastSync, path: string): NonNullable<FileDownloadSession["commitGuard"]> {
   return getSyncRuntime(plugin).downloadGuard.capture(plugin, path);
 }
 
-/** 清除指定路径的未完成下载写盘标记 / Remove the pending download commit marker for a path */
+/**
+ * Remove the pending download commit marker for a path.
+ * 清除指定路径的未完成下载写盘标记。
+ * @param plugin Plugin instance / 插件实例
+ * @param path Target file path / 目标文件路径
+ */
 export const clearDownloadCommit = (plugin: FastSync, path: string): void => {
   getSyncRuntime(plugin).downloadCommits.clear(plugin, path);
 };
 
-/** 重置所有未完成下载写盘标记的重试计数 / Reset recovery attempt counts for pending download commits */
+/**
+ * Reset recovery attempt counts for pending download commits.
+ * 重置所有未完成下载写盘标记的重试计数。
+ * @param plugin Plugin instance / 插件实例
+ */
 export const resetDownloadCommitAttempts = (plugin: FastSync): void => {
   getSyncRuntime(plugin).downloadCommits.resetAttempts(plugin);
 };
 
-/** 清空全部未完成下载写盘标记 / Clear all pending download commit markers */
+/**
+ * Clear all pending download commit markers.
+ * 清空全部未完成下载写盘标记。
+ * @param plugin Plugin instance / 插件实例
+ */
 export const clearAllDownloadCommits = (plugin: FastSync): void => {
   getSyncRuntime(plugin).downloadCommits.clearAll(plugin);
 };
 
-/** 判断路径是否存在未完成的下载写盘标记 / Whether a path has an interrupted download commit marker */
+/**
+ * Check whether a path has an interrupted download commit marker.
+ * 判断路径是否存在未完成的下载写盘标记。
+ * @param plugin Plugin instance / 插件实例
+ * @param path Target file path / 目标文件路径
+ * @returns True if a pending download commit marker exists / 若存在未完成下载写盘标记则返回 true
+ */
 export const hasPendingDownloadCommit = (plugin: FastSync, path: string): boolean => {
   return getSyncRuntime(plugin).downloadCommits.hasPending(plugin, path);
 };
 
-/** 扫描并失败化超时的停滞下载会话 / Sweep and fail stalled download sessions */
+/**
+ * Sweep and fail stalled download sessions.
+ * 扫描并失败化超时的停滞下载会话。
+ * @param plugin Plugin instance / 插件实例
+ * @param idleMs Idle timeout threshold in milliseconds / 闲置超时阈值（毫秒）
+ * @param now Current timestamp in milliseconds / 当前时间戳（毫秒）
+ * @returns Number of stalled sessions failed / 被清理的停滞会话数量
+ */
 export const sweepStalledDownloadSessions = async (
   plugin: FastSync,
   idleMs = DOWNLOAD_SESSION_IDLE_MS,
@@ -114,13 +150,21 @@ export const sweepStalledDownloadSessions = async (
   );
 };
 
-/** 清空上传队列追踪状态（无参时兼容清理最近活跃实例） / Clear upload queue tracking state */
+/**
+ * Clear upload queue tracking state (falls back to the most recent active instance when omitted).
+ * 清空上传队列追踪状态（无参时兼容清理最近活跃实例）。
+ * @param plugin Optional plugin instance / 可选的插件实例
+ */
 export const clearUploadQueue = (plugin?: FastSync): void => {
   const runtime = plugin ? getSyncRuntime(plugin) : getLatestSyncRuntime();
   runtime?.uploadTracker.clearAll();
 };
 
-/** 中止所有进行中的文件操作（插件卸载时调用） / Abort all active file operations on plugin unload */
+/**
+ * Abort all active file operations on plugin unload.
+ * 中止所有进行中的文件操作（插件卸载时调用）。
+ * @param plugin Optional plugin instance / 可选的插件实例
+ */
 export const abortAllFileOperations = (plugin?: FastSync): void => {
   setPluginUnloading(true);
   const runtime = plugin ? getSyncRuntime(plugin) : getLatestSyncRuntime();
@@ -128,16 +172,24 @@ export const abortAllFileOperations = (plugin?: FastSync): void => {
   dump("All file operations aborted.");
 };
 
-/** 重置文件操作状态（插件加载时调用） / Reset file operations state on plugin load */
+/**
+ * Reset file operations state on plugin load.
+ * 重置文件操作状态（插件加载时调用）。
+ */
 export const resetFileOperations = (): void => {
   setPluginUnloading(false);
 };
 
-// ─── Outbound file handlers / 上行文件操作处理 ─────────────────────────────────────────────
+// ─── Outbound file handlers ───────────────────────────────────────────────────────────────
+// ─── 上行文件操作处理 ──────────────────────────────────────────────────────────────────────
 
 /**
- * 文件（非笔记）修改事件处理
  * Handle local attachment modification events.
+ * 文件（非笔记）修改事件处理。
+ * @param file Abstract file from vault event / Vault 事件传入的抽象文件
+ * @param plugin Plugin instance / 插件实例
+ * @param eventEnter Whether triggered from a vault event listener / 是否由 Vault 事件监听器触发
+ * @param forceCheck Whether to bypass the cache-match fast return / 是否跳过缓存命中快速拦截
  */
 export const fileModify = async function (
   file: TAbstractFile,
@@ -151,8 +203,8 @@ export const fileModify = async function (
   if (eventEnter && plugin.isIgnoredFile(file.path)) return;
   if (isPathExcluded(file.path, plugin)) return;
   const runtime = getSyncRuntime(plugin);
-  // 上次下载写盘被打断，本地文件可能残缺：不上传，等重新下载覆盖
   // The last download write was interrupted and the local file may be truncated: don't upload it
+  // 上次下载写盘被打断，本地文件可能残缺：不上传，等重新下载覆盖
   if (runtime.downloadCommits.hasPending(plugin, file.path)) {
     dump(`Skip file modify: previous download write was interrupted: ${file.path}`);
     return;
@@ -170,7 +222,8 @@ export const fileModify = async function (
       const baseHash = plugin.fileHashManager.getPathHash(file.path);
       const lastSyncMtime = plugin.lastSyncMtime.get(file.path);
 
-      // --- 优化：先尝试从缓存获取有效哈希 ---
+      // Optimization: try reading a valid hash from cache first
+      // 优化：先尝试从缓存获取有效哈希
       let contentHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
 
       if (contentHash !== null) {
@@ -191,11 +244,12 @@ export const fileModify = async function (
         mtime: file.stat.mtime,
         ctime: getSafeCtime(file.stat),
         size: file.stat.size,
+        // Always pass baseHash info; set baseHashMissing if unavailable
         // 始终传递 baseHash 信息，如果不可用则标记 baseHashMissing
         ...(baseHash !== null ? { baseHash } : { baseHashMissing: true }),
       };
-      // 将 hash 暂存到 pending map，等待服务端 FileUploadAck 后再写入 hashManager
       // Temporarily store hash in pending map, update hashManager only after server FileUploadAck
+      // 将 hash 暂存到 pending map，等待服务端 FileUploadAck 后再写入 hashManager
       plugin.pendingFileDeleteAcks.delete(file.path);
       plugin.pendingUploadHashes.set(file.path, contentHash);
       plugin.localStorageManager.savePending("pendingUploadHashes", plugin.pendingUploadHashes);
@@ -211,8 +265,11 @@ export const fileModify = async function (
 };
 
 /**
- * 文件删除事件处理
  * Handle local attachment deletion events.
+ * 文件删除事件处理。
+ * @param file Abstract file from vault event / Vault 事件传入的抽象文件
+ * @param plugin Plugin instance / 插件实例
+ * @param eventEnter Whether triggered from a vault event listener / 是否由 Vault 事件监听器触发
  */
 export const fileDelete = async function (file: TAbstractFile, plugin: FastSync, eventEnter: boolean = false) {
   if (plugin.settings.syncEnabled == false || plugin.settings.readonlySyncEnabled) return;
@@ -226,11 +283,12 @@ export const fileDelete = async function (file: TAbstractFile, plugin: FastSync,
     return;
   }
   const runtime = getSyncRuntime(plugin);
-  // 用户删掉了一个上次没写完的文件：删除照常同步，标记不再需要
   // The user deleted a file whose last download write was interrupted: sync the delete, drop the marker
+  // 用户删掉了一个上次没写完的文件：删除照常同步，标记不再需要
   runtime.downloadCommits.clear(plugin, file.path);
 
   await plugin.lockManager.withLock(file.path, async () => {
+    // If the file is uploading or queued, cancel the upload instead of sending a server delete message
     // 如果该文件正在上传或在队列中，则标记为取消，且不再发送服务端删除消息
     if (runtime.uploadTracker.hasActiveUpload(file.path)) {
       runtime.uploadTracker.cancelActive(file.path, plugin);
@@ -263,8 +321,10 @@ export const fileDelete = async function (file: TAbstractFile, plugin: FastSync,
 };
 
 /**
- * 按路径字符串发送文件删除消息（用于无法获取 TFile 对象的场景）
  * Send file delete message by path string (when TFile is unavailable, e.g. old path after rename).
+ * 按路径字符串发送文件删除消息（用于无法获取 TFile 对象的场景）。
+ * @param filePath File path to delete / 要删除的文件路径
+ * @param plugin Plugin instance / 插件实例
  */
 export const fileDeleteByPath = async function (filePath: string, plugin: FastSync) {
   if (plugin.settings.syncEnabled == false || plugin.settings.readonlySyncEnabled) return;
@@ -308,8 +368,12 @@ export const fileDeleteByPath = async function (filePath: string, plugin: FastSy
 };
 
 /**
- * 文件重命名事件处理
  * Handle local attachment rename events.
+ * 文件重命名事件处理。
+ * @param file Renamed file with its new path / 重命名后的文件对象（含新路径）
+ * @param oldfile Previous file path before rename / 重命名前的旧文件路径
+ * @param plugin Plugin instance / 插件实例
+ * @param eventEnter Whether triggered from a vault event listener / 是否由 Vault 事件监听器触发
  */
 export const fileRename = async function (
   file: TAbstractFile,
@@ -324,7 +388,8 @@ export const fileRename = async function (
   const oldExcluded = isPathExcluded(oldfile, plugin);
   const runtime = getSyncRuntime(plugin);
 
-  // 跨排除边界重命名处理 / Cross-exclusion-boundary rename handling
+  // Cross-exclusion-boundary rename handling
+  // 跨排除边界重命名处理
   if (newExcluded && !oldExcluded) {
     runtime.downloadCommits.clear(plugin, oldfile);
     void fileDeleteByPath(oldfile, plugin);
@@ -352,12 +417,12 @@ export const fileRename = async function (
         void fileModify(file, plugin);
         dump(`Upload cancelled due to file rename: ${oldfile}`);
       } else {
-        // 若旧路径有未完成下载写盘标记，迁移到新路径并跳过对残缺文件计算哈希
         // Move any pending download commit marker to the new path and skip hashing the truncated file
+        // 若旧路径有未完成下载写盘标记，迁移到新路径并跳过对残缺文件计算哈希
         const movedPendingCommit = runtime.downloadCommits.move(plugin, oldfile, file.path);
         const { mtime, size } = file.stat;
-        // 基准哈希是上次同步的内容；本地若有未同步的修改，就不能和现在的时间、大小配对
         // The base hash is that of the last synced content; with unsynced local changes it must not be paired with current mtime/size
+        // 基准哈希是上次同步的内容；本地若有未同步的修改，就不能和现在的时间、大小配对
         const cachedHash = plugin.fileHashManager.getValidHash(oldfile, mtime, size);
         let contentHash: string | null = null;
         let isCurrent = false;
@@ -402,11 +467,14 @@ export const fileRename = async function (
   }, { maxRetries: 5, retryInterval: 50 });
 };
 
-// ─── Inbound file handlers / 下行文件操作处理 ──────────────────────────────────────────────
+// ─── Inbound file handlers ────────────────────────────────────────────────────────────────
+// ─── 下行文件操作处理 ──────────────────────────────────────────────────────────────────────
 
 /**
- * 接收服务端文件上传指令 (FileUpload)
  * Handle server instruction to upload attachment chunks.
+ * 接收服务端文件上传指令 (FileUpload)。
+ * @param data File upload instruction payload / 服务端文件上传指令消息载荷
+ * @param plugin Plugin instance / 插件实例
  */
 export const receiveFileUpload = async function (data: FileUploadMessage, plugin: FastSync) {
   if (plugin.settings.syncEnabled == false) return;
@@ -437,8 +505,8 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
     return;
   }
 
-  // NeedPush(FileUpload) 驱动的上传-回执往返：记录所属下载页供 Ack 到达时归账
   // Record owning download page for FileUploadAck attribution
+  // NeedPush(FileUpload) 驱动的上传-回执往返：记录所属下载页供 Ack 到达时归账
   if (data.pageIndex !== undefined) {
     plugin.syncState.pendingFilePushPageIndex.set(data.path, data.pageIndex);
   }
@@ -479,6 +547,7 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
       plugin.localStorageManager.savePending("pendingUploadHashes", plugin.pendingUploadHashes);
       plugin.fileHashManager.setFileHash(data.path, contentHash, file.stat.mtime, file.stat.size);
 
+      // Resume upload: load the last interrupted checkpoint from localStorage
       // 断点续传：从 localStorage 读取上次中断的 checkpoint
       let startChunkIndex = 0;
       try {
@@ -592,12 +661,18 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
         if (uploadState.cancelled) {
           const currentSessionId = runtime.uploadTracker.getSessionByPath(data.path);
           if (!currentSessionId || currentSessionId === data.sessionId) {
-            try { plugin.app.saveLocalStorage(checkpointKey, null); } catch { /* ignore */ }
+            try { plugin.app.saveLocalStorage(checkpointKey, null); } catch {
+              // Ignore localStorage cleanup errors
+              // 忽略本地存储清理失败
+            }
           }
           return;
         }
         if (sendResult === "cancelled" || isPluginUnloading) {
-          try { plugin.app.saveLocalStorage(checkpointKey, null); } catch { /* ignore */ }
+          try { plugin.app.saveLocalStorage(checkpointKey, null); } catch {
+            // Ignore localStorage cleanup errors
+            // 忽略本地存储清理失败
+          }
           plugin.concurrencyLimiter.releaseSlot(data.path);
           plugin.recordSyncCompleted("file", data.pageIndex);
           return;
@@ -646,7 +721,10 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
       }
     } catch (e) {
       dump(`Upload process error for ${data.path}`, e);
-      try { plugin.app.saveLocalStorage(checkpointKey, null); } catch { /* ignore */ }
+      try { plugin.app.saveLocalStorage(checkpointKey, null); } catch {
+        // Ignore localStorage cleanup errors
+        // 忽略本地存储清理失败
+      }
       runtime.uploadTracker.clearTracking(data.path);
       plugin.fileSyncTasks.failed++;
       plugin.totalChunksToUpload -= actualTotalChunks;
@@ -661,8 +739,10 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
 };
 
 /**
- * 接收服务端文件更新通知 (FileSyncUpdate)
  * Handle server file update notification and initiate download.
+ * 接收服务端文件更新通知 (FileSyncUpdate)。
+ * @param data File sync update payload / 服务端文件更新通知消息载荷
+ * @param plugin Plugin instance / 插件实例
  */
 export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdateMessage, plugin: FastSync) {
   if (plugin.settings.syncEnabled == false) return;
@@ -681,6 +761,7 @@ export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdate
     return;
   }
 
+  // On-demand preview takes effect from the very first sync and must not depend on initial sync completion.
   // 按需预览从首次同步起生效，不能依赖首次同步已经成功完成。
   if (plugin.settings.cloudPreviewEnabled) {
     if (plugin.settings.cloudPreviewTypeRestricted) {
@@ -746,8 +827,10 @@ export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdate
 };
 
 /**
- * 接收服务端文件删除通知
  * Handle remote attachment deletion notifications.
+ * 接收服务端文件删除通知。
+ * @param data File delete payload from server / 服务端文件删除消息载荷
+ * @param plugin Plugin instance / 插件实例
  */
 export const receiveFileSyncDelete = async function (data: ReceivePathMessage, plugin: FastSync) {
   if (plugin.settings.syncEnabled == false) return;
@@ -831,8 +914,10 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
 };
 
 /**
- * 接收服务端文件 mtime 更新通知
  * Handle remote attachment mtime update notifications.
+ * 接收服务端文件 mtime 更新通知。
+ * @param data File mtime update payload / 服务端文件 mtime 更新消息载荷
+ * @param plugin Plugin instance / 插件实例
  */
 export const receiveFileSyncMtime = async function (data: ReceiveMtimeMessage, plugin: FastSync) {
   if (plugin.settings.syncEnabled == false) return;
@@ -893,8 +978,10 @@ export const receiveFileSyncMtime = async function (data: ReceiveMtimeMessage, p
 };
 
 /**
- * 接收服务端分片下载响应 (FileSyncChunkDownload)
  * Handle server metadata response for a chunked file download.
+ * 接收服务端分片下载响应 (FileSyncChunkDownload)。
+ * @param data Chunked download metadata payload / 分片下载元数据消息载荷
+ * @param plugin Plugin instance / 插件实例
  */
 export const receiveFileSyncChunkDownload = async function (data: FileSyncChunkDownloadMessage, plugin: FastSync) {
   if (plugin.settings.syncEnabled == false) return;
@@ -972,8 +1059,10 @@ export const receiveFileSyncChunkDownload = async function (data: FileSyncChunkD
 };
 
 /**
- * 接收文件同步结束通知
  * Handle FileSyncEnd notification.
+ * 接收文件同步结束通知。
+ * @param data Raw file sync end payload / 原始文件同步结束消息载荷
+ * @param plugin Plugin instance / 插件实例
  */
 export const receiveFileSyncEnd = async function (data: unknown, plugin: FastSync) {
   if (plugin.settings.syncEnabled == false) return;
@@ -990,8 +1079,9 @@ export const receiveFileSyncEnd = async function (data: unknown, plugin: FastSyn
 };
 
 /**
- * 检查并上传附件 (用于开启云预览后的首次同步后)
  * Check local attachments against the server after initial sync when cloud preview is enabled.
+ * 检查并上传附件（用于开启云预览后的首次同步后）。
+ * @param plugin Plugin instance / 插件实例
  */
 export const checkAndUploadAttachments = async function (plugin: FastSync) {
   if (!plugin.settings.cloudPreviewEnabled || plugin.settings.readonlySyncEnabled) return;
@@ -1025,8 +1115,10 @@ export const checkAndUploadAttachments = async function (plugin: FastSync) {
 };
 
 /**
- * 处理接收到的二进制文件分片
  * Handle an incoming binary attachment chunk frame.
+ * 处理接收到的二进制文件分片。
+ * @param buf Raw binary frame buffer or Blob / 原始二进制分片帧缓冲或 Blob
+ * @param plugin Plugin instance / 插件实例
  */
 export const handleFileChunkDownload = async function (buf: ArrayBuffer | Blob, plugin: FastSync) {
   if (plugin.settings.syncEnabled == false || isPluginUnloading) return;
@@ -1122,8 +1214,10 @@ export const handleFileChunkDownload = async function (buf: ArrayBuffer | Blob, 
 };
 
 /**
- * 接收服务端文件重命名通知
  * Handle remote attachment rename notifications.
+ * 接收服务端文件重命名通知。
+ * @param data File rename payload from server / 服务端文件重命名消息载荷
+ * @param plugin Plugin instance / 插件实例
  */
 export const receiveFileSyncRename = async function (
   data: {
@@ -1280,8 +1374,10 @@ export const receiveFileSyncRename = async function (
 };
 
 /**
- * 完成文件下载并校验落盘
  * Assemble/stream a completed download session to disk with commit guards and markers.
+ * 完成文件下载并校验落盘。
+ * @param session Completed download session / 已收齐分片的下载会话
+ * @param plugin Plugin instance / 插件实例
  */
 const handleFileChunkDownloadComplete = async function (session: FileDownloadSession, plugin: FastSync) {
   if (session.isCompleting) return;
@@ -1432,15 +1528,24 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
 };
 
 /**
- * 重新下载上次写盘被打断的附件（同步一轮结束后调用）
  * Recover interrupted downloads after a sync round finishes.
+ * 重新下载上次写盘被打断的附件（同步一轮结束后调用）。
+ * @param plugin Plugin instance / 插件实例
+ * @returns Number of recovery downloads requested / 本次发起的恢复下载数量
  */
 export const recoverInterruptedDownloads = async function (plugin: FastSync): Promise<number> {
   return getSyncRuntime(plugin).downloadCommits.recoverInterrupted(plugin, receiveFileSyncUpdate);
 };
 
-// ─── File ACK handlers / 文件同步回执处理 ──────────────────────────────────────────────────
+// ─── File ACK handlers ────────────────────────────────────────────────────────────────────
+// ─── 文件同步回执处理 ──────────────────────────────────────────────────────────────────────
 
+/**
+ * Handle FileRenameAck by committing the oldest pending rename entry to the hash manager.
+ * 收到 FileRenameAck，将队首待确认重命名条目提交到 hashManager 并更新 lastFileSyncTime。
+ * @param data FileRenameAck payload / FileRenameAck 消息载荷
+ * @param plugin Plugin instance / 插件实例
+ */
 export const receiveFileRenameAck = function (data: { lastTime?: number }, plugin: FastSync) {
   const pending = plugin.pendingFileRenames.shift();
   if (pending) {
@@ -1456,6 +1561,12 @@ export const receiveFileRenameAck = function (data: { lastTime?: number }, plugi
   plugin.concurrencyLimiter.releaseFifoSlot();
 };
 
+/**
+ * Handle FileUploadAck by committing the pending hash, clearing the upload checkpoint, and settling the page.
+ * 收到 FileUploadAck，提交待确认哈希、清除断点续传记录并归账所属同步页。
+ * @param data FileUploadAck payload / FileUploadAck 消息载荷
+ * @param plugin Plugin instance / 插件实例
+ */
 export const receiveFileUploadAck = function (
   data: { lastTime?: number; path?: string; pathHash?: string },
   plugin: FastSync,
@@ -1474,7 +1585,10 @@ export const receiveFileUploadAck = function (
   }
   if (data.pathHash) {
     const vaultName = plugin.app.vault.getName();
-    try { plugin.app.saveLocalStorage(`fns-${vaultName}-uploadSession-${data.pathHash}`, null); } catch { /* ignore */ }
+    try { plugin.app.saveLocalStorage(`fns-${vaultName}-uploadSession-${data.pathHash}`, null); } catch {
+      // Ignore localStorage cleanup errors
+      // 忽略本地存储清理失败
+    }
   }
   if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
     plugin.localStorageManager.setMetadata("lastFileSyncTime", data.lastTime);
@@ -1488,6 +1602,12 @@ export const receiveFileUploadAck = function (
   plugin.recordSyncCompleted("file", pushPageIndex);
 };
 
+/**
+ * Handle FileDeleteAck by removing the confirmed path from the hash manager and releasing its slot.
+ * 收到 FileDeleteAck，从 hashManager 移除已确认删除的路径并释放并发槽位。
+ * @param data FileDeleteAck payload / FileDeleteAck 消息载荷
+ * @param plugin Plugin instance / 插件实例
+ */
 export const receiveFileDeleteAck = function (data: { lastTime?: number; path?: string }, plugin: FastSync) {
   if (data.path && plugin.pendingFileDeleteAcks.has(data.path)) {
     plugin.fileHashManager.removeFileHash(data.path);
@@ -1501,6 +1621,12 @@ export const receiveFileDeleteAck = function (data: { lastTime?: number; path?: 
   }
 };
 
+/**
+ * Recover an upload whose server-side session was expired or not found.
+ * 当服务端上传会话过期或不存在时触发重新上传恢复。
+ * @param sessionId Missing upload session ID / 缺失的上传会话 ID
+ * @param plugin Plugin instance / 插件实例
+ */
 export const receiveFileUploadSessionNotFound = function (sessionId: string, plugin: FastSync) {
   const runtime = getSyncRuntime(plugin);
   const path = runtime.uploadTracker.getPathBySession(sessionId);

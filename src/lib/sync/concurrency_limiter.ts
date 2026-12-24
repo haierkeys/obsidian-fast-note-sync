@@ -2,26 +2,52 @@ import type FastSync from "../../main";
 import { dump } from "../utils/helpers";
 
 /**
- * 并发管理器
- * 用于精确控制基于 ACK 的上行同步任务并发
+ * Concurrency limiter for ACK-based outbound sync tasks.
+ * 并发管理器，用于精确控制基于 ACK 的上行同步任务并发。
+ * @example
+ * ```ts
+ * const limiter = new ConcurrencyLimiter(plugin);
+ * const acquired = await limiter.waitForSlot("notes/example.md");
+ * if (acquired) {
+ *   limiter.releaseSlot("notes/example.md");
+ * }
+ * ```
  */
 export class ConcurrencyLimiter {
     private plugin: FastSync;
     private queue: { key: string; priority: number; resolve: () => void; cancel: () => void }[] = [];
     private activeKeys: Set<string> = new Set();
     
-    // 针对 FIFO 类型的 ACK（如重命名消息），记录其对应的 Key 顺序
+    // Tracks key order for FIFO ACKs (such as rename messages).
+    // 针对 FIFO 类型的 ACK（如重命名消息），记录其对应的 Key 顺序。
     private fifoKeys: string[] = [];
 
+    /**
+     * Create a concurrency limiter bound to the plugin instance.
+     * 创建绑定到插件实例的并发管理器。
+     * @param plugin Plugin instance providing concurrency settings / 提供并发设置的插件实例
+     * @example
+     * ```ts
+     * const limiter = new ConcurrencyLimiter(plugin);
+     * ```
+     */
     constructor(plugin: FastSync) {
         this.plugin = plugin;
     }
 
     /**
-     * 等待并获取一个并发槽位
-     * @param key 任务标识（通常是文件路径，或者是生成的随机 ID）
-     * @param isFifo 是否是 FIFO 类型的 ACK (ACK 中不带 path)
-     * @param priority 优先级（数字越大优先级越高，用于实现先上传后下载等逻辑）
+     * Wait for and acquire a concurrency slot for a task.
+     * 等待并获取一个并发槽位。
+     * @param key Task identifier (usually a file path or generated ID) / 任务标识（通常是文件路径或生成的随机 ID）
+     * @param isFifo Whether the ACK is FIFO-ordered without a path / 是否是 FIFO 类型的 ACK（ACK 中不带 path）
+     * @param priority Scheduling priority (higher runs first) / 优先级（数字越大优先级越高，用于实现先上传后下载等逻辑）
+     * @returns True if a slot was acquired, false if cancelled via clear() / 成功获取槽位返回 true，被 clear() 取消则返回 false
+     * @example
+     * ```ts
+     * if (await limiter.waitForSlot("notes/todo.md", false, 10)) {
+     *   // Start upload / 开始上传
+     * }
+     * ```
      */
     public async waitForSlot(key: string, isFifo: boolean = false, priority: number = 0): Promise<boolean> {
         if (!this.plugin.settings.concurrencyControlEnabled) {
@@ -29,6 +55,7 @@ export class ConcurrencyLimiter {
         }
 
         // FileUploadCheck hands its existing slot to FileUpload.
+        // FileUploadCheck 将其现有槽位转交给 FileUpload。
         if (this.activeKeys.has(key)) return true;
 
         if (this.activeKeys.size < this.plugin.settings.maxConcurrentUploads) {
@@ -51,14 +78,20 @@ export class ConcurrencyLimiter {
                 },
                 cancel: () => resolve(false)
             });
-            // 按照优先级倒序排序（优先级数值越大的越靠前）
+            // Sort by priority descending (higher numeric value comes first).
+            // 按照优先级倒序排序（优先级数值越大的越靠前）。
             this.queue.sort((a, b) => b.priority - a.priority);
         });
     }
 
     /**
-     * 释放指定任务的并发槽位
-     * @param key 任务标识
+     * Release the concurrency slot held by the specified task.
+     * 释放指定任务的并发槽位。
+     * @param key Task identifier / 任务标识
+     * @example
+     * ```ts
+     * limiter.releaseSlot("notes/todo.md");
+     * ```
      */
     public releaseSlot(key: string): void {
         if (!this.plugin.settings.concurrencyControlEnabled) {
@@ -67,7 +100,8 @@ export class ConcurrencyLimiter {
 
         if (this.activeKeys.has(key)) {
             this.activeKeys.delete(key);
-            // 同时从 FIFO 队列中移除该 key (如果存在)
+            // Also remove the key from the FIFO queue if present.
+            // 同时从 FIFO 队列中移除该 key（如果存在）。
             const fifoIndex = this.fifoKeys.indexOf(key);
             if (fifoIndex !== -1) {
                 this.fifoKeys.splice(fifoIndex, 1);
@@ -76,12 +110,19 @@ export class ConcurrencyLimiter {
             dump(`Concurrency: Slot released for ${key}. Remaining active: ${this.activeKeys.size}`);
             this.processQueue();
         } else {
+            // Optional debug log when releasing an inactive key.
+            // 释放非活跃 key 时的可选调试日志。
             // dump(`Concurrency: Skip release, key not active: ${key}`);
         }
     }
 
     /**
-     * 针对没有带 path 的 ACK，释放最早的一个 FIFO 槽位
+     * Release the earliest FIFO slot for an ACK that carries no path.
+     * 针对没有带 path 的 ACK，释放最早的一个 FIFO 槽位。
+     * @example
+     * ```ts
+     * limiter.releaseFifoSlot();
+     * ```
      */
     public releaseFifoSlot(): void {
         if (!this.plugin.settings.concurrencyControlEnabled) {
@@ -97,7 +138,8 @@ export class ConcurrencyLimiter {
     }
 
     /**
-     * 处理等待队列
+     * Resume queued tasks while active slots remain below the limit.
+     * 处理等待队列，在活跃槽位未达上限时唤醒排队任务。
      */
     private processQueue(): void {
         const activeCount = this.activeKeys.size;
@@ -115,11 +157,17 @@ export class ConcurrencyLimiter {
     }
 
     /**
-     * 清空所有并发状态（通常用于断网或重连）
+     * Clear all active slots and cancel queued waiters (typically on disconnect or reconnect).
+     * 清空所有并发状态并取消排队任务（通常用于断网或重连）。
+     * @example
+     * ```ts
+     * limiter.clear();
+     * ```
      */
     public clear(): void {
         dump(`Concurrency: Clearing all ${this.activeKeys.size} active tasks and ${this.queue.length} queued tasks.`);
         // Settle cancelled waiters without granting slots or starting binary reads.
+        // 直接结算已取消的等待者，避免分配槽位或启动二进制读取。
         const pending = this.queue;
         this.queue = [];
         for (const item of pending) {

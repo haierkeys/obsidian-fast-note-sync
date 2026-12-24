@@ -22,6 +22,12 @@ export type ClipboardImportResult =
   | { status: "clipboard_read_failed"; message: string; allowManualInput: true }
   | { status: "invalid_config"; message: string; allowManualInput: false };
 
+/**
+ * Parses and validates raw JSON text containing remote authentication configuration.
+ * 解析并校验包含远端认证配置的原始 JSON 文本。
+ * @param rawText Raw JSON configuration string / 原始 JSON 配置字符串
+ * @returns Parsed configuration object, or null if invalid / 解析后的配置对象，无效时返回 null
+ */
 export function parseRemoteConfigText(rawText: string): RemoteAuthConfig | null {
   const withoutBom = rawText.charCodeAt(0) === 0xfeff ? rawText.slice(1) : rawText;
   const normalized = withoutBom.trim();
@@ -58,6 +64,12 @@ export function parseRemoteConfigText(rawText: string): RemoteAuthConfig | null 
   };
 }
 
+/**
+ * Applies remote authentication configuration to plugin settings and reloads services.
+ * 将远端认证配置写入插件设置并重载相关服务。
+ * @param plugin Plugin instance / 插件实例
+ * @param config Validated remote authentication config / 已校验的远端认证配置
+ */
 async function applyRemoteConfig(plugin: FastSync, config: RemoteAuthConfig): Promise<void> {
   const vaultChanged = plugin.settings.vault !== config.vault;
   if (plugin.settings.api != config.api || plugin.settings.apiToken != config.apiToken || vaultChanged) {
@@ -69,8 +81,8 @@ async function applyRemoteConfig(plugin: FastSync, config: RemoteAuthConfig): Pr
   plugin.clipboardReadTip = $("setting.remote.paste_success");
 
   plugin.localStorageManager.clearSyncTime();
-  // 切换远端库时同步触发运行时库级重置，避免旧库未完成下载标记串入新库
   // Reset vault-scoped runtime state when switching vaults to avoid leaking stale markers across vaults
+  // 切换远端库时同步触发运行时库级重置，避免旧库未完成下载标记串入新库
   if (vaultChanged) {
     plugin.syncRuntime?.onVaultReset(plugin);
   }
@@ -83,6 +95,13 @@ async function applyRemoteConfig(plugin: FastSync, config: RemoteAuthConfig): Pr
   }, 2000);
 }
 
+/**
+ * Validates and imports remote authentication configuration from raw text.
+ * 校验并从原始文本导入远端认证配置。
+ * @param plugin Plugin instance / 插件实例
+ * @param text Raw configuration JSON text / 原始配置 JSON 文本
+ * @returns Import outcome describing success or error / 描述成功或失败状态的导入结果
+ */
 export async function importRemoteConfigFromText(plugin: FastSync, text: string): Promise<ClipboardImportResult> {
   const config = parseRemoteConfigText(text);
   if (!config) {
@@ -102,6 +121,13 @@ export async function importRemoteConfigFromText(plugin: FastSync, text: string)
   };
 }
 
+/**
+ * Reads remote authentication configuration from the clipboard and imports it.
+ * 从剪贴板读取远端认证配置并执行导入。
+ * @param plugin Plugin instance / 插件实例
+ * @param clipboard Optional clipboard interface override / 可选的剪贴板接口覆盖
+ * @returns Import outcome describing success or fallback state / 描述成功或降级状态的导入结果
+ */
 export async function pasteRemoteConfigFromClipboard(
   plugin: FastSync,
   clipboard: { readText?: () => Promise<string> } | null | undefined = typeof navigator !== "undefined"
@@ -131,6 +157,12 @@ export async function pasteRemoteConfigFromClipboard(
   return importRemoteConfigFromText(plugin, text);
 }
 
+/**
+ * Renders the remote configuration settings view with clipboard and manual paste support.
+ * 渲染远端配置设置视图，支持剪贴板导入与手动粘贴。
+ * @param props Component props / 组件属性
+ * @returns Rendered settings view element / 渲染后的设置视图元素
+ */
 export const SettingsView = ({ plugin }: { plugin: FastSync }) => {
   const [isConnected, setIsConnected] = useState<boolean>(plugin.websocket.isConnected());
   const [userInfo, setUserInfo] = useState<UserDTO | null>(null);
@@ -190,6 +222,7 @@ export const SettingsView = ({ plugin }: { plugin: FastSync }) => {
     }
   }, [isConnected]);
 
+  // Modern Markdown table rendering that adapts into card layout on mobile
   // 现代化的 Markdown 表格渲染，移动端自动转为卡片列表
   const renderMarkdownTable = (content: string) => {
     const lines = content.split('\n');
@@ -200,6 +233,7 @@ export const SettingsView = ({ plugin }: { plugin: FastSync }) => {
     parseRow(tableData[0]);
     const bodyRows = tableData.slice(2).map(parseRow);
 
+    // Parse link href and open it in a new window
     // 解析链接并在新窗口打开
     const handleMethodClick = (htmlContent: string) => {
       const match = htmlContent.match(/href=['"]([^'"]+)['"]/);
@@ -339,6 +373,12 @@ export const SettingsView = ({ plugin }: { plugin: FastSync }) => {
 }
 
 
+/**
+ * Fetches and displays the paginated list of project supporters with sorting and detail modal.
+ * 获取并展示支持者列表，支持分页、排序及详情弹窗。
+ * @param props Component props / 组件属性
+ * @returns Rendered supporter list element / 渲染后的支持者列表元素
+ */
 const SupportList = ({ plugin }: { plugin: FastSync }) => {
   const [records, setRecords] = useState<SupportRecord[]>([]);
   const [pager, setPager] = useState<SupportPager>({ page: 1, pageSize: 10, totalRows: 0 });
@@ -496,12 +536,18 @@ const SupportList = ({ plugin }: { plugin: FastSync }) => {
                   setSelectedRecord(record);
                 }}
               >
-                {/* Date */}
+                {/*
+                 * Date
+                 * 日期
+                 */}
                 <div className="fns-support-date">
                   {(record.time || "").split(' ')[0].substring(2) || "N/A"}
                 </div>
 
-                {/* Avatar */}
+                {/*
+                 * Avatar
+                 * 头像
+                 */}
                 <div
                   className="fns-support-avatar"
                   style={{ backgroundColor: getAvatarColor(record.name) }}
@@ -509,7 +555,10 @@ const SupportList = ({ plugin }: { plugin: FastSync }) => {
                   {getInitials(record.name)}
                 </div>
 
-                {/* Name and Message */}
+                {/*
+                 * Name and Message
+                 * 名称与留言
+                 */}
                 <div className="fns-support-info">
                   <span className="fns-support-name">{record.name || "Anonymous"}</span>
                   {record.message && (
@@ -520,7 +569,10 @@ const SupportList = ({ plugin }: { plugin: FastSync }) => {
                   )}
                 </div>
 
-                {/* Amount */}
+                {/*
+                 * Amount
+                 * 金额
+                 */}
                 <div className="fns-support-amount-pill">
                   {record.amount} <span className="fns-support-unit">{record.unit}</span>
                 </div>
@@ -563,7 +615,10 @@ const SupportList = ({ plugin }: { plugin: FastSync }) => {
             </div>,
             activeDocument.body
           )}
-          {/* Supporter detail modal with premium design / 拥有高级精致设计的支持者留言详情模态框 */}
+          {/*
+           * Supporter detail modal with premium design
+           * 拥有高级精致设计的支持者留言详情模态框
+           */}
           {selectedRecord && createPortal(
             <div
               className="fns-supporter-modal-backdrop"
@@ -626,6 +681,12 @@ const SupportList = ({ plugin }: { plugin: FastSync }) => {
 
 
 
+/**
+ * Renders the sponsorship/support view containing donation cards and the supporters list.
+ * 渲染赞助支持视图，包含赞助卡片及支持者列表。
+ * @param props Component props / 组件属性
+ * @returns Rendered support view element / 渲染后的支持视图元素
+ */
 export const SupportView = ({ plugin }: { plugin: FastSync }) => {
   return (
     <div className="fns-support-view-wrapper fns-supporters-list-card">
@@ -634,7 +695,10 @@ export const SupportView = ({ plugin }: { plugin: FastSync }) => {
       </div>
 
       <div className="fns-support-cards-container">
-        {/* Ko-fi Card */}
+        {/*
+         * Ko-fi Card
+         * Ko-fi 卡片
+         */}
         <div className="fns-support-card fns-kofi-card">
           <div className="fns-support-card-header">
             <span className="fns-support-card-icon">☕</span>
@@ -647,7 +711,10 @@ export const SupportView = ({ plugin }: { plugin: FastSync }) => {
           </div>
         </div>
 
-        {/* WeChat Pay Card */}
+        {/*
+         * WeChat Pay Card
+         * 微信支付卡片
+         */}
         <div className="fns-support-card fns-wechat-card">
           <div className="fns-support-card-header">
             <span className="fns-support-card-icon">🧧</span>
@@ -661,7 +728,10 @@ export const SupportView = ({ plugin }: { plugin: FastSync }) => {
         </div>
       </div>
 
-      {/* Supporters List Section */}
+      {/*
+       * Supporters List Section
+       * 支持者列表区域
+       */}
       <div className="fns-supporters-list-content">
         <SupportList plugin={plugin} />
       </div>

@@ -15,6 +15,10 @@ import { SyncLogManager } from '../sync/sync_log_manager';
 
 
 
+/**
+ * Manages ribbon icon, status bar entries, commands, and context menus for the plugin.
+ * 管理插件的 Ribbon 图标、状态栏入口、命令及上下文菜单。
+ */
 export class MenuManager {
   private plugin: FastSync;
   private activeMenu: Menu | null = null;
@@ -33,12 +37,21 @@ export class MenuManager {
   private ribbonMutationTimer: number | null = null;
 
 
+  /**
+   * Creates a new MenuManager instance.
+   * 创建新的 MenuManager 实例。
+   * @param plugin Plugin instance / 插件实例
+   */
   constructor(plugin: FastSync) {
     this.plugin = plugin;
   }
 
-  // 必须在 onLayoutReady 之前调用，确保 Obsidian 恢复 ribbon 排序时按钮已存在
-  // Must be called before onLayoutReady so Obsidian can correctly restore ribbon order
+  /**
+   * Initializes the ribbon icon and self-repair observer.
+   * Must be called before onLayoutReady so Obsidian can correctly restore ribbon order.
+   * 初始化 Ribbon 图标及自修复观察器。
+   * 必须在 onLayoutReady 之前调用，确保 Obsidian 恢复 ribbon 排序时按钮已存在。
+   */
   initRibbon() {
     const initialIcon = Platform.isMobile ? "wifi" : "wifi-off";
     this.ribbonIcon = this.plugin.addRibbonIcon(initialIcon, $("ui.menu.ribbon_title"), (event: MouseEvent) => {
@@ -48,13 +61,13 @@ export class MenuManager {
 
     this.updateRibbonIcon(false);
 
+    // Ultimate guard: directly observe DOM changes on the ribbonIcon element.
+    // When Obsidian re-orders ribbon via drag, it may clear innerHTML and re-apply the initially registered icon,
+    // causing our dynamic state and badge to be lost. Self-repair immediately if expected icon or badge is missing.
     // 终极护城河：直接监听 ribbonIcon 自身的 DOM 变化。
     // Obsidian 拖动重新排序时，可能会清理该元素的 innerHTML 并重新应用初始注册的 wifi-off 图标，
     // 导致我们的动态状态和红点（badge）丢失。
     // 如果发现预期的图标或红点丢失，立刻自我修复。
-    // Ultimate guard: directly observe DOM changes on the ribbonIcon element.
-    // When Obsidian re-orders ribbon via drag, it may clear innerHTML and re-apply the initially registered icon,
-    // causing our dynamic state and badge to be lost. Self-repair immediately if expected icon or badge is missing.
     const observer = new MutationObserver(() => {
       if (this.ribbonIcon) {
         if (this.ribbonMutationTimer) window.clearTimeout(this.ribbonMutationTimer);
@@ -64,8 +77,8 @@ export class MenuManager {
         const hasCorrectIcon = this.ribbonIcon.querySelector(`.lucide-${expectedIconId}`);
         const hasBadge = this.badgeEl && this.badgeEl.parentElement === this.ribbonIcon;
 
-        // 只要预期图标和红点还在，就不干涉（比如 iconic 追加了另一个 SVG，不影响我们的存在）
         // Only repair if expected icon or badge is missing (e.g. iconic appending another SVG is fine)
+        // 只要预期图标和红点还在，就不干涉（比如 iconic 追加了另一个 SVG，不影响我们的存在）
         if (!hasCorrectIcon || !hasBadge) {
           this.updateRibbonIcon(this.ribbonIconStatus);
         }
@@ -75,20 +88,28 @@ export class MenuManager {
     observer.observe(this.ribbonIcon, { childList: true, subtree: true });
   }
 
+  /**
+   * Initializes status bar items, workspace listeners, and plugin commands.
+   * 初始化状态栏入口、工作区事件监听及插件命令。
+   */
   init() {
+    // Initialize status bar progress
     // 初始化状态栏进度
     if (this.statusBarManager) {
       this.statusBarManager.init();
     }
 
-    // 初始化并发控制状态栏指示器 / Initialize concurrency control status bar indicator
+    // Initialize concurrency control status bar indicator
+    // 初始化并发控制状态栏指示器
     this.concurrencyStatusBarItem = this.plugin.addStatusBarItem();
     setIcon(this.concurrencyStatusBarItem, "gauge");
     this.concurrencyStatusBarItem.addClass("mod-clickable");
     this.concurrencyStatusBarItem.addEventListener("click", () => {
+      // Reserved for jumping to the related settings section (placeholder for now)
       // 点击图标跳转到设置面板的相关位置? 暂时只是个提示
     });
 
+    // Initialize Note History status bar entry
     // 初始化 笔记历史 状态栏入口
     this.historyStatusBarItem = this.plugin.addStatusBarItem();
     this.historyStatusBarItem.addClass("mod-clickable");
@@ -103,6 +124,7 @@ export class MenuManager {
       }
     });
 
+    // Initialize Share status bar entry
     // 初始化 分享 状态栏入口
     this.shareStatusBarItem = this.plugin.addStatusBarItem();
     this.shareStatusBarItem.addClass("mod-clickable");
@@ -117,8 +139,8 @@ export class MenuManager {
       }
     });
 
-    // 监听活动文件切换，更新分享图标颜色
     // Listen for active file changes to update share icon color
+    // 监听活动文件切换，更新分享图标颜色
     this.plugin.registerEvent(this.plugin.app.workspace.on("layout-change", () => {
       this.updateShareIconColor();
       void this.refreshUpgradeBadge();
@@ -126,7 +148,8 @@ export class MenuManager {
     this.plugin.registerEvent(
       this.plugin.app.workspace.on("active-leaf-change", () => {
         this.updateShareIconColor();
-        // 切换笔记时重新注入 menu-bar 图标 / Re-inject menu-bar icon on leaf change
+        // Re-inject menu-bar icon on leaf change
+        // 切换笔记时重新注入 menu-bar 图标
         if (Platform.isMobile && this.plugin.settings.mobileStatusDotPosition === 'menu-bar') {
           this.updateMobileHeaderIcon(this.mobileHeaderIconStatus);
         }
@@ -135,7 +158,10 @@ export class MenuManager {
 
     // Note: handleFileMenu and handleEditorMenu are missing from the codebase.
     // EventManager handles file-menu for Note History and Share.
+    // 注意：代码中不存在 handleFileMenu 和 handleEditorMenu。
+    // 笔记历史和分享的 file-menu 由 EventManager 处理。
 
+    // Initialize Sync Log status bar entry
     // 初始化 同步日志 状态栏入口
     this.logStatusBarItem = this.plugin.addStatusBarItem();
     this.logStatusBarItem.addClass("mod-clickable");
@@ -145,6 +171,7 @@ export class MenuManager {
       void this.plugin.activateLogView();
     });
 
+    // Initialize Recycle Bin status bar entry
     // 初始化 回收站 状态栏入口
     this.recycleBinStatusBarItem = this.plugin.addStatusBarItem();
     this.recycleBinStatusBarItem.addClass("mod-clickable");
@@ -180,6 +207,7 @@ export class MenuManager {
       callback: () => rebuildAllHashes(this.plugin),
     });
 
+    // Register commands
     // 注册命令
     this.plugin.addCommand({
       id: "open-sync-log",
@@ -211,19 +239,27 @@ export class MenuManager {
   }
 
 
+  /**
+   * Updates the ribbon icon state, tooltip, and mobile status indicator.
+   * 更新 Ribbon 图标状态、提示文案及移动端状态指示器。
+   * @param status Whether the remote service is connected / 远端服务是否已连接
+   */
   updateRibbonIcon(status: boolean) {
     this.ribbonIconStatus = status;
     if (!this.ribbonIcon) return;
 
-    // 手机端固定使用 wifi 图标，桌面端根据状态切换
     // Mobile uses "wifi" fixedly, desktop switches based on status
+    // 手机端固定使用 wifi 图标，桌面端根据状态切换
     const iconId = Platform.isMobile ? "wifi" : (status ? "wifi" : "wifi-off");
 
-    // 更新手机端悬浮状态点 / Update mobile floating status dot
+    // Update mobile floating status dot
+    // 更新手机端悬浮状态点
     if (Platform.isMobile) {
       this.updateMobileStatusDot(status);
     }
 
+    // Performance optimization: avoid frequent re-renders (e.g. flickering on layout-change)
+    // Skip repainting if the expected SVG icon and badge are still attached
     // 性能优化：避免频繁触发（如 layout-change 引起的重复刷新导致闪烁）
     // 如果存在预期的 SVG 图标，且我们自己的红点没被 Obsidian 重排时清理掉，说明状态依然是对的，无需重绘
     const hasCorrectIcon = this.ribbonIcon.querySelector(`.lucide-${iconId}`);
@@ -236,6 +272,7 @@ export class MenuManager {
       return;
     }
 
+    // Only remove our own SVG and badge to avoid breaking custom content from plugins like iconic
     // 只移除我们自己的 SVG 和 badge，避免破坏 iconic 等插件的自定义内容
     this.ribbonIcon.querySelectorAll("svg").forEach(el => el.remove());
     if (this.badgeEl) {
@@ -245,7 +282,8 @@ export class MenuManager {
 
     setIcon(this.ribbonIcon, iconId);
 
-    // 重新创建红点 / Re-create badge
+    // Re-create badge
+    // 重新创建红点
     this.badgeEl = this.ribbonIcon.createDiv("fns-ribbon-badge");
 
     if (status) {
@@ -257,13 +295,15 @@ export class MenuManager {
   }
 
   /**
-   * 更新手机端悬浮连接状态小点
-   * Update mobile floating connection status dot
+   * Update mobile floating connection status dot.
+   * 更新手机端悬浮连接状态小点。
+   * @param status Whether the remote service is connected / 远端服务是否已连接
    */
   updateMobileStatusDot(status: boolean) {
     const pos = this.plugin.settings.mobileStatusDotPosition || 'top-right';
 
-    // menu-bar 模式：注入到 view-actions，不使用浮动点 / Menu-bar mode: inject into view-actions, skip floating dot
+    // Menu-bar mode: inject into view-actions, skip floating dot
+    // menu-bar 模式：注入到 view-actions，不使用浮动点
     if (pos === 'menu-bar') {
       if (this.mobileStatusDot) {
         this.mobileStatusDot.remove();
@@ -274,10 +314,12 @@ export class MenuManager {
       return;
     }
 
-    // 切换回其他模式时清理注入的按钮 / Clean up injected icons when switching to other modes
+    // Clean up injected icons when switching to other modes
+    // 切换回其他模式时清理注入的按钮
     this.cleanupMobileHeaderIcons();
 
-    // 尝试寻找 DOM 中已经存在的点，防止重复创建 (Try to find existing dot in DOM to prevent duplicates)
+    // Try to find existing dot in DOM to prevent duplicates
+    // 尝试寻找 DOM 中已经存在的点，防止重复创建
     if (!this.mobileStatusDot) {
       this.mobileStatusDot = activeDocument.body.querySelector(".fns-mobile-status-dot");
     }
@@ -287,7 +329,8 @@ export class MenuManager {
         this.mobileStatusDot.remove();
         this.mobileStatusDot = null;
       }
-      // 确保彻底清理 DOM 中可能残留的其它的点 (Ensure thorough cleanup of any remaining dots in DOM)
+      // Ensure thorough cleanup of any remaining dots in DOM
+      // 确保彻底清理 DOM 中可能残留的其它的点
       activeDocument.body.querySelectorAll(".fns-mobile-status-dot").forEach(el => el.remove());
       return;
     }
@@ -296,8 +339,8 @@ export class MenuManager {
       this.mobileStatusDot = activeDocument.body.createDiv("fns-mobile-status-dot");
     }
 
-    // 检查是否有多个点存在（可能由于插件重载或意外情况产生），只保留一个
     // Check for multiple dots and keep only one
+    // 检查是否有多个点存在（可能由于插件重载或意外情况产生），只保留一个
     const allDots = activeDocument.body.querySelectorAll(".fns-mobile-status-dot");
     if (allDots.length > 1) {
       allDots.forEach(el => {
@@ -305,10 +348,13 @@ export class MenuManager {
       });
     }
 
-    // 更新位置类 / Update position classes
-    // 注意：这里需要移除所有可能的位置类，而不仅仅是重置 className
+    // Update position classes
     // Note: Need to remove all possible position classes, not just reset className
-    this.mobileStatusDot.className = "fns-mobile-status-dot"; // 重置 / Reset
+    // 更新位置类
+    // 注意：这里需要移除所有可能的位置类，而不仅仅是重置 className
+    // Reset
+    // 重置
+    this.mobileStatusDot.className = "fns-mobile-status-dot";
     const posClass = pos === 'top-right' ? 'pos-tr' :
       pos === 'top-left' ? 'pos-tl' :
         pos === 'bottom-right' ? 'pos-br' : 'pos-bl';
@@ -322,14 +368,15 @@ export class MenuManager {
   }
 
   /**
-   * 注入或更新 view-actions 中的 FNS 状态图标（menu-bar 模式）
-   * Inject or update FNS status icon in view-actions (menu-bar mode)
+   * Inject or update FNS status icon in view-actions (menu-bar mode).
+   * 注入或更新 view-actions 中的 FNS 状态图标（menu-bar 模式）。
+   * @param status Whether the remote service is connected / 远端服务是否已连接
    */
   updateMobileHeaderIcon(status: boolean) {
     this.mobileHeaderIconStatus = status;
     this.plugin.app.workspace.iterateRootLeaves((leaf: WorkspaceLeaf) => {
-      // containerEl 通常是 .workspace-leaf-content，直接向下查询 .view-actions
       // containerEl is usually .workspace-leaf-content, query .view-actions downward
+      // containerEl 通常是 .workspace-leaf-content，直接向下查询 .view-actions
       const viewActions = (leaf.view.containerEl.querySelector('.view-actions')
         ?? leaf.view.containerEl.closest?.('.workspace-leaf-content')?.querySelector('.view-actions')) as HTMLElement | null;
       if (!viewActions) return;
@@ -352,16 +399,16 @@ export class MenuManager {
   }
 
   /**
-   * 清理所有注入到 view-actions 中的 FNS 状态图标
-   * Remove all injected FNS status icons from view-actions
+   * Remove all injected FNS status icons from view-actions.
+   * 清理所有注入到 view-actions 中的 FNS 状态图标。
    */
   cleanupMobileHeaderIcons() {
     activeDocument.querySelectorAll('.fns-status-action').forEach(el => el.remove());
   }
 
   /**
-   * 清理 UI 元素
-   * Cleanup UI elements
+   * Cleanup UI elements.
+   * 清理 UI 元素。
    */
   unload() {
     this.ribbonIcon?.remove();
@@ -375,32 +422,46 @@ export class MenuManager {
       this.mobileStatusDot.remove();
       this.mobileStatusDot = null;
     }
-    // 确保彻底清理 DOM 中可能残留的其它的点 (Ensure thorough cleanup of any remaining dots in DOM)
+    // Ensure thorough cleanup of any remaining dots in DOM
+    // 确保彻底清理 DOM 中可能残留的其它的点
     activeDocument.body.querySelectorAll(".fns-mobile-status-dot").forEach(el => el.remove());
-    // 清理注入到 view-actions 中的图标 (Clean up icons injected into view-actions)
+    // Clean up icons injected into view-actions
+    // 清理注入到 view-actions 中的图标
     this.cleanupMobileHeaderIcons();
   }
 
+  /**
+   * Refreshes the upgrade notification badge on ribbon and view-actions icons.
+   * 刷新 Ribbon 图标及 view-actions 按钮上的更新红点标记。
+   */
   refreshUpgradeBadge() {
-    // 1. 实时校验插件和服务器版本并自动清除不需要的红点标记 (Validate and clean up redundant version badges)
+    // 1. Validate and clean up redundant version badges
+    // 1. 实时校验插件和服务器版本并自动清除不需要的红点标记
     this.plugin.versionManager.validateAndRefreshTags();
 
     const hasNew = this.plugin.versionManager.hasNewVersion();
 
-    // const visibility = hasNew ? "block" : "none";
-
-    // 只有在开启了显示红点设置时才在外部图标上显示 / Only show on external icons if setting is enabled
+    // Only show on external icons if setting is enabled
+    // 只有在开启了显示红点设置时才在外部图标上显示
     const ribbonShow = (this.plugin.settings.showUpgradeBadge && hasNew) ? "block" : "none";
 
     if (this.badgeEl) {
       this.badgeEl.toggleClass("fns-hidden", ribbonShow === "none");
     }
-    // 同步更新 view-actions 状态图标上的红点 / Sync badge on view-actions status icon
+    // Sync badge on view-actions status icon
+    // 同步更新 view-actions 状态图标上的红点
     activeDocument.querySelectorAll('.fns-status-action .fns-ribbon-badge').forEach((el) => {
       (el as HTMLElement).toggleClass("fns-hidden", ribbonShow === "none");
     });
   }
 
+  /**
+   * Updates the status bar progress indicator.
+   * 更新状态栏进度指示器。
+   * @param text Status text to display / 要显示的状态文本
+   * @param current Current completed item count / 当前已完成数量
+   * @param total Total item count / 总数量
+   */
   updateStatusBar(text: string, current?: number, total?: number) {
     if (this.statusBarManager) {
       this.statusBarManager.update(text, current, total);
@@ -408,12 +469,14 @@ export class MenuManager {
   }
 
   /**
-   * 设置同步状态 → 切换颜色动画
-   * Set sync status → toggle color animation
+   * Set sync status and toggle spinner animation.
+   * 设置同步状态 → 切换颜色动画。
+   * @param syncing Whether a sync operation is active / 是否正在同步
    */
   setSyncStatus(syncing: boolean) {
     if (!this.plugin.settings.showSyncIndicator) return;
-    // 同步处理 ribbon 图标和 view-actions 按钮 / Handle both ribbon icon and view-actions buttons
+    // Handle both ribbon icon and view-actions buttons
+    // 同步处理 ribbon 图标和 view-actions 按钮
     [this.ribbonIcon, ...Array.from(activeDocument.querySelectorAll('.fns-status-action'))].forEach(el => {
       if (!el) return;
       if (syncing) {
@@ -430,8 +493,8 @@ export class MenuManager {
 
 
   /**
-   * 刷新并发控制状态栏指示器的显示状态
-   * Refresh the visibility of the concurrency control status bar indicator
+   * Refresh the visibility of the concurrency control status bar indicator.
+   * 刷新并发控制状态栏指示器的显示状态。
    */
   public refreshConcurrencyIndicator() {
     if (!this.concurrencyStatusBarItem) return;
@@ -453,6 +516,11 @@ export class MenuManager {
     }
   }
 
+  /**
+   * Builds and displays the main plugin context menu from the ribbon or header icon.
+   * 构建并弹出 Ribbon 或顶栏图标对应的插件主菜单。
+   * @param event Triggering mouse event, if available / 触发菜单的鼠标事件（可选）
+   */
   showRibbonMenu(event?: MouseEvent) {
     if (this.activeMenu) {
       this.activeMenu.hide();
@@ -582,8 +650,8 @@ export class MenuManager {
       (item as unknown as MenuItemWithDom).dom.setAttribute("aria-label", $("ui.recycle_bin.title"));
     });
 
-    // 分享中（X）菜单项，任何时刻都显示
     // Sharing (X) menu item, always shown
+    // 分享中（X）菜单项，任何时刻都显示
     const sharedCount = this.plugin.shareIndicatorManager?.getSharedCount() ?? 0;
     menu.addSeparator();
     menu.addItem((item: MenuItem) => {
@@ -594,8 +662,8 @@ export class MenuManager {
         .setChecked(isActive)
         .onClick(async () => {
           this.plugin.shareIndicatorManager?.toggleFilter();
-          // 激活原生文件浏览器侧边栏（筛选仅作用于原生文件浏览器）
           // Reveal native file explorer sidebar (filter only applies to native file explorer)
+          // 激活原生文件浏览器侧边栏（筛选仅作用于原生文件浏览器）
           const leaves = this.plugin.app.workspace.getLeavesOfType("file-explorer");
           if (leaves.length > 0) {
             void this.plugin.app.workspace.revealLeaf(leaves[0]);
@@ -603,7 +671,8 @@ export class MenuManager {
         });
       (item as unknown as MenuItemWithDom).dom.setAttribute("aria-label", $("ui.menu.sharing_desc"));
 
-      // 异步获取分享列表并更新标题 / Async fetch share list and update title
+      // Async fetch share list and update title
+      // 异步获取分享列表并更新标题
       if (this.plugin.websocket.isAuth) {
         void this.plugin.shareIndicatorManager?.syncWithServer().then(() => {
           const newCount = this.plugin.shareIndicatorManager?.getSharedCount() ?? 0;
@@ -625,6 +694,7 @@ export class MenuManager {
         });
       (item as unknown as MenuItemWithDom).dom.setAttribute("aria-label", $("ui.system.websocketClients"));
 
+      // Asynchronously fetch online client count and update the menu item title
       // 异步获取在线客户端数量并更新菜单项
       if (this.plugin.websocket.isAuth) {
         void this.plugin.api.getWSClients().then(clients => {
@@ -636,6 +706,7 @@ export class MenuManager {
       }
     });
 
+    // Conflicted notes menu item
     // 冲突笔记选项
     const conflictedCount = this.plugin.syncState.conflictedPaths.size;
     if (this.plugin.websocket.isAuth && conflictedCount > 0) {
@@ -695,7 +766,8 @@ export class MenuManager {
               const iconSpan = titleEl.createSpan({ cls: "fast-note-sync-update-icon fns-update-icon" });
               setIcon(iconSpan, "circle-arrow-up");
 
-              // Add red dot after text (文字后面右上红点)
+              // Add red dot after text
+              // 文字后面右上红点
               titleEl.createSpan({ cls: "fns-menu-badge" });
             }
           }
@@ -729,7 +801,8 @@ export class MenuManager {
               const iconSpan = titleEl.createSpan({ cls: "fast-note-sync-update-icon fns-update-icon fns-update-icon-sm" });
               setIcon(iconSpan, "circle-arrow-up");
 
-              // Add red dot after text (文字后面右上红点)
+              // Add red dot after text
+              // 文字后面右上红点
               titleEl.createSpan({ cls: "fns-menu-badge" });
             }
           }
@@ -750,8 +823,8 @@ export class MenuManager {
   }
 
   /**
-   * 根据当前活动笔记的分享状态更新状态栏分享图标颜色
-   * Update status bar share icon color based on active note's share status
+   * Update status bar share icon color based on active note's share status.
+   * 根据当前活动笔记的分享状态更新状态栏分享图标颜色。
    */
   updateShareIconColor(): void {
     if (!this.shareStatusBarItem) return;
@@ -765,6 +838,11 @@ export class MenuManager {
     }
   }
 
+  /**
+   * Removes a path from the conflicted paths set and refreshes the conflict badge.
+   * 从冲突路径集合中移除指定路径并刷新冲突角标。
+   * @param path Vault-relative note path / 库内相对笔记路径
+   */
   removeConflictedPath(path: string): void {
     const normalizedPath = normalizePath(path);
     this.plugin.syncState.dropConflict(
@@ -774,6 +852,11 @@ export class MenuManager {
     );
   }
 
+  /**
+   * Opens the conflict resolution modal for the specified conflicted note path.
+   * 打开指定冲突笔记路径的冲突解决弹窗。
+   * @param path Vault-relative note path / 库内相对笔记路径
+   */
   async openConflictResolverForPath(path: string) {
     const normalizedPath = normalizePath(path);
     if (!this.plugin.syncState.conflictedPaths.has(normalizedPath)) {
@@ -782,12 +865,12 @@ export class MenuManager {
     }
     const file = this.plugin.app.vault.getFileByPath(normalizedPath);
     if (!file) {
-      // 冲突记录指向的笔记已不存在（通常是在其他设备上被删除）：
-      // 清理这条失效记录，避免冲突列表里出现点了没反应的幽灵条目，
-      // 同时打开笔记历史，方便从服务端历史版本恢复。
       // The conflicted note no longer exists (usually deleted on another device):
       // drop the stale record so the conflict list cannot keep an item that does nothing,
       // and open note history so the user can still restore a server version.
+      // 冲突记录指向的笔记已不存在（通常是在其他设备上被删除）：
+      // 清理这条失效记录，避免冲突列表里出现点了没反应的幽灵条目，
+      // 同时打开笔记历史，方便从服务端历史版本恢复。
       this.plugin.syncState.dropConflict(
         normalizedPath,
         (paths) => this.plugin.localStorageManager.setConflictedPaths(paths),
@@ -822,7 +905,8 @@ export class MenuManager {
             baseContent = conflictData.baseContent;
           }
         } catch {
-          // Ignore JSON parse error // 忽略 JSON 解析错误
+          // Ignore JSON parse error
+          // 忽略 JSON 解析错误
         }
       }
 

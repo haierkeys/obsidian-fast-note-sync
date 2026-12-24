@@ -3,17 +3,16 @@ import { SyncLogManager } from "./sync_log_manager";
 import type FastSync from "../../main";
 
 /**
- * 分页停滞看门狗阈值（300 秒）：本地无在途任务且进度签名长时间不变时触发重启。
  * Paged-sync stall watchdog threshold (300 s): restart when idle and unchanged past this limit.
+ * 分页停滞看门狗阈值（300 秒）：本地无在途任务且进度签名长时间不变时触发重启。
  */
 export const SYNC_STALL_RESTART_MS = 300000;
 
 /**
- * 同步停滞看门狗：追踪当前会话的进度签名与上次变更时间，
- * 当本地没有任何在途工作且计数长期不动时判定为停滞并调度重启。
- *
  * Sync stall watchdog: tracks the active context's progress signature and triggers a restart
  * when the client is completely idle with no progress past SYNC_STALL_RESTART_MS.
+ * 同步停滞看门狗：追踪当前会话的进度签名与上次变更时间，
+ * 当本地没有任何在途工作且计数长期不动时判定为停滞并调度重启。
  */
 export class SyncWatchdog {
   private readonly stallState: { context?: string; signature: string; lastProgressAt: number } = {
@@ -22,8 +21,12 @@ export class SyncWatchdog {
   };
 
   /**
-   * 判定当前同步轮次是否已停滞
    * Check whether the current sync round has stalled without progress.
+   * 判定当前同步轮次是否已停滞。
+   * @param plugin FastSync plugin instance / FastSync 插件实例
+   * @param ownerContext Active sync context owning this watchdog check / 当前检查所属的同步上下文
+   * @param now Current timestamp in milliseconds / 当前时间戳（毫秒）
+   * @returns True if idle and unchanged past SYNC_STALL_RESTART_MS / 空闲且超时无进展时返回 true
    */
   isStalled(plugin: FastSync, ownerContext: string | undefined, now = Date.now()): boolean {
     const signature = JSON.stringify([
@@ -53,8 +56,12 @@ export class SyncWatchdog {
   }
 
   /**
-   * 结束当前停滞轮次（不记为成功）并延时重启新一轮同步
    * End a stalled round (without marking it successful) and schedule a restart.
+   * 结束当前停滞轮次（不记为成功）并延时重启新一轮同步。
+   * @param plugin FastSync plugin instance / FastSync 插件实例
+   * @param intervalId Progress polling interval ID to clear / 需要清理的进度轮询定时器 ID
+   * @param onRestart Callback to trigger the replacement sync round / 用于重启新一轮同步的回调
+   * @param statusText Status bar message displayed while resetting / 重置期间显示的状态栏文案
    */
   restartStalledSync(
     plugin: FastSync,
@@ -71,8 +78,8 @@ export class SyncWatchdog {
     dump(
       `Sync stalled without progress for ${SYNC_STALL_RESTART_MS}ms; restarting. Tasks: note=${JSON.stringify(plugin.noteSyncTasks)}, file=${JSON.stringify(plugin.fileSyncTasks)}`,
     );
-    // SyncSummary 的 message 必须是 JSON，日志视图和日志文件都按 JSON 解析
-    // SyncSummary messages must be JSON: the log view and log file both parse them as JSON
+    // SyncSummary messages must be JSON: the log view and log file both parse them as JSON.
+    // SyncSummary 的 message 必须是 JSON，日志视图和日志文件都按 JSON 解析。
     SyncLogManager.getInstance().addOrUpdateLog({
       id: `summary-${Date.now()}`,
       type: "info",

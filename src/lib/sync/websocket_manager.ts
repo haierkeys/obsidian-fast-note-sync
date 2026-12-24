@@ -15,30 +15,48 @@ import { WebSocketHandshakeCoordinator } from "./websocket_handshake";
 export type { StructuredMessageData } from "./websocket_types";
 export { formatAuthorizationError } from "./websocket_error_handler";
 
+/**
+ * High-level WebSocket manager coordinating client lifecycle, sync context injection,
+ * message filtering, handshake negotiation, error dispatch, and lightweight batch ACK events.
+ * 高层 WebSocket 管理器，协调客户端生命周期、同步上下文注入、消息过滤、握手协商、错误分发及轻量批确认事件总线。
+ */
 export class WebSocketManager {
   public client: WebSocketClient;
   private plugin: FastSync;
-  // 懒初始化以兼容无构造调用（如 Object.create(WebSocketManager.prototype)）
-  // Lazily initialized to stay compatible with prototype-based test doubles
+  // Lazily initialized to stay compatible with prototype-based test doubles.
+  // 懒初始化以兼容无构造调用（如 Object.create(WebSocketManager.prototype)）。
   private messageFilter?: WebSocketMessageFilter;
   private handshake?: WebSocketHandshakeCoordinator;
 
-  // --- 轻量事件总线，用于分批发送时等待服务端 BatchAck ---
-  // Lightweight event bus for awaiting server BatchAck during batch send
+  // Lightweight event bus for awaiting server BatchAck during batch send.
+  // 轻量事件总线，用于分批发送时等待服务端 BatchAck。
   private _listeners: Map<string, Set<(...args: unknown[]) => void>> = new Map();
 
+  /**
+   * Returns the lazily initialized WebSocketMessageFilter instance.
+   * 获取懒初始化的 WebSocketMessageFilter 实例。
+   * @returns Message filter instance / 消息过滤器实例
+   */
   private getMessageFilter(): WebSocketMessageFilter {
     this.messageFilter ??= new WebSocketMessageFilter();
     return this.messageFilter;
   }
 
+  /**
+   * Returns the lazily initialized WebSocketHandshakeCoordinator instance.
+   * 获取懒初始化的 WebSocketHandshakeCoordinator 实例。
+   * @returns Handshake coordinator instance / 握手协调器实例
+   */
   private getHandshakeCoordinator(): WebSocketHandshakeCoordinator {
     this.handshake ??= new WebSocketHandshakeCoordinator();
     return this.handshake;
   }
 
   /**
-   * 订阅事件 / Subscribe to an event
+   * Subscribe to an event.
+   * 订阅事件。
+   * @param event Event name / 事件名称
+   * @param cb Listener callback / 监听回调
    */
   public on(event: string, cb: (...args: unknown[]) => void): void {
     if (!this._listeners.has(event)) {
@@ -48,7 +66,10 @@ export class WebSocketManager {
   }
 
   /**
-   * 取消订阅事件 / Unsubscribe from an event
+   * Unsubscribe from an event.
+   * 取消订阅事件。
+   * @param event Event name / 事件名称
+   * @param cb Listener callback to remove / 待移除的监听回调
    */
   public off(event: string, cb: (...args: unknown[]) => void): void {
     const cbs = this._listeners.get(event);
@@ -61,7 +82,10 @@ export class WebSocketManager {
   }
 
   /**
-   * 触发事件 / Emit an event
+   * Emit an event to all subscribed listeners.
+   * 触发事件并通知所有已订阅的监听器。
+   * @param event Event name / 事件名称
+   * @param args Event payload arguments / 事件参数列表
    */
   public emit(event: string, ...args: unknown[]): void {
     const cbs = this._listeners.get(event);
@@ -70,6 +94,11 @@ export class WebSocketManager {
     }
   }
 
+  /**
+   * Creates a WebSocketManager bound to the given plugin instance.
+   * 创建绑定到指定插件实例的 WebSocketManager。
+   * @param plugin FastSync plugin instance / FastSync 插件实例
+   */
   constructor(plugin: FastSync) {
     this.plugin = plugin;
     this.client = new WebSocketClient(this.plugin, {
@@ -91,16 +120,16 @@ export class WebSocketManager {
         if (this.plugin.isSyncing) {
           this.plugin.isSyncing = false;
           this.plugin.isSyncRequesting = false;
-          // 连接断开后本轮同步已不可能继续：一并作废其 context，让仍在跑的扫描循环
-          // 在下一个让出点自行退出，否则它会一直扫到底并用作废的 context 发一轮数据
           // The round can't continue once the socket is gone: invalidate its context so an
           // in-flight scan bails out at its next yield point instead of scanning to completion
           // and sending a full round under a dead context.
+          // 连接断开后本轮同步已不可能继续：一并作废其 context，让仍在跑的扫描循环
+          // 在下一个让出点自行退出，否则它会一直扫到底并用作废的 context 发一轮数据。
           this.plugin.syncState.activeSyncContext = null;
         }
         this.messageFilter?.onDisconnect();
-        // #205：断线后统一通过 SyncRuntime 触发各子模块清理（下载守卫、上传队列、空白笔记探测、批发送会话等）
-        // #205: trigger unified disconnect cleanup via SyncRuntime (guards, uploads, probes, batch sessions)
+        // #205: trigger unified disconnect cleanup via SyncRuntime (guards, uploads, probes, batch sessions).
+        // #205：断线后统一通过 SyncRuntime 触发各子模块清理（下载守卫、上传队列、空白笔记探测、批发送会话等）。
         getSyncRuntime(this.plugin).onDisconnect();
         this.plugin.concurrencyLimiter.clear();
       },
@@ -115,72 +144,167 @@ export class WebSocketManager {
       },
     });
 
-    // 绑定大流量下载 binary handler / Bind binary handler for high-throughput file downloads
+    // Bind binary handler for high-throughput file downloads.
+    // 绑定大流量下载 binary handler。
     this.client.registerBinaryHandler(BINARY_PREFIX_FILE_SYNC, (data) => {
       void handleFileChunkDownload(data, this.plugin);
     });
   }
 
-  // 代理一些 WebSocketClient 的方法和属性以保持向后兼容性
-  // Proxy selected WebSocketClient members for backward compatibility
+  // Proxy selected WebSocketClient members for backward compatibility.
+  // 代理部分 WebSocketClient 方法和属性以保持向后兼容性。
+  /**
+   * Gets the underlying WebSocket instance.
+   * 获取底层 WebSocket 实例。
+   * @returns Active WebSocket or null / 当前 WebSocket 实例或 null
+   */
   public get ws(): WebSocket | null {
     return this.client.ws;
   }
+  /**
+   * Gets whether the WebSocket connection is open.
+   * 获取 WebSocket 连接是否已打开。
+   * @returns True when open / 连接已打开时返回 true
+   */
   public get isOpen(): boolean {
     return this.client.isOpen;
   }
+  /**
+   * Gets whether the WebSocket session is authenticated.
+   * 获取 WebSocket 会话是否已鉴权。
+   * @returns True when authenticated / 已鉴权时返回 true
+   */
   public get isAuth(): boolean {
     return this.client.isAuth;
   }
+  /**
+   * Sets the authentication state on the underlying client.
+   * 设置底层客户端的鉴权状态。
+   * @param val New authentication flag / 新的鉴权状态
+   */
   public set isAuth(val: boolean) {
     this.client.isAuth = val;
   }
+  /**
+   * Gets whether Protobuf framing is active on this connection.
+   * 获取当前连接是否已启用 Protobuf 协议。
+   * @returns True when Protobuf is enabled / 已启用 Protobuf 时返回 true
+   */
   public get useProtobuf(): boolean {
     return this.client.useProtobuf;
   }
+  /**
+   * Gets whether auto-registration/reconnection is active.
+   * 获取自动注册与重连是否处于激活状态。
+   * @returns True when registered / 已注册时返回 true
+   */
   public get isRegister(): boolean {
     return this.client.isRegister;
   }
+  /**
+   * Sets the registration state on the underlying client.
+   * 设置底层客户端的注册状态。
+   * @param val New registration flag / 新的注册状态
+   */
   public set isRegister(val: boolean) {
     this.client.isRegister = val;
   }
+  /**
+   * Gets the cumulative connection attempt counter.
+   * 获取累计连接次数。
+   * @returns Connection count / 连接计数
+   */
   public get count(): number {
     return this.client.count;
   }
 
+  /**
+   * Subscribes a listener to connection status changes.
+   * 订阅连接状态变更监听器。
+   * @param listener Status callback / 状态回调
+   */
   public addStatusListener(listener: (status: boolean) => void) {
     this.client.addStatusListener(listener);
   }
+  /**
+   * Removes a connection status change listener.
+   * 移除连接状态变更监听器。
+   * @param listener Status callback to remove / 待移除的状态回调
+   */
   public removeStatusListener(listener: (status: boolean) => void) {
     this.client.removeStatusListener(listener);
   }
+  /**
+   * Subscribes a listener to WebSocket activity events.
+   * 订阅 WebSocket 收发活跃事件监听器。
+   * @param listener Activity callback / 活跃事件回调
+   */
   public addActivityListener(listener: () => void) {
     this.client.addActivityListener(listener);
   }
+  /**
+   * Opens or ensures the underlying WebSocket connection.
+   * 启动并建立底层 WebSocket 连接。
+   * @returns Promise resolving when registration completes / 注册流程完成时解析的 Promise
+   */
   public register() {
     return this.client.register();
   }
+  /**
+   * Closes the connection and optionally disables automatic reconnection.
+   * 关闭连接并可选禁用自动重连。
+   * @param setUnregistered Whether to disable auto-reconnect / 是否禁用自动重连
+   */
   public unRegister(setUnregistered = false) {
     this.client.unRegister(setUnregistered);
   }
+  /**
+   * Reports whether the underlying WebSocket is connected.
+   * 返回底层 WebSocket 是否处于已连接状态。
+   * @returns True if connected / 已连接时返回 true
+   */
   public isConnected(): boolean {
     return this.client.isConnected();
   }
+  /**
+   * Triggers an immediate reconnection attempt.
+   * 立即触发一次重连尝试。
+   */
   public triggerReconnect() {
     this.client.triggerReconnect();
   }
+  /**
+   * Injects sync context, waits for buffer drain, sends an action message, and records it in sync logs.
+   * 注入同步上下文，等待缓冲区排空后发送动作消息并写入同步日志。
+   * @param action Outbound action name / 出站动作名称
+   * @param data Message payload / 消息载荷
+   * @param before Optional pre-send cancellation predicate / 可选的发送前取消判定回调
+   * @param after Optional callback invoked after send / 可选的发送后回调
+   * @param context Optional explicit sync context override / 可选的显式同步上下文覆盖值
+   * @returns Promise from underlying client SendMessage / 底层客户端 SendMessage 返回的 Promise
+   */
   public SendMessage(action: WSAction.WSSendAction, data: unknown, before?: () => boolean, after?: () => void, context?: string) {
     const injectedData = this.injectContext(data, context);
     return this.client.SendMessage(action, injectedData, before, () => {
-      // Record the send event in sync logs / 在同步日志中记录发送事件
+      // Record the send event in sync logs.
+      // 在同步日志中记录发送事件。
       SyncLogManager.getInstance().logSentMessage(action, injectedData as object | string, this.plugin.currentSyncType);
       after?.();
     });
   }
+  /**
+   * Injects sync context, sends an action message immediately, and records it in sync logs.
+   * 注入同步上下文后立即发送动作消息并写入同步日志。
+   * @param action Outbound action name / 出站动作名称
+   * @param data Message payload / 消息载荷
+   * @param after Optional callback invoked after send / 可选的发送后回调
+   * @param context Optional explicit sync context override / 可选的显式同步上下文覆盖值
+   */
   public Send(action: WSAction.WSSendAction, data: unknown, after?: () => void, context?: string) {
     const injectedData = this.injectContext(data, context);
     this.client.Send(action, injectedData, () => {
-      // Record the send event in sync logs / 在同步日志中记录发送事件
+      // Record the send event in sync logs.
+      // 在同步日志中记录发送事件。
       SyncLogManager.getInstance().logSentMessage(action, injectedData as object | string, this.plugin.currentSyncType);
       after?.();
     });
@@ -188,8 +312,12 @@ export class WebSocketManager {
 
   /**
    * Injects the current sync context into outgoing payload if in an active sync session.
+   * Only injects into object payloads that do not already carry a `context` field.
    * 如果处于活跃同步状态，向消息载荷注入当前同步 context。
    * 仅对不已携带 context 字段的对象类型载荷进行注入，避免重复注入。
+   * @param data Outgoing message payload / 出站消息载荷
+   * @param context Optional explicit sync context override / 可选的显式同步上下文覆盖值
+   * @returns Payload with context injected when applicable / 必要时注入 context 后的载荷
    */
   private injectContext(data: unknown, context?: string): unknown {
     const ctx = context || this.plugin.syncState.activeSyncContext;
@@ -204,16 +332,32 @@ export class WebSocketManager {
     return data;
   }
 
+  /**
+   * Sends a prefixed binary chunk through the underlying WebSocket client.
+   * 通过底层 WebSocket 客户端发送带前缀的二进制分片。
+   * @param data Binary payload bytes / 二进制分片数据
+   * @param prefix Exactly 2-character frame prefix / 长度必须为 2 的帧前缀
+   * @param before Optional pre-send cancellation predicate / 可选的发送前取消判定回调
+   * @param after Optional callback invoked after send / 可选的发送后回调
+   * @returns Delivery status promise / 返回发送结果三态 Promise
+   */
   public SendBinary(data: ArrayBuffer | Uint8Array, prefix: string, before?: () => boolean, after?: () => void) {
     return this.client.SendBinary(data, prefix, before, after);
   }
 
+  /**
+   * Validates, logs, filters, and dispatches an incoming structured WebSocket message.
+   * 校验、记录日志、过滤并分发入站结构化 WebSocket 消息。
+   * @param msgAction Incoming action name / 入站动作名称
+   * @param data Raw decoded message payload / 解码后的原始消息载荷
+   */
   private handleStructuredMessage(msgAction: string, data: unknown) {
     if (!isStructuredMessageData(data)) {
       return;
     }
 
-    // 记录接收到的消息 / Log received message
+    // Log received message.
+    // 记录接收到的消息。
     if (msgAction) {
       SyncLogManager.getInstance().logReceivedMessage(msgAction, data, this.plugin.currentSyncType);
     }
@@ -258,12 +402,20 @@ export class WebSocketManager {
     this.client.notifyActivity();
   }
 
+  /**
+   * Sends client metadata and Protobuf preference after authentication.
+   * 鉴权完成后发送客户端元信息与 Protobuf 开关配置。
+   */
   public sendClientInfo() {
     this.getHandshakeCoordinator().sendClientInfo(this.plugin, this.client, (action, data) => {
       this.Send(action, data);
     });
   }
 
+  /**
+   * Triggers post-authentication startup sync orchestration.
+   * 触发鉴权完成后的启动同步编排流程。
+   */
   public async StartHandle() {
     await this.getHandshakeCoordinator().startHandle(this.plugin);
   }

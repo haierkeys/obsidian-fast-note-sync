@@ -8,9 +8,9 @@
  * omitted, while an Error's name / message / stack survive (textually redacted) so the
  * diagnostics remain useful.
  *
- * 用户把调试日志复制/导出给开发者时，日志里常带有 API token、Bearer/JWT 凭据、
+ * 用户把调试日志复制或导出给开发者时，日志里常带有 API token、Bearer、JWT 凭据、
  * 笔记正文和附件二进制。这里在日志写入与导出出口统一脱敏：凭据替换为占位符，
- * 正文与二进制整段省略，但 Error 的 name / message / stack 仍然保留（仅做文本脱敏），
+ * 正文与二进制整段省略，但 Error 的 name、message、stack 仍然保留（仅做文本脱敏），
  * 以便排障信息不丢失。
  *
  * Reference: OPENSB obsidian-fast-note-sync-safety `src/lib/utils/redact_log.ts`

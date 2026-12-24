@@ -19,6 +19,11 @@ type PathAwareAdapter = Vault["adapter"] & { getRealPath?: (path: string) => str
  * 路径统一使用 Obsidian 的规范形式（normalizePath：分隔符、NFC、不间断空格）进行比对。
  * 直接将服务端原始路径与已规范化的 Vault 路径比对会拦截 iOS 常见的 NFD 或不间断空格文件名，
  * 导致已删除文件滞留本地并被重新上传。仅当物理路径解析为不同的规范路径（如符号链接、大小写别名）时才视为别名。
+ * @param plugin FastSync plugin instance / FastSync 插件实例
+ * @param file Vault file or folder to inspect / 待检查的 Vault 文件或文件夹
+ * @param requestedPath Remote path requested by the server / 服务端请求的远端路径
+ * @param action Mutation action label used in logs / 用于日志记录的操作名称
+ * @returns True if an alias mismatch blocks the mutation / 若检测到别名不匹配需要拦截则返回 true
  */
 export function blockAliasedRemoteMutation(
   plugin: FastSync,

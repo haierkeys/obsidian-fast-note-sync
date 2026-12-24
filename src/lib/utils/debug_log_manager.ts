@@ -36,8 +36,8 @@ export class DebugLogManager {
     /**
      * Redacts credentials, note bodies, and binary payloads on write while preserving
      * Error name/message/stack, so every read path (including copy) is safe by default.
-     * 写入日志时即脱敏：token / Bearer / JWT 等凭据会被替换，笔记正文与二进制被省略，
-     * Error 的 name / message / stack 保留。这样任何读取日志的出口（含复制）默认安全。
+     * 写入日志时即脱敏：token、Bearer、JWT 等凭据会被替换，笔记正文与二进制被省略，
+     * Error 的 name、message、stack 保留。这样任何读取日志的出口（含复制）默认安全。
      *
      * @param message Values to format and append as a log entry / 待格式化并追加的日志内容
      * @example

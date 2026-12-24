@@ -8,7 +8,11 @@ import type FastSync from "../../main";
 
 
 /**
- * 文件夹修改/创建事件处理
+ * Handle folder create or modify events.
+ * 文件夹修改/创建事件处理。
+ * @param folder Folder that was created or modified / 被创建或修改的文件夹
+ * @param plugin Plugin instance / 插件实例
+ * @param eventEnter Whether triggered from a vault event listener / 是否由 Vault 事件监听器触发
  */
 export const folderModify = async function (folder: TFolder, plugin: FastSync, eventEnter: boolean = false) {
     if (plugin.settings.syncEnabled == false || plugin.settings.readonlySyncEnabled) return
@@ -35,14 +39,19 @@ export const folderModify = async function (folder: TFolder, plugin: FastSync, e
 }
 
 /**
- * 文件夹删除事件处理
+ * Handle folder delete events.
+ * 文件夹删除事件处理。
+ * @param folder Folder that was deleted / 被删除的文件夹
+ * @param plugin Plugin instance / 插件实例
+ * @param eventEnter Whether triggered from a vault event listener / 是否由 Vault 事件监听器触发
  */
 export const folderDelete = async function (folder: TFolder, plugin: FastSync, eventEnter: boolean = false) {
     if (plugin.settings.syncEnabled == false || plugin.settings.readonlySyncEnabled) return
     if (eventEnter && plugin.isIgnoredFile(folder.path)) return
     if (isFolderSyncPathExcluded(folder.path, plugin)) return
 
-    // --- 新增：删除拦截 ---
+    // Intercept echoed deletions triggered by inbound sync
+    // 新增：删除拦截
     if (plugin.lastSyncPathDeleted.has(folder.path)) {
         dump(`Folder delete intercepted: ${folder.path}`)
         return
@@ -67,8 +76,10 @@ export const folderDelete = async function (folder: TFolder, plugin: FastSync, e
 }
 
 /**
- * 按路径字符串发送文件夹删除消息（用于无法获取 TFolder 对象的场景，如 rename 后旧路径已不存在）
- * Send folder delete message by path string (for scenarios where TFolder object is unavailable, e.g., old path after rename)
+ * Send folder delete message by path string (for scenarios where TFolder object is unavailable, e.g., old path after rename).
+ * 按路径字符串发送文件夹删除消息（用于无法获取 TFolder 对象的场景，如 rename 后旧路径已不存在）。
+ * @param folderPath Folder path to delete / 要删除的文件夹路径
+ * @param plugin Plugin instance / 插件实例
  */
 export const folderDeleteByPath = async function (folderPath: string, plugin: FastSync) {
     if (plugin.settings.syncEnabled == false || plugin.settings.readonlySyncEnabled) return
@@ -94,7 +105,12 @@ export const folderDeleteByPath = async function (folderPath: string, plugin: Fa
 }
 
 /**
- * 文件夹重命名事件处理
+ * Handle folder rename events.
+ * 文件夹重命名事件处理。
+ * @param folder Renamed folder with its new path / 重命名后的文件夹对象（含新路径）
+ * @param oldPath Previous folder path before rename / 重命名前的旧文件夹路径
+ * @param plugin Plugin instance / 插件实例
+ * @param eventEnter Whether triggered from a vault event listener / 是否由 Vault 事件监听器触发
  */
 export const folderRename = async function (folder: TFolder, oldPath: string, plugin: FastSync, eventEnter: boolean = false) {
     if (plugin.settings.syncEnabled == false || plugin.settings.readonlySyncEnabled) return
@@ -122,7 +138,8 @@ export const folderRename = async function (folder: TFolder, oldPath: string, pl
         return
     }
 
-    // --- 新增：重命名拦截 ---
+    // Intercept echoed renames triggered by inbound sync
+    // 新增：重命名拦截
     if (plugin.lastSyncPathRenamed.has(folder.path)) {
         dump(`Folder rename intercepted: ${folder.path}`)
         return
@@ -151,7 +168,10 @@ export const folderRename = async function (folder: TFolder, oldPath: string, pl
 }
 
 /**
- * 接收服务端文件夹修改通知
+ * Handle inbound folder modify notifications from the server.
+ * 接收服务端文件夹修改通知。
+ * @param data Folder modify payload from server / 服务端文件夹修改消息载荷
+ * @param plugin Plugin instance / 插件实例
  */
 export const receiveFolderSyncModify = async function (data: { path: string, mtime?: number, lastTime?: number, pathHash?: string, pageIndex?: number }, plugin: FastSync) {
     if (plugin.settings.syncEnabled == false) return
@@ -172,8 +192,8 @@ export const receiveFolderSyncModify = async function (data: { path: string, mti
                     try {
                         await plugin.app.vault.createFolder(normalizedPath)
                     } catch (e) {
-                        // 并发竞争时只有一个调用成功，仅当目录已存在时忽略错误；否则抛给外层统一记账与通知
                         // In a concurrent race only one call succeeds; ignore only when the folder already exists, otherwise rethrow for unified logging and notice
+                        // 并发竞争时只有一个调用成功，仅当目录已存在时忽略错误；否则抛给外层统一记账与通知
                         if (!plugin.app.vault.getAbstractFileByPath(normalizedPath)) throw e
                         dump(`Folder create ignored (already exists): ${normalizedPath}`, e)
                     }
@@ -194,8 +214,8 @@ export const receiveFolderSyncModify = async function (data: { path: string, mti
         }
         plugin.folderSyncTasks.failed++
     } finally {
-        // 实时更新同步时间戳，与 note 端保持一致
         // Update sync timestamp in real time, consistent with note side
+        // 实时更新同步时间戳，与 note 端保持一致
         if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFolderSyncTime"))) {
             plugin.localStorageManager.setMetadata("lastFolderSyncTime", data.lastTime)
         }
@@ -204,7 +224,10 @@ export const receiveFolderSyncModify = async function (data: { path: string, mti
 }
 
 /**
- * 接收服务端文件夹删除通知
+ * Handle inbound folder delete notifications from the server.
+ * 接收服务端文件夹删除通知。
+ * @param data Folder delete payload from server / 服务端文件夹删除消息载荷
+ * @param plugin Plugin instance / 插件实例
  */
 export const receiveFolderSyncDelete = async function (data: { path: string, lastTime?: number, pathHash?: string, pageIndex?: number }, plugin: FastSync) {
     if (plugin.settings.syncEnabled == false) return
@@ -223,25 +246,27 @@ export const receiveFolderSyncDelete = async function (data: { path: string, las
                 if (blockAliasedRemoteMutation(plugin, folder, data.path, "FolderDelete")) return
                 plugin.addIgnoredFile(normalizedPath)
                 try {
-                    // 必须检测并等到 目录里的所有文件数量 为 0 之后再执行
+                    // Check and wait until all files inside the folder are removed before deleting
+                    // 必须检测并等到目录里的所有文件数量为 0 之后再执行
                     const isEmpty = await waitForFolderEmpty(normalizedPath, plugin);
                     if (!isEmpty) {
-                        // 超时后目录仍非空（可能有文件未下载完或用户新建了文件），放弃本次删除，
-                        // 避免强制递归删除误删用户数据；等待下一轮同步重新判定
                         // Folder still non-empty after timeout (e.g. pending downloads or new user files);
                         // skip the delete instead of force-recursing, wait for next sync round
+                        // 超时后目录仍非空（可能有文件未下载完或用户新建了文件），放弃本次删除，
+                        // 避免强制递归删除误删用户数据；等待下一轮同步重新判定
                         dump(`[FastSync] Folder not empty after wait, skip delete: ${normalizedPath}`);
                         SyncLogManager.getInstance().addLog('receive', 'FolderDeleteSkipped', `目录非空，跳过删除，等待下轮同步: ${normalizedPath}`, 'cancelled', data.path);
                         return
                     }
-                    // 等待期间父目录可能已被清理，不再使用过期的目录对象。
                     // Parent folder may have been removed while waiting; avoid using a stale TFolder reference.
+                    // 等待期间父目录可能已被清理，不再使用过期的目录对象。
                     const currentFolder = plugin.app.vault.getAbstractFileByPath(normalizedPath)
                     if (!currentFolder) {
                         plugin.folderSnapshotManager.removeFolder(normalizedPath)
                         return
                     }
                     if (currentFolder !== folder) return
+                    // Track the path about to be deleted to suppress echoed delete events
                     // 记录待删除路径
                     if (blockAliasedRemoteMutation(plugin, folder, data.path, "FolderDelete")) return
                     plugin.lastSyncPathDeleted.add(normalizedPath)
@@ -250,8 +275,8 @@ export const receiveFolderSyncDelete = async function (data: { path: string, las
                     } catch (e) {
                         const missing = (e as { code?: string })?.code === "ENOENT"
                             || (e instanceof Error && /\bENOENT\b/.test(e.message))
-                        // 仅在确认路径已消失时将 ENOENT 视为成功，其余错误保留。
                         // Treat ENOENT as idempotent success only when the path is confirmed gone; rethrow other errors.
+                        // 仅在确认路径已消失时将 ENOENT 视为成功，其余错误保留。
                         if (!missing || await plugin.app.vault.adapter.exists(normalizedPath)) throw e
                     }
                     plugin.folderSnapshotManager.removeFolder(normalizedPath)
@@ -270,8 +295,8 @@ export const receiveFolderSyncDelete = async function (data: { path: string, las
         notifySyncFailureOnce(plugin, data.path, message);
         plugin.folderSyncTasks.failed++
     } finally {
-        // 实时更新同步时间戳，与 note 端保持一致
         // Update sync timestamp in real time, consistent with note side
+        // 实时更新同步时间戳，与 note 端保持一致
         if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFolderSyncTime"))) {
             plugin.localStorageManager.setMetadata("lastFolderSyncTime", data.lastTime)
         }
@@ -280,7 +305,10 @@ export const receiveFolderSyncDelete = async function (data: { path: string, las
 }
 
 /**
- * 接收服务端文件夹重命名通知
+ * Handle inbound folder rename notifications from the server.
+ * 接收服务端文件夹重命名通知。
+ * @param data Folder rename payload from server / 服务端文件夹重命名消息载荷
+ * @param plugin Plugin instance / 插件实例
  */
 export const receiveFolderSyncRename = async function (data: FolderSyncRenameMessage, plugin: FastSync) {
     if (plugin.settings.syncEnabled == false) return
@@ -303,6 +331,7 @@ export const receiveFolderSyncRename = async function (data: FolderSyncRenameMes
                 plugin.addIgnoredFile(normalizedNewPath)
                 plugin.addIgnoredFile(normalizedOldPath)
 
+                // Record the new path to suppress echoed rename events
                 // 记录新路径
                 plugin.lastSyncPathRenamed.add(normalizedNewPath)
 
@@ -328,8 +357,8 @@ export const receiveFolderSyncRename = async function (data: FolderSyncRenameMes
                     try {
                         await plugin.app.vault.createFolder(normalizedNewPath)
                     } catch (e) {
-                        // 并发竞争时只有一个调用成功，仅当目录已存在时忽略错误；否则抛给外层统一记账与通知
                         // In a concurrent race only one call succeeds; ignore only when the folder already exists, otherwise rethrow for unified logging and notice
+                        // 并发竞争时只有一个调用成功，仅当目录已存在时忽略错误；否则抛给外层统一记账与通知
                         if (!plugin.app.vault.getAbstractFileByPath(normalizedNewPath)) throw e
                         dump(`Folder create ignored (already exists): ${normalizedNewPath}`, e)
                     }
@@ -346,8 +375,8 @@ export const receiveFolderSyncRename = async function (data: FolderSyncRenameMes
         }
         plugin.folderSyncTasks.failed++
     } finally {
-        // 实时更新同步时间戳，与 note 端保持一致
         // Update sync timestamp in real time, consistent with note side
+        // 实时更新同步时间戳，与 note 端保持一致
         if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFolderSyncTime"))) {
             plugin.localStorageManager.setMetadata("lastFolderSyncTime", data.lastTime)
         }
@@ -356,21 +385,25 @@ export const receiveFolderSyncRename = async function (data: FolderSyncRenameMes
 }
 
 /**
- * 接收文件夹同步结束通知
+ * Handle inbound folder sync end notification.
+ * 接收文件夹同步结束通知。
+ * @param data Raw folder sync end payload / 原始文件夹同步结束消息载荷
+ * @param plugin Plugin instance / 插件实例
  */
 export const receiveFolderSyncEnd = async function (data: unknown, plugin: FastSync) {
     if (plugin.settings.syncEnabled == false) return
     dump(`Receive folder end:`, data)
 
     const syncData = data as SyncEndData
-    // 更新任务统计信息，用于进度条计算 (Update task stats for progress bar)
+    // Update task stats for progress bar
+    // 更新任务统计信息，用于进度条计算
     plugin.folderSyncTasks.needUpload = syncData.needUploadCount || 0
     plugin.folderSyncTasks.needModify = syncData.needModifyCount || 0
     plugin.folderSyncTasks.needSyncMtime = syncData.needSyncMtimeCount || 0
     plugin.folderSyncTasks.needDelete = syncData.needDeleteCount || 0
 
-    // 无条件更新 lastFolderSyncTime，确保包含服务端本轮同步后的所有异步操作（如 SyncResourceFID）
     // Unconditionally update lastFolderSyncTime to cover all async server-side ops after this sync round (e.g., SyncResourceFID)
+    // 无条件更新 lastFolderSyncTime，确保包含服务端本轮同步后的所有异步操作（如 SyncResourceFID）
     plugin.localStorageManager.setMetadata("lastFolderSyncTime", syncData.lastTime)
     plugin.syncTypeCompleteCount++
 }

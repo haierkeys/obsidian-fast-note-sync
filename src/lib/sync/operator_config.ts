@@ -625,10 +625,8 @@ export const receiveConfigDeleteAck = function (data: { lastTime?: number; path?
     }
 }
 
-/**
- * Helper logic extraction.
- * 辅助逻辑提取。
- */
+// Helper logic extraction.
+// 辅助逻辑提取。
 
 /**
  * Collect all syncable config file paths under the given config directories.

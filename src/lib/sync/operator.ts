@@ -72,10 +72,26 @@ import {
 // ─── 对外转发常量与兼容门面函数（保持公共 API 100% 向后兼容） ─────────────────────────────
 export { SYNC_STALL_RESTART_MS, cancelSync };
 
+/**
+ * Checks whether the current sync round has stalled without progress.
+ * 检查当前同步轮次是否已长时间无进展停滞。
+ * @param plugin FastSync plugin instance / FastSync 插件实例
+ * @param ownerContext Active sync context owning the check / 所属同步上下文
+ * @param now Current timestamp in milliseconds / 当前时间戳（毫秒）
+ * @returns True if stalled / 停滞时返回 true
+ */
 export function isSyncStalled(plugin: FastSync, ownerContext: string | undefined, now = Date.now()): boolean {
   return getSyncRuntime(plugin).watchdog.isStalled(plugin, ownerContext, now);
 }
 
+/**
+ * Checks whether all sync categories have completed and handles stall recovery or finalization.
+ * 检查各类型同步是否完成，并处理停滞恢复或收尾。
+ * @param plugin FastSync plugin instance / FastSync 插件实例
+ * @param intervalId Polling interval ID / 进度轮询定时器 ID
+ * @param syncStartTime Timestamp when the sync round started / 本轮同步开始时间戳
+ * @param ownerContext Active sync context owning the check / 所属同步上下文
+ */
 export function checkSyncCompletion(
   plugin: FastSync,
   intervalId?: number,
@@ -87,11 +103,26 @@ export function checkSyncCompletion(
   });
 }
 
+/**
+ * Settles all active batch-send sessions when the WebSocket closes.
+ * 在 WebSocket 关闭时结算所有在途的分批发送会话。
+ * @param plugin Optional FastSync plugin instance / 可选的 FastSync 插件实例
+ */
 export function settleAllBatchSendSessionsOnClose(plugin?: FastSync): void {
   const runtime = plugin ? getSyncRuntime(plugin) : getLatestSyncRuntime();
   runtime?.batchSessions.settleAllOnClose();
 }
 
+/**
+ * Dispatches outbound sync request batches for notes, files, configs, and folders.
+ * 分发笔记、附件、配置和文件夹的出站同步请求批次。
+ * @param plugin FastSync plugin instance / FastSync 插件实例
+ * @param syncMode Sync mode ("auto" | "note" | "config") / 同步模式
+ * @param noteData Note sync manifest / 笔记同步清单
+ * @param fileData File sync manifest / 附件同步清单
+ * @param configData Config sync manifest / 配置同步清单
+ * @param folderData Folder sync manifest / 文件夹同步清单
+ */
 export const handleRequestSend = async function (
   plugin: FastSync,
   syncMode: SyncMode,
@@ -111,37 +142,65 @@ export const handleRequestSend = async function (
   );
 };
 
-// ─── Sync entry commands / 同步入口命令 ─────────────────────────────────────────────────────
+// ─── Sync entry commands ───────────────────────────────────────────────────────────────
+// ─── 同步入口命令 ───────────────────────────────────────────────────────────────────────
 
+/**
+ * Triggers an incremental or initial startup sync based on stored initialization state.
+ * 根据持久化初始化状态触发启动同步（增量或首次全量）。
+ * @param plugin FastSync plugin instance / FastSync 插件实例
+ */
 export const startupSync = (plugin: FastSync): void => {
   void handleSync(plugin, plugin.localStorageManager.getMetadata("isInitSync") as boolean);
 };
 
+/**
+ * Triggers a full sync round ignoring last sync timestamps.
+ * 触发一次忽略上次同步时间戳的全量同步。
+ * @param plugin FastSync plugin instance / FastSync 插件实例
+ */
 export const startupFullSync = async (plugin: FastSync) => {
   void handleSync(plugin, false);
 };
 
+/**
+ * Clears stored sync timestamps and resets interrupted download attempt counters.
+ * 清空已记录的同步时间戳并重置中断下载重试计数。
+ * @param plugin FastSync plugin instance / FastSync 插件实例
+ * @param silent Whether to suppress the completion notice / 是否静默跳过提示弹窗
+ */
 export const resetSettingSyncTime = async (plugin: FastSync, silent = false) => {
   plugin.localStorageManager.clearSyncTime();
-  // 保留中断标记以防残缺文件上传，但立即清零重试计数以便重新触发恢复下载
-  // Keep pending markers to prevent uploading truncated files, but reset attempt counts for immediate recovery
+  // Keep pending markers to prevent uploading truncated files, but reset attempt counts for immediate recovery.
+  // 保留中断标记以防残缺文件上传，但立即清零重试计数以便重新触发恢复下载。
   resetDownloadCommitAttempts(plugin);
   if (!silent) {
     showSyncNotice($("setting.debug.clear_time_success"));
   }
 };
 
+/**
+ * Rebuilds both file and config hash maps from disk.
+ * 重新扫描并构建文件与配置哈希表。
+ * @param plugin FastSync plugin instance / FastSync 插件实例
+ */
 export const rebuildAllHashes = async (plugin: FastSync) => {
   await plugin.fileHashManager.rebuildHashMap();
   await plugin.configHashManager.rebuildHashMap();
 };
 
+/**
+ * Clears both file and config hash caches.
+ * 清空文件与配置哈希缓存。
+ * @param plugin FastSync plugin instance / FastSync 插件实例
+ */
 export const clearAllHashes = async (plugin: FastSync) => {
   plugin.fileHashManager.clearAll();
   plugin.configHashManager.clearAll();
 };
 
-// ─── Message dispatch table / 消息接收路由表 ────────────────────────────────────────────────
+// ─── Message dispatch table ────────────────────────────────────────────────────────────
+// ─── 消息接收路由表 ────────────────────────────────────────────────────────────────────
 
 export type OperatorHandler = (data: unknown, plugin: FastSync) => Promise<void> | void;
 export const receiveOperators: Map<WSAction.WSReceiveAction, OperatorHandler> = new Map([
@@ -188,8 +247,11 @@ export const receiveOperators: Map<WSAction.WSReceiveAction, OperatorHandler> = 
 ] as [WSAction.WSReceiveAction, OperatorHandler][]);
 
 /**
- * 统一处理分页控制消息
  * Handle paged-sync control messages uniformly across sync types.
+ * 统一处理分页控制消息。
+ * @param data Page metadata payload from server / 服务端下发的分页元数据载荷
+ * @param plugin FastSync plugin instance / FastSync 插件实例
+ * @param type Sync category ("note" | "file" | "setting" | "folder") / 同步类别
  */
 async function handleSyncPage(
   data: unknown,
@@ -229,8 +291,10 @@ async function handleSyncPage(
 }
 
 /**
- * 收到分享状态变更通知，全量刷新分享路径
  * Refresh shared paths on ShareSyncRefresh notification.
+ * 收到分享状态变更通知，全量刷新分享路径。
+ * @param _data Unused notification payload / 未使用的通知载荷
+ * @param plugin FastSync plugin instance / FastSync 插件实例
  */
 function receiveShareSyncRefresh(_data: unknown, plugin: FastSync): void {
   dump("Receive ShareSyncRefresh, triggering share indicator sync");
@@ -238,8 +302,11 @@ function receiveShareSyncRefresh(_data: unknown, plugin: FastSync): void {
 }
 
 /**
- * 统一处理 SyncEnd 消息的装饰器
  * Decorator wrapping type-specific SyncEnd handlers with stats, guards, and hash commits.
+ * 统一处理 SyncEnd 消息的装饰器。
+ * @param data SyncEnd payload from server / 服务端下发的 SyncEnd 载荷
+ * @param plugin FastSync plugin instance / FastSync 插件实例
+ * @param type Sync category ("note" | "file" | "config" | "folder") / 同步类别
  */
 async function receiveSyncEndWrapper(
   data: unknown,
@@ -364,8 +431,17 @@ async function receiveSyncEndWrapper(
   }
 }
 
-// ─── Main sync orchestrator / 全量与增量同步主编排 ──────────────────────────────────────────
+// ─── Main sync orchestrator ────────────────────────────────────────────────────────────
+// ─── 全量与增量同步主编排 ────────────────────────────────────────────────────────────────
 
+/**
+ * Orchestrates a full or incremental sync round: initializes context, scans vault/configs,
+ * dispatches sync requests, and starts the completion polling loop.
+ * 编排一次全量或增量同步轮次：初始化上下文、扫描 Vault 与配置、发送同步请求并启动完成轮询。
+ * @param plugin FastSync plugin instance / FastSync 插件实例
+ * @param isLoadLastTime True for incremental sync, false for full sync / 为 true 时执行增量同步，否则执行全量同步
+ * @param syncMode Sync scope ("auto" | "note" | "config") / 同步范围模式
+ */
 export const handleSync = async function (
   plugin: FastSync,
   isLoadLastTime: boolean = true,

@@ -4,6 +4,7 @@ import { $ } from "../i18n/lang";
 import { showSyncNotice } from "../lib/utils/helpers";
 import { ConfirmModal } from "./confirm-modal";
 
+// Expiration option durations in seconds (1d / 7d / 30d); "never" means permanent, "keep" preserves current expiration on edit
 // 过期选项对应的秒数（1 天 / 7 天 / 30 天），"never" 表示永久，"keep" 表示编辑时保持现有有效期不变
 const EXPIRE_DURATIONS: Record<string, number> = {
     "1d": 86400,
@@ -11,32 +12,53 @@ const EXPIRE_DURATIONS: Record<string, number> = {
     "30d": 30 * 86400,
 };
 
+/**
+ * Modal dialog for creating, viewing, updating, and cancelling a note share.
+ * 用于创建、查看、更新及取消单篇笔记分享的弹窗。
+ */
 export class ShareModal extends Modal {
     private plugin: FastSync;
     private path: string;
     private loading: boolean = false;
     private shareData: { id: number, token: string, isPassword?: boolean, shortLink?: string, baseUrl?: string, expiresAt?: string } | null = null;
 
+    // Password state
     // 密码状态相关
     private isPasswordVisible: boolean = false;
     private passwordValue: string = "";
     private isPasswordDirty: boolean = false;
 
+    // Expiration state
     // 有效期状态相关
     private expireCreateValue: string = "never";
     private expireEditValue: string = "keep";
     private isExpireDirty: boolean = false;
 
+    /**
+     * Creates a new ShareModal instance.
+     * 创建新的 ShareModal 实例。
+     * @param app Obsidian App instance / Obsidian 应用实例
+     * @param plugin Plugin instance / 插件实例
+     * @param path Vault-relative note path / 库内相对笔记路径
+     */
     constructor(app: App, plugin: FastSync, path: string) {
         super(app);
         this.plugin = plugin;
         this.path = path;
     }
 
+    /**
+     * Fetches the current share status when the modal opens.
+     * 弹窗打开时查询当前笔记的分享状态。
+     */
     onOpen() {
         void this.checkShareStatus();
     }
 
+    /**
+     * Queries the server for existing share metadata for this note.
+     * 向服务端查询当前笔记的分享元数据。
+     */
     private async checkShareStatus() {
         if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
             this.render();
@@ -51,12 +73,21 @@ export class ShareModal extends Modal {
         this.render();
     }
 
+    /**
+     * Clears modal content on close.
+     * 弹窗关闭时清空内容。
+     */
     onClose() {
         const { contentEl } = this;
         contentEl.empty();
     }
 
-    // 解析服务端返回的 expiresAt（ISO 字符串），Go 零值时间或空值表示永久有效，返回 0
+    /**
+     * Parses a server-returned ISO expiresAt string into Unix seconds (0 for empty or Go zero time).
+     * 解析服务端返回的 expiresAt（ISO 字符串），Go 零值时间或空值表示永久有效，返回 0。
+     * @param iso Optional ISO timestamp string / 可选的 ISO 时间戳字符串
+     * @returns Unix timestamp in seconds, or 0 for never / Unix 秒级时间戳，永久有效返回 0
+     */
     private parseExpiresAt(iso?: string): number {
         if (!iso) return 0;
         const ts = new Date(iso).getTime();
@@ -64,13 +95,25 @@ export class ShareModal extends Modal {
         return Math.floor(ts / 1000);
     }
 
+    /**
+     * Formats an ISO expiration timestamp into a localized display string.
+     * 将 ISO 过期时间戳格式化为本地化显示字符串。
+     * @param iso Optional ISO timestamp string / 可选的 ISO 时间戳字符串
+     * @returns Localized date string or "never" label / 本地化日期字符串或永久有效文案
+     */
     private formatExpiresAt(iso?: string): string {
         const seconds = this.parseExpiresAt(iso);
         if (seconds <= 0) return $("ui.share.expire.never");
         return new Date(seconds * 1000).toLocaleString();
     }
 
-    // 根据下拉选项计算最终写入服务端的 expireAt（unix 秒，0 表示永久），fallbackIso 用于 "keep" 选项
+    /**
+     * Computes the Unix timestamp (seconds, 0 for permanent) to send as expireAt.
+     * 根据下拉选项计算最终写入服务端的 expireAt（unix 秒，0 表示永久），fallbackIso 用于 "keep" 选项。
+     * @param value Selected expiration option key / 下拉选中的有效期选项键
+     * @param fallbackIso Existing ISO expiration string used when value is "keep" / "keep" 选项回退使用的现有 ISO 过期时间
+     * @returns Unix timestamp in seconds, or 0 for permanent / Unix 秒级时间戳，永久有效返回 0
+     */
     private resolveExpireAt(value: string, fallbackIso?: string): number {
         if (value === "keep") return this.parseExpiresAt(fallbackIso);
         if (value === "never") return 0;
@@ -79,12 +122,17 @@ export class ShareModal extends Modal {
         return Math.floor(Date.now() / 1000) + duration;
     }
 
+    /**
+     * Renders the share modal body according to connection, loading, and share state.
+     * 根据连接、加载及分享状态渲染分享弹窗内容。
+     */
     private render() {
         const { contentEl } = this;
         contentEl.empty();
         contentEl.addClass("fns-share-modal");
 
         // 1. Hero Section (Header + File Badge)
+        // 1. 顶部标题区（标题 + 文件徽标）
         this.titleEl.empty();
         const headerContainer = this.titleEl.createDiv("fns-share-header-group");
         const titleIcon = headerContainer.createSpan("fns-share-title-icon");
@@ -94,13 +142,15 @@ export class ShareModal extends Modal {
         const container = contentEl.createDiv("fns-share-container");
 
         // File Badge
+        // 文件徽标
         const fileBadge = container.createDiv("fns-file-badge");
         const fileIcon = fileBadge.createSpan("fns-file-icon");
         setIcon(fileIcon, "file-text");
         fileBadge.createSpan({ text: this.path.split("/").pop() || this.path });
         setTooltip(fileBadge, this.path);
 
-        // offline check
+        // Offline check
+        // 离线检查
         if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
             const emptyState = container.createDiv("fns-share-empty-state");
             
@@ -125,6 +175,11 @@ export class ShareModal extends Modal {
         }
     }
 
+    /**
+     * Renders the expiration selector and create-share button for unshared notes.
+     * 为未分享笔记渲染过期时间选择器和创建分享按钮。
+     * @param parent Parent container element / 父容器元素
+     */
     private renderCreateButton(parent: HTMLElement) {
         const emptyState = parent.createDiv("fns-share-empty-state");
         const emptyIcon = emptyState.createDiv("fns-empty-icon");
@@ -132,6 +187,7 @@ export class ShareModal extends Modal {
 
         emptyState.createDiv({ text: $("ui.share.not_shared_yet"), cls: "fns-empty-text" });
 
+        // Expiration selector (before creation)
         // 过期时间选择（创建前）
         const expireGroup = emptyState.createDiv("fns-share-expire-select-group");
         expireGroup.createSpan({ text: $("ui.share.expire.label"), cls: "fns-share-expire-label" });
@@ -170,13 +226,20 @@ export class ShareModal extends Modal {
         btn.buttonEl.addClass("fns-share-create-btn");
     }
 
+    /**
+     * Renders share link, password, expiration, short link, and cancel controls for an active share.
+     * 为已分享笔记渲染分享链接、访问密码、有效期、短链接及取消分享控件。
+     * @param parent Parent container element / 父容器元素
+     */
     private renderShareResult(parent: HTMLElement) {
         const resultContainer = parent.createDiv("fns-share-result-layout");
         
-        // 创建统一的主卡片容器 / Create a single main card container
+        // Create a single main card container
+        // 创建统一的主卡片容器
         const mainCard = resultContainer.createDiv("fns-share-card");
 
-        // --- 1. 分享链接部分 (Link Section) ---
+        // --- 1. Link Section ---
+        // --- 1. 分享链接部分 ---
         const linkSection = mainCard.createDiv("fns-share-section");
         const linkHeader = linkSection.createDiv("fns-share-card-header");
         setIcon(linkHeader.createSpan("fns-header-icon"), "globe");
@@ -211,7 +274,8 @@ export class ShareModal extends Modal {
         externalBtn.onClick(() => window.open(shareUrl, "_blank"));
 
 
-        // --- 2. 访问密码部分 (Password Section) ---
+        // --- 2. Password Section ---
+        // --- 2. 访问密码部分 ---
         const pwdSection = mainCard.createDiv("fns-share-section");
         const pwdHeader = pwdSection.createDiv("fns-share-card-header");
         setIcon(pwdHeader.createSpan("fns-header-icon"), "lock");
@@ -282,6 +346,7 @@ export class ShareModal extends Modal {
                 showSyncNotice($("ui.common.noChange"));
                 return;
             }
+            // When modifying expiration without touching password input, the server clears the existing password; ask for confirmation first
             // 单独修改有效期且未触碰密码框时，服务端会以空密码覆盖现有密码，需先提示确认
             if (this.isExpireDirty && !this.isPasswordDirty && this.shareData?.isPassword) {
                 new ConfirmModal(
@@ -298,7 +363,8 @@ export class ShareModal extends Modal {
             await doSavePassword();
         });
 
-        // --- 2.5 有效期部分 (Expiration Section) ---
+        // --- 2.5 Expiration Section ---
+        // --- 2.5 有效期部分 ---
         const expireSection = mainCard.createDiv("fns-share-section");
         const expireHeader = expireSection.createDiv("fns-share-card-header");
         setIcon(expireHeader.createSpan("fns-header-icon"), "calendar-clock");
@@ -329,7 +395,8 @@ export class ShareModal extends Modal {
             this.render();
         });
 
-        // --- 3. 短链接部分 (Short Link Section) ---
+        // --- 3. Short Link Section ---
+        // --- 3. 短链接部分 ---
         const shortSection = mainCard.createDiv("fns-share-section");
         const shortHeader = shortSection.createDiv("fns-share-card-header");
         setIcon(shortHeader.createSpan("fns-header-icon"), "link-2");
@@ -378,7 +445,9 @@ export class ShareModal extends Modal {
                 placeholder: $("ui.share.shortLink"),
                 cls: "fns-share-input"
             });
-            shortInput.readOnly = true; // 占位显示
+            // Read-only placeholder input
+            // 占位显示
+            shortInput.readOnly = true;
 
             const createShortBtn = new ButtonComponent(shortActionGroup)
                 .setIcon("plus-circle")
@@ -398,6 +467,7 @@ export class ShareModal extends Modal {
         }
 
         // --- 4. Footer Section ---
+        // --- 4. 底部操作栏 ---
         const footer = resultContainer.createDiv("fns-share-footer-v2");
         
         const statusTip = footer.createDiv("fns-share-status-tip");

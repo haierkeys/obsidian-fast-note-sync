@@ -10,8 +10,13 @@ import { $ } from "../../i18n/lang";
 import type FastSync from "../../main";
 
 /**
- * 检查同步是否完成；在停滞且完全空闲时委托 SyncWatchdog 重启本轮。
  * Check whether the active sync round has completed; restart via SyncWatchdog when stalled and idle.
+ * 检查同步是否完成；在停滞且完全空闲时委托 SyncWatchdog 重启本轮。
+ * @param plugin Plugin instance / 插件实例
+ * @param intervalId Polling interval timer ID to clear on completion or supersession / 轮询定时器 ID，完成或被取代时清理
+ * @param _syncStartTime Unused sync start timestamp retained for signature compatibility / 保留以兼容签名的同步开始时间（未使用）
+ * @param ownerContext Sync context identifier owning this polling loop / 当前轮询所属的同步上下文标识
+ * @param onStalledRestart Callback invoked when the watchdog restarts a stalled sync / 看门狗重启停滞同步时触发的回调
  */
 export function checkSyncCompletion(
   plugin: FastSync,
@@ -20,8 +25,8 @@ export function checkSyncCompletion(
   ownerContext?: string,
   onStalledRestart?: () => void,
 ): void {
-  // 会话归属守卫：本轮检测所属的 context 已被新会话取代时只清理自身 interval
   // Ownership guard: if superseded by a newer sync context, only clear this interval.
+  // 会话归属守卫：本轮检测所属的 context 已被新会话取代时只清理自身 interval。
   if (ownerContext && plugin.syncState.activeSyncContext !== ownerContext) {
     if (intervalId) {
       window.clearInterval(intervalId);
@@ -153,8 +158,8 @@ export function checkSyncCompletion(
       plugin.localStorageManager.setMetadata("lastSyncSuccessTime", Date.now());
     }
 
-    // 串行执行中断下载恢复后再触发云预览，且新一轮同步已启动时跳过云预览避免竞态
-    // Run interrupted download recovery before cloud preview upload, skipping preview if a new sync round started
+    // Run interrupted download recovery before cloud preview upload, skipping preview if a new sync round started.
+    // 串行执行中断下载恢复后再触发云预览，且新一轮同步已启动时跳过云预览避免竞态。
     void (async () => {
       try {
         await recoverInterruptedDownloads(plugin);
@@ -184,8 +189,9 @@ export function checkSyncCompletion(
 }
 
 /**
- * 取消当前正在进行的同步，并重置所有运行时状态。
  * Cancel the active sync round and reset runtime state.
+ * 取消当前正在进行的同步，并重置所有运行时状态。
+ * @param plugin Plugin instance / 插件实例
  */
 export function cancelSync(plugin: FastSync): void {
   if (plugin.syncState.progressCheckIntervalId !== null) {
@@ -225,14 +231,14 @@ export function cancelSync(plugin: FastSync): void {
   plugin.localStorageManager.clearPending("pendingUploadHashes");
 
   const runtime = getSyncRuntime(plugin);
-  // 清理在途文件下载会话（释放分片内存与临时目录，不计入失败数）
-  // Clean up in-flight file download sessions (memory & temp dirs, without counting failures)
+  // Clean up in-flight file download sessions (memory & temp dirs, without counting failures).
+  // 清理在途文件下载会话（释放分片内存与临时目录，不计入失败数）。
   runtime.downloadStorage.cancelAllSessions(plugin);
-  // 触发各会话级有状态子模块取消清理（下载守卫、上传追踪、空白笔记探测、批发送会话）
-  // Trigger unified cancel cleanup across session-scoped stateful sub-modules
+  // Trigger unified cancel cleanup across session-scoped stateful sub-modules.
+  // 触发各会话级有状态子模块取消清理（下载守卫、上传追踪、空白笔记探测、批发送会话）。
   runtime.onCancel();
-  // 释放并发槽位并取消排队等待者，防止下一轮同步卡死
-  // Clear concurrency slots and cancel queued waiters so the next sync round does not stall
+  // Clear concurrency slots and cancel queued waiters so the next sync round does not stall.
+  // 释放并发槽位并取消排队等待者，防止下一轮同步卡死。
   plugin.concurrencyLimiter?.clear();
 
   plugin.progressTracker.forceComplete();

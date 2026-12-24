@@ -10,11 +10,8 @@ export interface SsoImportData {
 }
 
 /**
- * SSO 配置导入确认弹窗
- * Structured confirmation modal for SSO config import via obsidian:// protocol
- *
- * @param isHighRisk - true: show red warning UI (untrusted server);
- *                     false: show neutral/info UI (empty config or same domain)
+ * Structured confirmation modal for SSO config import via obsidian:// protocol.
+ * SSO 配置导入确认弹窗，用于处理通过 obsidian:// 协议触发的配置导入。
  */
 export class SsoImportModal extends Modal {
     private data: SsoImportData;
@@ -22,6 +19,14 @@ export class SsoImportModal extends Modal {
     private isHighRisk: boolean;
     private isTokenVisible: boolean = false;
 
+    /**
+     * Creates a new SsoImportModal instance.
+     * 创建新的 SsoImportModal 实例。
+     * @param app Obsidian App instance / Obsidian 应用实例
+     * @param data Parsed SSO configuration payload / 解析后的 SSO 配置数据
+     * @param onConfirm Callback invoked when the user confirms import / 用户确认导入时触发的回调
+     * @param isHighRisk True for red warning UI (untrusted server), false for neutral/info UI / 为 true 时显示高危警告样式（不可信服务器），为 false 时显示常规提示样式
+     */
     constructor(app: App, data: SsoImportData, onConfirm: () => void, isHighRisk = true) {
         super(app);
         this.data = data;
@@ -29,16 +34,25 @@ export class SsoImportModal extends Modal {
         this.isHighRisk = isHighRisk;
     }
 
+    /**
+     * Renders the confirmation modal when opened.
+     * 弹窗打开时渲染确认界面。
+     */
     onOpen() {
         this.render();
     }
 
+    /**
+     * Builds the SSO import confirmation UI, risk warning, and keyboard bindings.
+     * 构建 SSO 导入确认界面、风险提示及键盘快捷键绑定。
+     */
     private render() {
         const { contentEl } = this;
         contentEl.empty();
         contentEl.addClass("fns-sso-modal");
 
-        // ── 顶部 Title Group ──────────────────────────────────────────
+        // ── Top Title Group ──────────────────────────────────────────
+        // ── 顶部标题区 ───────────────────────────────────────────────
         this.titleEl.empty();
         const headerContainer = this.titleEl.createDiv("fns-share-header-group");
         const titleIcon = headerContainer.createSpan("fns-share-title-icon");
@@ -55,9 +69,11 @@ export class SsoImportModal extends Modal {
         });
 
         // ── Container ───────────────────────────────────────────────
+        // ── 主容器 ──────────────────────────────────────────────────
         const container = contentEl.createDiv("fns-share-container");
 
         // ── Subtitle / Badge ────────────────────────────────────────
+        // ── 副标题与提示徽标 ────────────────────────────────────────
         const subtitleBadge = container.createDiv("fns-file-badge");
         const badgeIcon = subtitleBadge.createSpan("fns-file-icon");
         setIcon(badgeIcon, this.isHighRisk ? "alert-triangle" : "info");
@@ -71,12 +87,14 @@ export class SsoImportModal extends Modal {
         }
 
         // ── Main Card ───────────────────────────────────────────────
+        // ── 主卡片 ──────────────────────────────────────────────────
         const mainCard = container.createDiv("fns-share-card");
 
         const table = mainCard.createEl("table", { cls: "fns-sso-table" });
         const tbody = table.createEl("tbody");
 
         // 1. API Url Section
+        // 1. API 地址区域
         const apiRow = tbody.createEl("tr");
         const apiLabelTd = apiRow.createEl("td", { cls: "fns-sso-table-label" });
         const apiLabelWrapper = apiLabelTd.createDiv("fns-sso-label-wrapper");
@@ -87,6 +105,7 @@ export class SsoImportModal extends Modal {
         apiValueTd.createSpan({ text: this.data.pushApi, cls: "fns-sso-static-text" });
 
         // 2. Vault Name Section
+        // 2. 笔记库名称区域
         const vaultRow = tbody.createEl("tr");
         const vaultLabelTd = vaultRow.createEl("td", { cls: "fns-sso-table-label" });
         const vaultLabelWrapper = vaultLabelTd.createDiv("fns-sso-label-wrapper");
@@ -100,6 +119,7 @@ export class SsoImportModal extends Modal {
         });
 
         // 3. API Token Section
+        // 3. API 令牌区域
         const tokenRow = tbody.createEl("tr");
         const tokenLabelTd = tokenRow.createEl("td", { cls: "fns-sso-table-label" });
         const tokenLabelWrapper = tokenLabelTd.createDiv("fns-sso-label-wrapper");
@@ -135,7 +155,8 @@ export class SsoImportModal extends Modal {
             });
         }
 
-        // ── 风险提示 (High Risk Only) ──────────────────────────────────
+        // ── Risk Warning (High Risk Only) ───────────────────────────
+        // ── 风险提示（仅高危场景） ──────────────────────────────────
         if (this.isHighRisk) {
             const risk = container.createDiv("fns-sso-risk");
 
@@ -151,6 +172,7 @@ export class SsoImportModal extends Modal {
         }
 
         // ── Action Buttons ──────────────────────────────────────────
+        // ── 操作按钮 ────────────────────────────────────────────────
         const actions = container.createDiv("fns-sso-actions");
 
         const cancelBtn = new ButtonComponent(actions)
@@ -171,7 +193,8 @@ export class SsoImportModal extends Modal {
             confirmBtn.buttonEl.addClass("fns-sso-btn-confirm--safe");
         }
 
-        // Esc 关闭；高危不绑 Enter（防误按）/ Esc closes; high-risk ignores Enter to prevent accidents
+        // Esc closes; high-risk ignores Enter to prevent accidents
+        // Esc 关闭；高危不绑 Enter（防误按）
         this.scope.register([], "Escape", () => this.close());
         if (!this.isHighRisk) {
             this.scope.register([], "Enter", (evt) => {
@@ -182,6 +205,10 @@ export class SsoImportModal extends Modal {
         }
     }
 
+    /**
+     * Clears modal content on close.
+     * 弹窗关闭时清空内容。
+     */
     onClose() {
         this.contentEl.empty();
     }

@@ -12,27 +12,56 @@ import FastSync from "../main";
 
 export const SYNC_LOG_VIEW_TYPE = "fns-sync-log-view";
 
+/**
+ * Workspace item view hosting the React sync log timeline panel.
+ * 托管 React 同步日志时间线面板的工作区视图。
+ */
 export class SyncLogView extends ItemView {
     root: Root | null = null;
     plugin: FastSync;
 
+    /**
+     * Creates a new SyncLogView instance.
+     * 创建新的 SyncLogView 实例。
+     * @param leaf Hosting workspace leaf / 宿主工作区叶子节点
+     * @param plugin Plugin instance / 插件实例
+     */
     constructor(leaf: WorkspaceLeaf, plugin: FastSync) {
         super(leaf);
         this.plugin = plugin;
     }
 
+    /**
+     * Returns the unique Obsidian view type identifier.
+     * 返回 Obsidian 视图类型唯一标识。
+     * @returns View type string / 视图类型字符串
+     */
     getViewType(): string {
         return SYNC_LOG_VIEW_TYPE;
     }
 
+    /**
+     * Returns the localized display title for the view tab.
+     * 返回视图标签页的本地化显示标题。
+     * @returns Localized view title / 本地化视图标题
+     */
     getDisplayText(): string {
         return $("ui.log.title");
     }
 
+    /**
+     * Returns the icon identifier for the view tab.
+     * 返回视图标签页图标名称。
+     * @returns Lucide icon name / Lucide 图标名称
+     */
     getIcon(): string {
         return "arrow-down-up";
     }
 
+    /**
+     * Mounts the React sync log component when the view opens.
+     * 视图打开时挂载 React 同步日志组件。
+     */
     async onOpen() {
         this.root = createRoot(this.containerEl.children[1]);
         this.root.render(
@@ -40,6 +69,10 @@ export class SyncLogView extends ItemView {
         );
     }
 
+    /**
+     * Unmounts the React root when the view closes.
+     * 视图关闭时卸载 React 根节点。
+     */
     async onClose() {
         if (this.root) {
             this.root.unmount();
@@ -47,6 +80,12 @@ export class SyncLogView extends ItemView {
     }
 }
 
+/**
+ * Renders an Obsidian icon into a span wrapper via setIcon.
+ * 通过 setIcon 在 span 容器中渲染 Obsidian 图标。
+ * @param props Component props / 组件属性
+ * @returns Rendered icon span element / 渲染后的图标 span 元素
+ */
 const ObsidianIcon = ({ icon, className, style }: { icon: string, className?: string, style?: React.CSSProperties }) => {
     const ref = React.useRef<HTMLSpanElement>(null);
     React.useEffect(() => {
@@ -67,6 +106,12 @@ interface SyncSummaryStats {
     config?: { upload: number; modify: number; delete: number };
 }
 
+/**
+ * Renders a summary card summarizing changes from a completed, cancelled, or stalled sync round.
+ * 渲染单轮同步完成、取消或停滞重启的小结卡片。
+ * @param props Component props / 组件属性
+ * @returns Rendered summary card or null if JSON parsing fails / 渲染后的小结卡片，解析失败时返回 null
+ */
 const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
     let stats: SyncSummaryStats | null = null;
     try {
@@ -86,8 +131,8 @@ const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
         stalled
     } = stats;
 
-    // 辅助渲染每一行，如果该类别没有任何变更，则不显示它（符合“只展示有变化的行”）
     // Helper to render each row. If there are no changes in the category, do not display it (matching "only show changed rows")
+    // 辅助渲染每一行，如果该类别没有任何变更，则不显示它（符合“只展示有变化的行”）
     const renderRow = (iconClass: string, title: string, counts: { upload: number; modify: number; delete: number }) => {
         const total = counts.upload + counts.modify + counts.delete;
         if (total === 0) return null;
@@ -129,7 +174,8 @@ const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
     };
 
     const timeStr = safeMoment(log.timestamp).format("HH:mm:ss");
-    // 停滞重启的小结与取消一样不展示计数 / A stalled-round summary shows no counts, like a cancelled one
+    // A stalled-round summary shows no counts, like a cancelled one
+    // 停滞重启的小结与取消一样不展示计数
     const isCancelled = log.status === 'cancelled' || stalled === true;
     const titleText = stalled
         ? (syncType === 'full'
@@ -171,6 +217,12 @@ const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
     );
 };
 
+/**
+ * Renders a summary card displaying file counts from a completed vault hash scan.
+ * 渲染展示已完成库哈希扫描文件数量的小结卡片。
+ * @param props Component props / 组件属性
+ * @returns Rendered vault scanning summary card / 渲染后的扫描小结卡片
+ */
 const VaultScanningSummaryCard = ({ log }: { log: SyncLog }) => {
     const noteMatch = log.message?.match(/笔记:\s*(\d+)/);
     const fileMatch = log.message?.match(/附件:\s*(\d+)/);
@@ -182,8 +234,8 @@ const VaultScanningSummaryCard = ({ log }: { log: SyncLog }) => {
 
     const timeStr = safeMoment(log.timestamp).format("HH:mm:ss");
     
-    // 根据 action 区分全量和增量并调用新增的翻译键
     // Distinguish between full and incremental action and load new translation keys
+    // 根据 action 区分全量和增量并调用新增的翻译键
     const actionKey = log.action === "VaultScanning_full"
         ? "ui.log.action.VaultScanningSummary_full"
         : "ui.log.action.VaultScanningSummary_incremental";
@@ -241,6 +293,12 @@ interface SyncProgressPayload {
     phase: SyncProgressState['phase'];
 }
 
+/**
+ * Renders the bottom sync progress banner used on mobile layouts.
+ * 渲染移动端底部的同步进度横幅。
+ * @param props Component props / 组件属性
+ * @returns Progress banner element, or null when hidden / 进度横幅元素，隐藏时返回 null
+ */
 const SyncProgressBanner = ({ plugin }: { plugin: FastSync }) => {
     const [progress, setProgress] = React.useState<SyncProgressState>({
         pct: 0, detail: '', phase: 'idle', visible: false
@@ -254,7 +312,8 @@ const SyncProgressBanner = ({ plugin }: { plugin: FastSync }) => {
             setProgress({ ...data, visible: true });
 
             if (data.pct === 100) {
-                // Auto-hide 2s after completion / 完成后 2 秒自动隐藏
+                // Auto-hide 2s after completion
+                // 完成后 2 秒自动隐藏
                 hideTimer = window.setTimeout(() => {
                     setProgress(prev => ({ ...prev, visible: false }));
                 }, 2000);
@@ -289,6 +348,12 @@ const SyncProgressBanner = ({ plugin }: { plugin: FastSync }) => {
     );
 };
 
+/**
+ * Renders the filterable, paginated sync log timeline and header controls.
+ * 渲染支持筛选和分页的同步日志时间线及顶部操作栏。
+ * @param props Component props / 组件属性
+ * @returns Rendered sync log component element / 渲染后的同步日志组件元素
+ */
 const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
     const [logs, setLogs] = React.useState<SyncLog[]>([]);
 
@@ -308,8 +373,8 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
         }
         const file = plugin.app.vault.getAbstractFileByPath(path);
         if (file instanceof TFile) {
-            // 检查文件是否已经在某个叶子（Tab）中打开，如果是则直接切换到该 Tab
             // Check if the file is already open in any leaf (Tab), if so, switch to that Tab directly
+            // 检查文件是否已经在某个叶子（Tab）中打开，如果是则直接切换到该 Tab
             let existingLeaf: WorkspaceLeaf | null = null;
             plugin.app.workspace.iterateAllLeaves((leaf) => {
                 const view = leaf.view;
@@ -344,12 +409,13 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
     );
     const [showUpgradeBadge, setShowUpgradeBadge] = React.useState<boolean>(plugin.settings.showUpgradeBadge);
 
+    // Filter and pagination state
     // 筛选与分页状态
     const [categoryFilter, setCategoryFilter] = React.useState<string>('all');
     const [typeFilter, setTypeFilter] = React.useState<string>('all');
-    // "仅看失败"：懒初始化时消费一次 SyncLogManager 上挂起的标记（状态栏点红点跳转时设置）
     // "Failed only": lazily consume the pending flag set on SyncLogManager once (set when jumping
     // in from the status bar red dot)
+    // "仅看失败"：懒初始化时消费一次 SyncLogManager 上挂起的标记（状态栏点红点跳转时设置）
     const [onlyFailed, setOnlyFailed] = React.useState<boolean>(
         () => SyncLogManager.getInstance().consumePendingOnlyFailedFilter()
     );
@@ -364,8 +430,8 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
     }, [onlyFailed]);
 
     React.useEffect(() => {
-        // 已挂载状态下，状态栏点击红点跳转也走此事件切到"仅看失败"
         // While already mounted, clicking the status bar red dot also switches via this event
+        // 已挂载状态下，状态栏点击红点跳转也走此事件切到"仅看失败"
         const handler = () => setOnlyFailed(true);
         (plugin.app.workspace as unknown as { on: (name: string, cb: () => void) => void })
             .on('fns:log-view-set-only-failed', handler);
@@ -394,14 +460,16 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
             setHasUpgrade(plugin.versionManager.hasNewVersion());
         };
         checkUpgrade();
+        // Removed 3s polling interval; check only when the view opens to comply with Obsidian review guidelines
         // 移除 3秒一次的定时器，仅在打开视图时检查。这符合 Obsidian 审核要求，避免不必要的后台数据查询。
-        // const timer = setInterval(checkUpgrade, 3000); 
+        // const timer = setInterval(checkUpgrade, 3000);
         // return () => clearInterval(timer);
     }, [plugin.localStorageManager]);
 
     React.useEffect(() => {
         const manager = SyncLogManager.getInstance();
         const unsubscribe = manager.subscribe((newLogs) => {
+            // Throttle UI updates: at most once every 100ms
             // 节流更新:每100ms最多更新一次UI
             pendingLogsRef.current = newLogs;
 
@@ -437,19 +505,22 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
 
     React.useEffect(() => {
         if (scrollRef.current) {
-            scrollRef.current.scrollTop = 0; // 切换筛选/分页时回到顶部
+            // Scroll back to top when filter or page changes
+            // 切换筛选/分页时回到顶部
+            scrollRef.current.scrollTop = 0;
         }
     }, [currentPage, categoryFilter, typeFilter, onlyFailed]);
 
+    // Filter logs
     // 筛选逻辑
     const filteredLogs = React.useMemo(() => {
         const list = logs.filter(log => {
             const matchVault = !log.vault || log.vault === plugin.settings.vault;
             if (!matchVault) return false;
 
-            // "仅看失败"独立于类别/方向筛选：只看失败项，跳过小结/扫描等非失败卡片
             // "Failed only" is independent of category/direction filters: only failed items,
             // skipping non-failure cards like summaries/scans
+            // "仅看失败"独立于类别/方向筛选：只看失败项，跳过小结/扫描等非失败卡片
             if (onlyFailed) {
                 return log.status === 'error';
             }
@@ -466,8 +537,8 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
         });
 
         return list.sort((a, b) => {
-            // 如果两个日志的时间差在 2 秒（2000ms）之内，且其中一个是同步完成小结卡片，则强制将小结卡片排在前面（即降序排序的最上方）
             // If the time difference is within 2s and one of them is the sync summary card, force summary card to be sorted first
+            // 如果两个日志的时间差在 2 秒（2000ms）之内，且其中一个是同步完成小结卡片，则强制将小结卡片排在前面（即降序排序的最上方）
             if (Math.abs(a.timestamp - b.timestamp) <= 2000) {
                 if (a.category === 'summary' && b.category !== 'summary') return -1;
                 if (b.category === 'summary' && a.category !== 'summary') return 1;
@@ -476,6 +547,7 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
         });
     }, [logs, categoryFilter, typeFilter, onlyFailed, plugin.settings.vault]);
 
+    // Pagination logic
     // 分页逻辑
     const paginatedLogs = React.useMemo(() => {
         const start = (currentPage - 1) * pageSize;
@@ -484,6 +556,7 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
 
     const totalPages = Math.ceil(filteredLogs.length / pageSize) || 1;
 
+    // Reset page number when filters change
     // 当筛选条件改变时重置页码
     React.useEffect(() => {
         setCurrentPage(1);
@@ -517,6 +590,7 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
 
         const menu = new Menu();
 
+        // Category filter submenu
         // 类别筛选子菜单
         menu.addItem((item: MenuItem) => {
             const internalItem = item as MenuItemWithInternal;
@@ -538,6 +612,7 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
             });
         });
 
+        // Type filter submenu
         // 类型筛选子菜单
         menu.addItem((item: MenuItem) => {
             const internalItem = item as MenuItemWithInternal;
@@ -559,8 +634,8 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
             });
         });
 
-        // "仅看失败"独立开关
         // "Failed only" standalone toggle
+        // "仅看失败"独立开关
         menu.addSeparator();
         menu.addItem((item: MenuItem) => {
             item.setTitle($("ui.log.filter_only_failed"))
@@ -629,7 +704,10 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                 </div>
             </div>
 
-            {/* 移动端筛选面板 */}
+            {/*
+             * Mobile filter panel
+             * 移动端筛选面板
+             */}
             {Platform.isMobile && showMobileFilters && (
                 <div className="fns-sync-log-filter-panel">
                     <div className="filter-group">
@@ -698,24 +776,25 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                     <div className="fns-sync-log-empty">{$("ui.log.empty")}</div>
                 ) : (
                     paginatedLogs.map((log) => {
-                        // 如果是同步小结卡片，则就地以卡片形式渲染，使其随时间线滚动
                         // If it is a sync summary card, render it as a card in place so it rolls with timeline
+                        // 如果是同步小结卡片，则就地以卡片形式渲染，使其随时间线滚动
                         if (log.category === 'summary') {
                             return <SyncSummaryCard key={log.id} log={log} />;
                         }
-                        // 如果是成功完成的哈希扫描，以卡片形式渲染
                         // If it is a successfully completed hash scan, render it as a card
+                        // 如果是成功完成的哈希扫描，以卡片形式渲染
                         if (log.action.startsWith('VaultScanning') && log.status === 'success') {
                             return <VaultScanningSummaryCard key={log.id} log={log} />;
                         }
-                        // 判断是否为删除操作或配置日志。如果是，则点击时复制路径；否则打开文件。
                         // Determine if it is a delete operation or configuration log. If so, copy the path on click; otherwise, open the file.
+                        // 判断是否为删除操作或配置日志。如果是，则点击时复制路径；否则打开文件。
                         const isDeleteType = log.action.toLowerCase().includes('delete');
                         const isConfigType = log.category === 'config';
                         const isCopyable = isDeleteType || isConfigType;
                         const isNoteOrAttachment = ['note', 'attachment'].includes(log.category);
                         const isOpenable = isNoteOrAttachment && !isDeleteType;
 
+                        // For NoteManualMergeConflict logs, render special styling and support clicking to resolve
                         // 如果是 NoteManualMergeConflict 类型的日志，显示特别样式并支持点击解决
                         if (log.action === 'NoteManualMergeConflict') {
                             let displayMessage = $("ui.log.error_code.530") || "检测到同步冲突，需要手动处理";
@@ -726,7 +805,8 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                                         displayMessage = data.message;
                                     }
                                 } catch {
-                                    // Ignore JSON parse error // 忽略 JSON 解析错误
+                                    // Ignore JSON parse error
+                                    // 忽略 JSON 解析错误
                                 }
                             }
                             
@@ -825,7 +905,10 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                 )}
             </div>
 
-            {/* 分页栏 */}
+            {/*
+             * Pagination bar
+             * 分页栏
+             */}
             {totalPages > 1 && (
                 <div className="fns-sync-log-pagination">
                     <button
@@ -868,8 +951,10 @@ const SyncLogComponent = ({ plugin }: { plugin: FastSync }) => {
                 </div>
             )}
 
-            {/* 移动端同步进度横幅（仅移动端渲染，位于底部）*/}
-            {/* Mobile sync progress banner, only rendered on mobile, at the bottom */}
+            {/*
+             * Mobile sync progress banner, only rendered on mobile, at the bottom
+             * 移动端同步进度横幅（仅移动端渲染，位于底部）
+             */}
             {Platform.isMobile && <SyncProgressBanner plugin={plugin} />}
         </div>
     );

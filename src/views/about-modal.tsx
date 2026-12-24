@@ -10,15 +10,27 @@ import { LucideIcon } from "./note-history/lucide-icon";
 
 
 /**
- * 版本信息及升级弹窗
+ * Version info and upgrade modal dialog.
+ * 版本信息及升级弹窗。
  */
 export class AboutModal extends Modal {
     private root: Root | null = null;
 
+    /**
+     * Creates a new AboutModal instance.
+     * 创建新的 AboutModal 实例。
+     * @param app Obsidian App instance / Obsidian 应用实例
+     * @param plugin Plugin instance / 插件实例
+     * @param type Modal target type ('plugin' or 'server') / 弹窗展示目标类型（插件或服务端）
+     */
     constructor(app: App, private plugin: FastSync, private type: 'plugin' | 'server') {
         super(app);
     }
 
+    /**
+     * Mounts the React about view when the modal opens.
+     * 弹窗打开时挂载 React 版本信息视图。
+     */
     onOpen() {
         const { contentEl } = this;
         this.containerEl.addClass("fns-about-modal-container");
@@ -30,6 +42,10 @@ export class AboutModal extends Modal {
         );
     }
 
+    /**
+     * Unmounts the React root and clears modal contents on close.
+     * 弹窗关闭时卸载 React 根节点并清空内容。
+     */
     onClose() {
         this.containerEl.removeClass("fns-about-modal-container");
         if (this.root) {
@@ -40,6 +56,12 @@ export class AboutModal extends Modal {
     }
 }
 
+/**
+ * Renders the plugin or server version details and upgrade controls.
+ * 渲染插件或服务端版本详情及升级控制面板。
+ * @param props Component props / 组件属性
+ * @returns Rendered about view element / 渲染后的版本信息视图元素
+ */
 const AboutView = ({ plugin, type, closeModal }: { plugin: FastSync; type: 'plugin' | 'server'; closeModal: () => void }) => {
     const [isUpgrading, setIsUpgrading] = React.useState(false);
     const [upgradeStatus, setUpgradeStatus] = React.useState("");
@@ -161,7 +183,10 @@ const AboutView = ({ plugin, type, closeModal }: { plugin: FastSync; type: 'plug
 };
 
 /**
- * 独立的 Markdown 更新日志渲染组件 (Standalone Markdown Changelog Renderer)
+ * Standalone Markdown changelog renderer component.
+ * 独立的 Markdown 更新日志渲染组件。
+ * @param props Component props / 组件属性
+ * @returns Rendered changelog container / 渲染后的更新日志容器
  */
 const ChangelogRenderer = ({ app, content }: { app: App; content: string }) => {
     const ref = React.useRef<HTMLDivElement>(null);
@@ -184,7 +209,10 @@ const ChangelogRenderer = ({ app, content }: { app: App; content: string }) => {
 };
 
 /**
- * 历史版本折叠项组件 (Collapsible Changelog History Item)
+ * Collapsible changelog history item component.
+ * 历史版本折叠项组件。
+ * @param props Component props / 组件属性
+ * @returns Rendered collapsible history item / 渲染后的可折叠历史版本项
  */
 const ChangelogHistoryItem = ({
     app, version, content, defaultOpen, isOpenControlled
@@ -194,8 +222,8 @@ const ChangelogHistoryItem = ({
 }) => {
     const [isOpen, setIsOpen] = React.useState(defaultOpen);
 
-    // 监听外部受控的打开状态，以支持从提示框点击一键强开
     // Listen to external controlled open state, supporting one-click expand from hint bar
+    // 监听外部受控的打开状态，以支持从提示框点击一键强开
     React.useEffect(() => {
         if (isOpenControlled !== undefined) {
             setIsOpen(isOpenControlled);
@@ -225,6 +253,12 @@ const ChangelogHistoryItem = ({
     );
 };
 
+/**
+ * Displays version status, changelogs, intermediate versions, and upgrade button.
+ * 展示版本状态、更新日志、中间历史版本及升级按钮。
+ * @param props Component props / 组件属性
+ * @returns Rendered version section element / 渲染后的版本详情区块
+ */
 const VersionItem = ({
     title, current, latest, isNew, changelog, history, canUpgrade, onUpgrade, isUpgrading, status, isPlugin, app
 }: {
@@ -236,8 +270,8 @@ const VersionItem = ({
     const [firstHistoryOpen, setFirstHistoryOpen] = React.useState(false);
     const containerRef = React.useRef<HTMLDivElement>(null);
 
-    // 点击提示词：一键强制展开第一个历史版本，并极其平滑地滚动对齐该卡片头部
     // Click hint: one-key expand the first intermediate version, and smooth scroll into view
+    // 点击提示词：一键强制展开第一个历史版本，并极其平滑地滚动对齐该卡片头部
     const handleHintClick = () => {
         setFirstHistoryOpen(true);
         window.setTimeout(() => {
@@ -285,7 +319,8 @@ const VersionItem = ({
                         const latestHistoryItem = history?.find(h => cleanVer(h.version) === latestClean);
                         const latestChangelog = latestHistoryItem ? latestHistoryItem.changelogContent : changelog;
                         
-                        // 版本对比降序排序函数 (Version comparison descending sort function)
+                        // Version comparison descending sort function
+                        // 版本对比降序排序函数
                         const compareVersions = (v1: string, v2: string) => {
                             const parts1 = cleanVer(v1).split('.').map(Number);
                             const parts2 = cleanVer(v2).split('.').map(Number);
@@ -297,8 +332,8 @@ const VersionItem = ({
                             return 0;
                         };
 
-                        // 只有当有新版本要升级时（isNew === true）才提取显示中间历史版本并降序排序
                         // Only extract, show and sort intermediate versions when there is a new version to upgrade (isNew === true)
+                        // 只有当有新版本要升级时（isNew === true）才提取显示中间历史版本并降序排序
                         const intermediateVersions = (isNew && history)
                             ? history.filter(h => cleanVer(h.version) !== latestClean).sort((a, b) => compareVersions(a.version, b.version))
                             : [];
@@ -310,9 +345,9 @@ const VersionItem = ({
                                         <ChangelogRenderer app={app} content={latestChangelog} />
                                     </div>
                                 )}
-                                {/* 
-                                 * 如果存在中间历史版本，在最新版本卡片外部渲染一个独立的粘性滚动提示
+                                {/*
                                  * If there are intermediate history versions, render an independent sticky scroll hint below the latest card
+                                 * 如果存在中间历史版本，在最新版本卡片外部渲染一个独立的粘性滚动提示
                                  */}
                                 {latestChangelog && intermediateVersions.length > 0 && (
                                     <div 

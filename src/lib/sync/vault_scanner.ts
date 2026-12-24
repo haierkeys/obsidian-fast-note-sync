@@ -30,15 +30,21 @@ import { FileCloudPreview } from "../storage/file_cloud_preview";
 import { SyncLogManager } from "./sync_log_manager";
 import type FastSync from "../../main";
 
-/** 扫描期计算出的哈希缓存表类型 / Map of hashes computed during a vault/config scan */
+/**
+ * Map of hashes computed during a vault/config scan.
+ * 扫描期计算出的哈希缓存表类型。
+ */
 export type ScannedHashMap = Map<string, { hash: string; mtime: number; size: number }>;
 
 /**
+ * Commit hashes computed during the scan, removing only the entries just committed.
+ * Since scannedXxxHashes is shared on syncState, clearing the whole map could drop
+ * hashes computed by another overlapping scan before they are persisted.
  * 提交扫描期算出的哈希，并只移除本次已提交的条目。
  * scannedXxxHashes 是挂在 syncState 上的全局表，整表 clear 会连带清掉另一轮
  * 并发扫描刚算出、还没落盘的哈希，导致这些文件的哈希白算、下次同步继续重算。
- *
- * Commit hashes computed during the scan, removing only the entries just committed.
+ * @param scanned Mutable scanned-hash map to drain after commit / 提交后按已提交键移除的扫描哈希表
+ * @param commit Persistence callback receiving a snapshot of the map / 接收快照并落盘提交的回调
  */
 export function commitScannedHashes(scanned: ScannedHashMap, commit: (m: ScannedHashMap) => void): void {
   if (scanned.size === 0) return;
@@ -49,7 +55,10 @@ export function commitScannedHashes(scanned: ScannedHashMap, commit: (m: Scanned
   }
 }
 
-/** 扫描结果 / Result returned by scanVaultForSync */
+/**
+ * Result returned by scanVaultForSync.
+ * scanVaultForSync 返回的扫描结果。
+ */
 export type VaultScanResult =
   | { aborted: true }
   | {
@@ -61,11 +70,13 @@ export type VaultScanResult =
     };
 
 /**
- * 执行本地 Vault（笔记、附件、文件夹）与配置目录扫描，
- * 使用 6 路并发有限哈希计算并收集新增/修改/删除/缺失清单。
- *
  * Scan the local vault (notes, attachments, folders) and config directories with bounded
  * 6-way concurrent hashing, collecting upload/delete/missing manifests.
+ * 执行本地 Vault（笔记、附件、文件夹）与配置目录扫描，
+ * 使用 6 路并发有限哈希计算并收集新增/修改/删除/缺失清单。
+ * @param plugin FastSync plugin instance / FastSync 插件实例
+ * @param options Scan context, incremental flag, category switches, and log ID / 扫描上下文、增量标志、类型开关与日志 ID
+ * @returns Aborted marker or collected sync payload manifests / 中止标记或汇总后的各类型同步清单
  */
 export async function scanVaultForSync(
   plugin: FastSync,
@@ -103,9 +114,15 @@ export async function scanVaultForSync(
       plugin.settings.hashSyncLimitEnabled !== false ? (plugin.settings.hashSyncLimit ?? 20000) : Infinity;
     let hashComputeCount = 0;
 
-    // --- PERF: bounded concurrency for cache-miss hash computation (6-way) ---
+    // PERF: bounded concurrency for cache-miss hash computation (6-way).
+    // 性能优化：缓存未命中时使用 6 路有界并发计算哈希。
     const MAX_CONCURRENT_HASH = 6;
     const hashInFlight = new Set<Promise<void>>();
+    /**
+     * Schedules a hash computation task under the 6-way concurrency cap.
+     * 在 6 路并发上限下调度单个哈希计算任务。
+     * @param task Async hash computation routine / 异步哈希计算任务
+     */
     const scheduleHashTask = async (task: () => Promise<void>) => {
       let p: Promise<void>;
       p = task().finally(() => hashInFlight.delete(p));
@@ -122,7 +139,8 @@ export async function scanVaultForSync(
           plugin.syncState.activeSyncContext = null;
           return { aborted: true };
         }
-        // 本轮扫描已被新一轮同步取代，立即退出 / Abort if superseded by a newer sync context
+        // Abort if superseded by a newer sync context.
+        // 本轮扫描已被新一轮同步取代，立即退出。
         if (plugin.syncState.activeSyncContext !== context) {
           dump(`[SyncContext] Scan (context=${context}) superseded, aborting vault scan.`);
           return { aborted: true };
@@ -176,8 +194,8 @@ export async function scanVaultForSync(
             const noteLimit = (plugin.settings.noteSyncLimit ?? 20) * 1024 * 1024;
             if (file.stat.size > noteLimit) continue;
 
-            // #205 扫描路径：0 字节且没有任何同步基线的笔记先探测服务端是否已有该笔记
-            // #205 scan path: probe the server first for never-synced empty notes
+            // #205 scan path: probe the server first for never-synced empty notes.
+            // #205 扫描路径：0 字节且没有任何同步基线的笔记先探测服务端是否已有该笔记。
             if (
               !plugin.settings.readonlySyncEnabled &&
               !plugin.settings.manualSyncEnabled &&
@@ -225,14 +243,15 @@ export async function scanVaultForSync(
                     ...(baseHash !== null ? { baseHash } : { baseHashMissing: true }),
                   });
                 } catch {
-                  // 哈希失败或超时，跳过该文件，不计入本轮同步 / Skip file on hash failure or timeout
+                  // Skip file on hash failure or timeout.
+                  // 哈希失败或超时，跳过该文件，不计入本轮同步。
                 }
               });
             }
           } else {
             if (isLargeBinarySyncRisk(file.stat.size, plugin)) continue;
-            // 上次下载写盘被打断，本地文件可能残缺：本轮不列入（不上传），同步结束后重新下载
-            // Skip files with an interrupted download commit so they are re-downloaded instead of uploaded
+            // Skip files with an interrupted download commit so they are re-downloaded instead of uploaded.
+            // 上次下载写盘被打断，本地文件可能残缺：本轮不列入（不上传），同步结束后重新下载。
             if (hasPendingDownloadCommit(plugin, file.path)) continue;
             const skipSync =
               plugin.settings.cloudPreviewEnabled &&
@@ -286,7 +305,8 @@ export async function scanVaultForSync(
                     ...(baseHash !== null ? { baseHash } : { baseHashMissing: true }),
                   });
                 } catch {
-                  // 哈希失败或超时，跳过该文件，不计入本轮同步 / Skip file on hash failure or timeout
+                  // Skip file on hash failure or timeout.
+                  // 哈希失败或超时，跳过该文件，不计入本轮同步。
                 }
               });
             }

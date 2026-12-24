@@ -5,38 +5,37 @@ import type { SyncLifecycleParticipant } from "../sync_runtime";
 import { getPluginUnloading } from "./file_runtime";
 
 /**
- * 下载提交竞态守卫：仅当下载在提交时仍是该路径在当前连接上的最新请求，
- * 且本地文件自发起请求以来未被修改、删除或产生待处理本地变更时，才允许覆盖落盘。
- * 只在拿到并发槽位后记录文件 stat，不提前读盘。
- *
  * Download commit guard. A download may only overwrite the local path if, at commit time, it is
  * still the newest request for that path in the current connection and the local file has not
  * changed, been deleted or gained pending local work since the request was sent. Only file
  * stats are captured (after the concurrency slot is held), so no file is read ahead of time.
+ * 下载提交竞态守卫：仅当下载在提交时仍是该路径在当前连接上的最新请求，
+ * 且本地文件自发起请求以来未被修改、删除或产生待处理本地变更时，才允许覆盖落盘。
+ * 只在拿到并发槽位后记录文件 stat，不提前读盘。
  */
 export class FileDownloadGuard implements SyncLifecycleParticipant {
   private readonly owners = new Map<string, object>();
   private epoch = 0;
 
   /**
-   * 断线时作废所有已发出的下载请求
    * Invalidate all in-flight downloads when the WebSocket disconnects.
+   * 断线时作废所有已发出的下载请求。
    */
   onDisconnect(): void {
     this.invalidate();
   }
 
   /**
-   * 手动取消同步时作废所有已发出的下载请求
    * Invalidate all in-flight downloads on manual cancelSync.
+   * 手动取消同步时作废所有已发出的下载请求。
    */
   onCancel(): void {
     this.invalidate();
   }
 
   /**
-   * 递增代次并清空所有权映射，使旧连接的下载会话无法再提交落盘
    * Bump epoch and clear owner registrations so stale downloads can never commit.
+   * 递增代次并清空所有权映射，使旧连接的下载会话无法再提交落盘。
    */
   invalidate(): void {
     this.epoch++;
@@ -44,8 +43,11 @@ export class FileDownloadGuard implements SyncLifecycleParticipant {
   }
 
   /**
-   * 为新下载请求登记所有权并捕获当前本地文件 stat 快照
    * Register ownership for a download request and snapshot the current local file stats.
+   * 为新下载请求登记所有权并捕获当前本地文件 stat 快照。
+   * @param plugin Plugin instance / 插件实例
+   * @param path Target file path / 目标文件路径
+   * @returns Captured commit guard snapshot / 捕获的提交守卫快照
    */
   capture(plugin: FastSync, path: string): NonNullable<FileDownloadSession["commitGuard"]> {
     const owner = {};
@@ -61,8 +63,9 @@ export class FileDownloadGuard implements SyncLifecycleParticipant {
   }
 
   /**
-   * 释放会话仍持有的路径所有权
    * Release path ownership if this session still owns it.
+   * 释放会话仍持有的路径所有权。
+   * @param session Download session releasing ownership / 要释放所有权的下载会话
    */
   release(session: FileDownloadSession): void {
     if (session.commitGuard && this.owners.get(session.path) === session.commitGuard.owner) {
@@ -71,8 +74,10 @@ export class FileDownloadGuard implements SyncLifecycleParticipant {
   }
 
   /**
-   * 断言下载会话当前仍可安全提交落盘
    * Assert that the download session is still eligible to commit to disk.
+   * 断言下载会话当前仍可安全提交落盘。
+   * @param plugin Plugin instance / 插件实例
+   * @param session Download session to validate / 待校验的下载会话
    */
   assertCommittable(plugin: FastSync, session: FileDownloadSession): void {
     const guard = session.commitGuard;
@@ -100,11 +105,15 @@ export class FileDownloadGuard implements SyncLifecycleParticipant {
   }
 
   /**
-   * 建目录后再检查一次；此时尚未写入内容，若失败则撤掉进行中标记，
-   * 避免标记旁边若是用户刚新建的文件，恢复流程会把它当成残缺文件覆盖。
-   *
    * Check again after creating the parent folder. Nothing has been written yet, so drop the
    * in-progress marker on failure to protect any file the user created meanwhile.
+   * 建目录后再检查一次；此时尚未写入内容，若失败则撤掉进行中标记，
+   * 避免标记旁边若是用户刚新建的文件，恢复流程会把它当成残缺文件覆盖。
+   * @param plugin Plugin instance / 插件实例
+   * @param session Download session to validate / 待校验的下载会话
+   * @param path Target file path / 目标文件路径
+   * @param commit Mutable commit marker state / 可变的提交标记状态
+   * @param clearCommit Callback to clear the pending commit marker / 清除待提交标记的回调
    */
   assertCreateCommittable(
     plugin: FastSync,

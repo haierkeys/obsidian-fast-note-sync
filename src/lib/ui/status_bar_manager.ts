@@ -1,4 +1,7 @@
-// src/lib/ui/status_bar_manager.ts
+/**
+ * Status bar progress indicator and conflict badge manager.
+ * 状态栏进度指示器与冲突角标管理器。
+ */
 
 import { setIcon } from 'obsidian';
 import type FastSync from '../../main';
@@ -11,19 +14,27 @@ import { $ } from '../../i18n/lang';
 export class StatusBarManager {
   private plugin: FastSync;
 
-  // DOM elements / DOM 元素
+  // DOM elements
+  // DOM 元素
   private statusBarItem: HTMLElement | null = null;
   private statusBarPhaseLabel: HTMLElement | null = null;
   private statusBarProgressBar: HTMLElement | null = null;
   private statusBarFill: HTMLElement | null = null;
   private statusBarPct: HTMLElement | null = null;
   private statusBarCheck: HTMLElement | null = null;
-  // 失败项红点 / Failed-item red dot badge (现在改用只显示未解决的冲突笔记数量)
+  // Failed-item red dot badge (now shows unresolved conflicted note count only)
+  // 失败项红点（现在改用只显示未解决的冲突笔记数量）
   private statusBarFailedBadge: HTMLElement | null = null;
 
-  // Progress protection / 进度值保护，确保不回退
+  // Progress protection to prevent regression
+  // 进度值保护，确保不回退
   private lastPct = 0;
 
+  /**
+   * Creates a new StatusBarManager instance.
+   * 创建新的 StatusBarManager 实例。
+   * @param plugin Plugin instance / 插件实例
+   */
   constructor(plugin: FastSync) {
     this.plugin = plugin;
   }
@@ -39,18 +50,22 @@ export class StatusBarManager {
     this.statusBarItem.addClass("fns-hidden");
     this.statusBarItem.addClass("fast-note-sync-status-bar-progress");
 
-    // Create phase label (↑ / ↓) / 创建阶段标签
+    // Create phase label (↑ / ↓)
+    // 创建阶段标签
     this.statusBarPhaseLabel = this.statusBarItem.createSpan("fns-phase-label");
 
-    // Create progress bar / 创建进度条轨道与填充
+    // Create progress bar
+    // 创建进度条轨道与填充
     this.statusBarProgressBar = this.statusBarItem.createDiv("fast-note-sync-progress-bar");
     this.statusBarFill = this.statusBarProgressBar.createDiv("fast-note-sync-progress-fill");
 
-    // Create check icon / 创建完成勾号
+    // Create check icon
+    // 创建完成勾号
     this.statusBarCheck = this.statusBarItem.createSpan("fast-note-sync-progress-check fns-status-bar-check fns-hidden");
     setIcon(this.statusBarCheck, "check");
 
-    // Create percentage or text node / 创建百分比或文本节点
+    // Create percentage or text node
+    // 创建百分比或文本节点
     this.statusBarPct = this.statusBarItem.createDiv("fast-note-sync-progress-text fns-progress-pct");
 
     // Create failed-item red dot badge, hidden until there are unresolved conflicts.
@@ -69,7 +84,8 @@ export class StatusBarManager {
       }
     });
 
-    // Render badge count on init // 初始化时进行一次红点计数更新
+    // Render badge count on init
+    // 初始化时进行一次红点计数更新
     this.updateConflictBadge();
   }
 
@@ -117,6 +133,9 @@ export class StatusBarManager {
   /**
    * Dynamic rich render called by SyncProgressTracker.
    * 由进度追踪器触发的富渲染。
+   * @param pct Progress percentage (0-100) / 进度百分比（0-100）
+   * @param detail Hover tooltip detail text / 悬停提示详情文本
+   * @param phase Current sync phase / 当前同步阶段
    */
   render(pct: number, detail: string, phase: 'hash' | 'upload' | 'download' | 'idle'): void {
     if (!this.statusBarItem) return;
@@ -124,7 +143,8 @@ export class StatusBarManager {
     this.statusBarItem.removeClass("fns-hidden");
     this.statusBarItem.addClass("fns-status-bar-progress");
 
-    // 1. Update Phase Label / 更新阶段标签
+    // 1. Update Phase Label
+    // 1. 更新阶段标签
     if (this.statusBarPhaseLabel) {
       if (phase === 'hash') {
         this.statusBarPhaseLabel.setText('🔍');
@@ -141,7 +161,8 @@ export class StatusBarManager {
       }
     }
 
-    // 2. Update Progress Bar / 更新进度条
+    // 2. Update Progress Bar
+    // 2. 更新进度条
     if (pct < this.lastPct) {
       pct = this.lastPct;
     } else {
@@ -169,6 +190,9 @@ export class StatusBarManager {
   /**
    * Classical update signature for backward compatibility.
    * 经典更新签名，用于向后兼容及零星单点调用。
+   * @param text Status text or tooltip / 状态文本或提示信息
+   * @param current Current progress count / 当前进度计数
+   * @param total Total item count / 总项目数
    */
   update(text: string, current?: number, total?: number): void {
     if (!this.statusBarItem) return;

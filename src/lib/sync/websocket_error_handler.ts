@@ -9,7 +9,8 @@ import type FastSync from "../../main";
 import { $ } from "../../i18n/lang";
 import type { StructuredMessageData } from "./websocket_types";
 
-// 冲突相关错误码 / Conflict-related error code
+// Conflict-related error code.
+// 冲突相关错误码。
 export const ERROR_SYNC_CONFLICT = 530;
 
 const AUTH_ERROR_REIMPORT_CODES = new Set([307, 308, 309, 310]);
@@ -25,6 +26,12 @@ const AUTH_ERROR_FALLBACK_MESSAGES: Record<number, string> = {
   315: "Authorization token scope is restricted",
 };
 
+/**
+ * Normalizes an arbitrary error field value into a displayable notice string.
+ * 将任意错误字段值规整为可展示的提示文本。
+ * @param value Raw field value from the response / 响应中的原始字段值
+ * @returns Normalized string, or empty string if absent / 规整后的字符串，缺失时返回空串
+ */
 function normalizeNoticeValue(value: unknown): string {
   if (value == null) return "";
   if (Array.isArray(value)) {
@@ -41,6 +48,8 @@ function normalizeNoticeValue(value: unknown): string {
 /**
  * Formats an authorization error response for user-facing notices.
  * 将鉴权错误响应格式化为面向用户的提示文本。
+ * @param data Structured error response envelope / 结构化错误响应信封
+ * @returns Formatted authorization error message / 格式化后的鉴权错误提示
  */
 export function formatAuthorizationError(data: StructuredMessageData): string {
   const message = normalizeNoticeValue(data.message) || AUTH_ERROR_FALLBACK_MESSAGES[data.code] || "Authorization failed";
@@ -60,6 +69,8 @@ export function formatAuthorizationError(data: StructuredMessageData): string {
 /**
  * Handles a manual-merge / sync conflict error response (code 530).
  * 处理同步冲突错误响应（错误码 530），并在 manualMerge 策略下备份冲突文件与标记冲突路径。
+ * @param data Structured conflict error envelope / 结构化冲突错误信封
+ * @param plugin FastSync plugin instance / FastSync 插件实例
  */
 export async function handleConflictError(data: StructuredMessageData, plugin: FastSync): Promise<void> {
   const payloadData = data.data;
@@ -112,8 +123,8 @@ export async function handleConflictError(data: StructuredMessageData, plugin: F
       plugin.settings.vault
     );
 
-    // 写入 Base 和 Remote 物理冲突文件到 conflict-notes (位于插件目录下，文件名附加路径哈希以防碰撞)
-    // Write Base and Remote backup files into conflict-notes under the plugin directory (with path hash suffix)
+    // Write Base and Remote backup files into conflict-notes under the plugin directory (with path hash suffix).
+    // 写入 Base 和 Remote 物理冲突文件到 conflict-notes (位于插件目录下，文件名附加路径哈希以防碰撞)。
     await safeWriteConflictBackups(
       plugin,
       path,
@@ -135,6 +146,10 @@ type SyncErrorCategory = "note" | "file" | "setting" | "folder";
 /**
  * Resolves which sync category owns an error response carrying a path.
  * 根据消息动作前缀与各类型待推送页索引表，判定带 path 的错误响应归属的同步类型。
+ * @param msgAction Incoming WebSocket action name / 入站 WebSocket 动作名称
+ * @param path File path carried in the error payload / 错误载荷中的文件路径
+ * @param plugin FastSync plugin instance / FastSync 插件实例
+ * @returns Owning sync category / 归属的同步类型
  */
 function resolveErrorSyncCategory(msgAction: string, path: string, plugin: FastSync): SyncErrorCategory {
   if (msgAction.startsWith("Note")) return "note";
@@ -152,19 +167,23 @@ function resolveErrorSyncCategory(msgAction: string, path: string, plugin: FastS
 /**
  * Dispatches non-2xx WebSocket responses (empty-note probe release, 530 conflict, 463 upload session, generic errors).
  * 分发非 2xx WebSocket 错误响应（空白笔记探测释放、530 冲突、463 上传会话不存在及通用错误处理）。
+ * @param data Structured error response envelope / 结构化错误响应信封
+ * @param plugin FastSync plugin instance / FastSync 插件实例
+ * @param msgAction Optional incoming WebSocket action name / 可选的入站 WebSocket 动作名称
  */
 export function handleWebSocketErrorResponse(
   data: StructuredMessageData,
   plugin: FastSync,
   msgAction: string = "",
 ): void {
-  // #205：空白笔记探测收到普通错误回复（如 NoteRePush 被拒）：放弃在途登记，下一次扫描可重新查询
   // #205: an empty-note probe got a plain error reply (e.g. NoteRePush rejected): release the
-  // in-flight registration so the next scan can probe again
+  // in-flight registration so the next scan can probe again.
+  // #205：空白笔记探测收到普通错误回复（如 NoteRePush 被拒）：放弃在途登记，下一次扫描可重新查询。
   const errorPath = typeof data.data?.path === "string" ? data.data.path : undefined;
   if (errorPath) releaseEmptyNoteProbe(plugin, errorPath);
 
-  // 处理冲突相关错误码 / Handle conflict error code
+  // Handle conflict error code.
+  // 处理冲突相关错误码。
   if (data.code === ERROR_SYNC_CONFLICT) {
     void handleConflictError(data, plugin);
     const payloadData = data.data;
@@ -185,15 +204,15 @@ export function handleWebSocketErrorResponse(
     const errorDetails = data.details ? " Details=" + data.details : "";
     showSyncNotice("Service Error: Code=" + data.code + " Message=" + errorMsg + errorDetails);
 
-    // 如果错误数据里含有 sessionID 或 path，也进行释放和清理，防止同步卡死
-    // If error payload contains sessionID or path, release slot and increment completed to prevent deadlock
+    // If error payload contains sessionID or path, release slot and increment completed to prevent deadlock.
+    // 如果错误数据里含有 sessionID 或 path，也进行释放和清理，防止同步卡死。
     if (data.data && typeof data.data.sessionID === "string") {
       receiveFileUploadSessionNotFound(data.data.sessionID, plugin);
     } else if (data.data && typeof data.data.path === "string") {
       const path = data.data.path;
       plugin.concurrencyLimiter.releaseSlot(path);
-      // 按真实同步类型消费所属下载页索引并归账，避免笔记/配置报错误记到 file 导致原分页永久卡死
-      // Consume owning download page index for the actual sync category to avoid stalling note/config pages
+      // Consume owning download page index for the actual sync category to avoid stalling note/config pages.
+      // 按真实同步类型消费所属下载页索引并归账，避免笔记/配置报错误记到 file 导致原分页永久卡死。
       const category = resolveErrorSyncCategory(msgAction, path, plugin);
       const pageMap =
         category === "note"

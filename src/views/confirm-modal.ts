@@ -3,6 +3,10 @@ import { App, Modal, Setting } from "obsidian";
 import { $ } from "../i18n/lang";
 
 
+/**
+ * Generic confirmation modal dialog supporting warning styling and Enter/Escape shortcuts.
+ * 通用确认弹窗，支持警告样式及 Enter/Escape 快捷键。
+ */
 export class ConfirmModal extends Modal {
     private titleText: string;
     private message: string;
@@ -14,6 +18,18 @@ export class ConfirmModal extends Modal {
     private onCancel?: () => void;
     private decided: boolean = false;
 
+    /**
+     * Creates a new ConfirmModal instance.
+     * 创建新的 ConfirmModal 实例。
+     * @param app Obsidian App instance / Obsidian 应用实例
+     * @param title Modal title text / 弹窗标题文本
+     * @param message Modal body message / 弹窗正文消息
+     * @param onConfirm Callback invoked on confirmation / 点击确认时调用的回调
+     * @param confirmLabel Optional confirm button label / 可选的确认按钮文案
+     * @param cancelLabel Optional cancel button label / 可选的取消按钮文案
+     * @param isWarning Whether to style confirm button as destructive / 是否将确认按钮样式设为危险警告
+     * @param onCancel Optional callback invoked on cancel or dismiss / 取消或关闭时调用的可选回调
+     */
     constructor(
         app: App,
         title: string,
@@ -34,6 +50,10 @@ export class ConfirmModal extends Modal {
         this.onCancel = onCancel;
     }
 
+    /**
+     * Renders the confirmation dialog UI and binds keyboard shortcuts.
+     * 渲染确认弹窗界面并绑定键盘快捷键。
+     */
     onOpen() {
         const { contentEl, titleEl } = this;
         titleEl.setText(this.titleText);
@@ -71,7 +91,8 @@ export class ConfirmModal extends Modal {
                 })
             );
 
-        // 绑定键盘回车键确认 / Bind Enter key to confirm
+        // Bind Enter key to confirm
+        // 绑定键盘回车键确认
         this.scope.register([], "Enter", (evt) => {
             evt.preventDefault();
             this.decided = true;
@@ -80,11 +101,15 @@ export class ConfirmModal extends Modal {
         });
     }
 
+    /**
+     * Clears modal content and invokes onCancel if dismissed without choosing a button.
+     * 清空弹窗内容；若未通过确认/取消按钮关闭，则触发隐式取消回调。
+     */
     onClose() {
         const { contentEl } = this;
         contentEl.empty();
-        // 通过 Escape/点击遮罩关闭且未走确认/取消按钮时，视为隐式取消 / Dismissed via Escape or
-        // backdrop click without hitting either button counts as an implicit cancel
+        // Dismissed via Escape or backdrop click without hitting either button counts as an implicit cancel
+        // 通过 Escape/点击遮罩关闭且未走确认/取消按钮时，视为隐式取消
         if (!this.decided) {
             this.decided = true;
             this.onCancel?.();

@@ -8,15 +8,29 @@ import { LucideIcon } from "./note-history/lucide-icon";
 import { WSClient } from "../lib/api/http_api_service";
 import { dumpError } from "../lib/utils/helpers";
 
+/**
+ * Modal displaying currently connected WebSocket clients.
+ * 展示当前在线 WebSocket 客户端列表的弹窗。
+ */
 export class WSClientsModal extends Modal {
     private root: Root | null = null;
     private plugin: FastSync;
 
+    /**
+     * Creates a new WSClientsModal instance.
+     * 创建新的 WSClientsModal 实例。
+     * @param app Obsidian App instance / Obsidian 应用实例
+     * @param plugin Plugin instance / 插件实例
+     */
     constructor(app: App, plugin: FastSync) {
         super(app);
         this.plugin = plugin;
     }
 
+    /**
+     * Mounts the React WebSocket clients view when the modal opens.
+     * 弹窗打开时挂载 React WebSocket 客户端列表视图。
+     */
     onOpen() {
         const { contentEl } = this;
         this.titleEl.setText($("ui.system.websocketClients"));
@@ -28,6 +42,10 @@ export class WSClientsModal extends Modal {
         );
     }
 
+    /**
+     * Unmounts the React root and clears modal contents on close.
+     * 弹窗关闭时卸载 React 根节点并清空内容。
+     */
     onClose() {
         this.containerEl.removeClass("fns-ws-clients-modal-container");
         if (this.root) {
@@ -38,6 +56,12 @@ export class WSClientsModal extends Modal {
     }
 }
 
+/**
+ * Renders the list of connected WebSocket clients with manual refresh support.
+ * 渲染已连接的 WebSocket 客户端列表并支持手动刷新。
+ * @param props Component props / 组件属性
+ * @returns Rendered WebSocket clients view / 渲染后的客户端列表视图
+ */
 const WSClientsView = ({ plugin }: { plugin: FastSync }) => {
     const [clients, setClients] = React.useState<WSClient[]>([]);
     const [isLoading, setIsLoading] = React.useState(true);

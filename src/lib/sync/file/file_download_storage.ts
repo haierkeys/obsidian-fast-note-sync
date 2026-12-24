@@ -4,14 +4,23 @@ import { FileDownloadSession } from "../../utils/types";
 import { SyncLogManager } from "../sync_log_manager";
 import type FastSync from "../../../main";
 
-/** 下载内存缓冲上限（20 MB，防止 OOM） / In-memory download buffer limit (20 MB) */
+/**
+ * In-memory download buffer limit (20 MB) to prevent OOM.
+ * 下载内存缓冲上限（20 MB，防止 OOM）。
+ */
 export const MAX_DOWNLOAD_BUFFER_BYTES = 20 * 1024 * 1024;
-/** 下载会话闲置超时阈值（120 秒） / Idle timeout for stalled download sessions (120 s) */
+/**
+ * Idle timeout for stalled download sessions (120 s).
+ * 下载会话闲置超时阈值（120 秒）。
+ */
 export const DOWNLOAD_SESSION_IDLE_MS = 120000;
 
 /**
- * 获取临时分片目录路径
  * Get the temp-chunks directory path (optionally scoped to a session ID).
+ * 获取临时分片目录路径（可选限定到指定会话 ID）。
+ * @param plugin Plugin instance / 插件实例
+ * @param sessionId Optional download session ID / 可选的下载会话 ID
+ * @returns Normalized temp-chunks directory path / 规范化后的临时分片目录路径
  */
 export const getTempChunksDir = (plugin: FastSync, sessionId?: string) => {
   const base = normalizePath(`${getPluginDir(plugin)}/temp-chunks`);
@@ -19,8 +28,10 @@ export const getTempChunksDir = (plugin: FastSync, sessionId?: string) => {
 };
 
 /**
- * 清理指定会话的临时目录
  * Remove the temporary chunk directory for a given session.
+ * 清理指定会话的临时目录。
+ * @param plugin Plugin instance / 插件实例
+ * @param sessionId Download session ID / 下载会话 ID
  */
 export const clearTempChunksDir = async (plugin: FastSync, sessionId: string) => {
   const path = getTempChunksDir(plugin, sessionId);
@@ -30,8 +41,9 @@ export const clearTempChunksDir = async (plugin: FastSync, sessionId: string) =>
 };
 
 /**
- * 清理所有残留的临时分片目录（失败时退回逐项删除，不中断初始化）
  * Clean all leftover temp-chunks directories (falling back to entry-by-entry removal on error).
+ * 清理所有残留的临时分片目录（失败时退回逐项删除，不中断初始化）。
+ * @param plugin Plugin instance / 插件实例
  */
 export const clearAllTempChunks = async (plugin: FastSync) => {
   const adapter = plugin.app.vault.adapter;
@@ -75,7 +87,8 @@ export const clearAllTempChunks = async (plugin: FastSync) => {
     dumpError(`Failed to clean temp chunks: ${path}`, e);
   }
 
-  // 确保基础目录在清理后立即存在 (Ensure base dir exists immediately after cleanup)
+  // Ensure base dir exists immediately after cleanup
+  // 确保基础目录在清理后立即存在
   try {
     if (!(await adapter.exists(path))) {
       await adapter.mkdir(path);
@@ -86,36 +99,53 @@ export const clearAllTempChunks = async (plugin: FastSync) => {
 };
 
 /**
- * 格式化下载错误为字符串
  * Format an unknown download error into a readable string.
+ * 格式化下载错误为字符串。
+ * @param e Unknown error value / 未知错误值
+ * @returns Readable error message / 可读的错误消息字符串
  */
 export const formatDownloadError = (e: unknown): string => {
   return e instanceof Error ? e.message : String(e);
 };
 
 /**
- * 下载存储与会话状态管理：负责内存缓冲计量、磁盘分片降级、会话清理、
- * 停滞会话看门狗与大文件跳过通知去重。
- *
  * Manages download chunk storage, memory buffer accounting, fallback-to-memory,
  * session cleanup/failure, stalled-download watchdog, and large-file notice deduplication.
+ * 下载存储与会话状态管理：负责内存缓冲计量、磁盘分片降级、会话清理、
+ * 停滞会话看门狗与大文件跳过通知去重。
  */
 export class FileDownloadStorage {
   private currentDownloadBufferBytes = 0;
   private lastDownloadSweepAt = 0;
   private readonly sessionLargeFileNotified = new Set<string>();
 
-  /** 当前内存下载缓冲占用字节数 / Current in-memory download buffer bytes */
+  /**
+   * Current in-memory download buffer bytes.
+   * 当前内存下载缓冲占用字节数。
+   * @returns Bytes currently held in memory download buffers / 当前内存下载缓冲占用的字节数
+   */
   getBufferBytes(): number {
     return this.currentDownloadBufferBytes;
   }
 
-  /** 是否应走内存分片下载 / Whether this download should buffer chunks in memory */
+  /**
+   * Whether this download should buffer chunks in memory.
+   * 是否应走内存分片下载。
+   * @param size Total file size in bytes / 文件总大小（字节）
+   * @returns True if memory buffering should be used / 若应使用内存缓冲则返回 true
+   */
   shouldUseMemoryDownload(size: number): boolean {
     return Platform.isMobile && size <= MAX_DOWNLOAD_BUFFER_BYTES;
   }
 
-  /** 为下载会话创建存储结构（内存 Map 或磁盘临时目录） / Create chunk storage metadata for a session */
+  /**
+   * Create chunk storage metadata for a session (memory map or disk temp dir).
+   * 为下载会话创建存储结构（内存 Map 或磁盘临时目录）。
+   * @param plugin Plugin instance / 插件实例
+   * @param sessionId Download session ID / 下载会话 ID
+   * @param size Total file size in bytes / 文件总大小（字节）
+   * @returns Initial chunk storage fields for the session / 会话的初始分片存储字段
+   */
   createDownloadStorage(
     plugin: FastSync,
     sessionId: string,
@@ -130,17 +160,32 @@ export class FileDownloadStorage {
     };
   }
 
-  /** 统计会话已下载的分片数 / Count downloaded chunks for a session */
+  /**
+   * Count downloaded chunks for a session.
+   * 统计会话已下载的分片数。
+   * @param session Download session / 下载会话
+   * @returns Number of downloaded chunks / 已下载的分片数量
+   */
   getCompletedDownloadChunks(session: FileDownloadSession): number {
     return session.tempDir ? session.downloadedChunks?.size || 0 : session.chunks?.size || 0;
   }
 
+  /**
+   * Calculate total bytes held in memory by a download session.
+   * 计算下载会话在内存中占用的总字节数。
+   * @param session Download session / 下载会话
+   * @returns Total buffered bytes in memory / 内存缓冲总字节数
+   */
   private getSessionMemoryBytes(session: FileDownloadSession): number {
     if (session.tempDir) return 0;
     return Array.from(session.chunks?.values() || []).reduce((sum, c) => sum + c.byteLength, 0);
   }
 
-  /** 释放会话占用的内存缓冲计数 / Release memory buffer accounting held by a session */
+  /**
+   * Release memory buffer accounting held by a session.
+   * 释放会话占用的内存缓冲计数。
+   * @param session Download session / 下载会话
+   */
   releaseSessionMemory(session: FileDownloadSession): void {
     const sessionSize = this.getSessionMemoryBytes(session);
     if (sessionSize > 0) {
@@ -148,7 +193,14 @@ export class FileDownloadStorage {
     }
   }
 
-  /** 写入单个内存分片并更新缓冲字节数 / Store one chunk in memory and update buffer accounting */
+  /**
+   * Store one chunk in memory and update buffer accounting.
+   * 写入单个内存分片并更新缓冲字节数。
+   * @param session Download session / 下载会话
+   * @param chunkIndex Zero-based chunk index / 从 0 开始的分片索引
+   * @param chunkData Raw chunk binary data / 分片二进制数据
+   * @returns True if this chunk was newly added, false if it replaced an existing chunk / 新增分片返回 true，覆盖已有分片返回 false
+   */
   storeMemoryChunk(session: FileDownloadSession, chunkIndex: number, chunkData: ArrayBuffer): boolean {
     if (!session.chunks) session.chunks = new Map<number, ArrayBuffer>();
     const existingChunk = session.chunks.get(chunkIndex);
@@ -164,7 +216,15 @@ export class FileDownloadStorage {
     return true;
   }
 
-  /** 临时目录写盘失败时回退到内存缓冲 / Fall back from disk temp chunks to memory buffer */
+  /**
+   * Fall back from disk temp chunks to memory buffer when temp writes fail.
+   * 临时目录写盘失败时回退到内存缓冲。
+   * @param plugin Plugin instance / 插件实例
+   * @param session Download session / 下载会话
+   * @param chunkIndex Index of the chunk currently being stored / 当前写入的分片索引
+   * @param chunkData Raw binary data of the current chunk / 当前分片的二进制数据
+   * @returns True if the current chunk was newly added / 当前分片为新增时返回 true
+   */
   async fallbackToMemory(
     plugin: FastSync,
     session: FileDownloadSession,
@@ -193,8 +253,12 @@ export class FileDownloadStorage {
   }
 
   /**
-   * 清理下载会话（释放内存、所有权、临时目录并归账完成/失败）
    * Clean up a download session (memory, ownership, temp dir, and task/page bookkeeping).
+   * 清理下载会话（释放内存、所有权、临时目录并归账完成/失败）。
+   * @param plugin Plugin instance / 插件实例
+   * @param session Download session to clean up / 待清理的下载会话
+   * @param releaseOwner Callback releasing the session's commit-guard ownership / 释放提交守卫所有权的回调
+   * @param failed Whether to increment the failed task counter / 是否计入失败任务计数
    */
   async cleanupSession(
     plugin: FastSync,
@@ -205,8 +269,8 @@ export class FileDownloadStorage {
     this.releaseSessionMemory(session);
     releaseOwner(session);
     plugin.fileDownloadSessions.delete(session.sessionId);
-    // 清理临时目录失败不能中断记账：否则会话已移除，但失败计数、页完成与名额释放都会丢失
     // A temp-dir cleanup failure must not abort bookkeeping; otherwise failure/page/slot accounting is lost
+    // 清理临时目录失败不能中断记账：否则会话已移除，但失败计数、页完成与名额释放都会丢失
     if (session.tempDir) {
       try {
         await clearTempChunksDir(plugin, session.sessionId);
@@ -219,8 +283,13 @@ export class FileDownloadStorage {
   }
 
   /**
-   * 标记下载会话失败并执行清理与槽位释放
    * Fail a download session, record error logs/notice, clean up, and optionally release its slot.
+   * 标记下载会话失败并执行清理与槽位释放。
+   * @param plugin Plugin instance / 插件实例
+   * @param session Download session to fail / 待标记失败的下载会话
+   * @param message Error message describing the failure / 描述失败原因的错误信息
+   * @param releaseOwner Callback releasing the session's commit-guard ownership / 释放提交守卫所有权的回调
+   * @param releaseSlot Whether to release the concurrency limiter slot / 是否释放并发限流槽位
    */
   async failSession(
     plugin: FastSync,
@@ -248,8 +317,13 @@ export class FileDownloadStorage {
   }
 
   /**
-   * 下载会话看门狗：超过闲置期仍无响应/分片的会话按失败处理，释放名额并归账所属页
    * Download watchdog: fail sessions idle past the limit so slots and pages are released.
+   * 下载会话看门狗：超过闲置期仍无响应/分片的会话按失败处理，释放名额并归账所属页。
+   * @param plugin Plugin instance / 插件实例
+   * @param releaseOwner Callback releasing each failed session's commit-guard ownership / 释放失败会话所有权的回调
+   * @param idleMs Idle timeout threshold in milliseconds / 闲置超时阈值（毫秒）
+   * @param now Current timestamp in milliseconds / 当前时间戳（毫秒）
+   * @returns Number of stalled sessions failed / 本次清理的停滞会话数量
    */
   async sweepStalledSessions(
     plugin: FastSync,
@@ -266,14 +340,14 @@ export class FileDownloadStorage {
       }
     }
     for (const [key, session] of stalled) {
-      // 异步清理前一个超时会话期间，当前会话可能已收齐分片进入落盘或被替换，须二次确认
       // Re-verify before failing: the session may have entered completion or been replaced while awaiting an earlier cleanup
+      // 异步清理前一个超时会话期间，当前会话可能已收齐分片进入落盘或被替换，须二次确认
       if (plugin.fileDownloadSessions.get(key) !== session || session.isCompleting) {
         continue;
       }
       plugin.fileDownloadSessions.delete(key);
-      // 临时会话 sessionId 为空：用其自身临时目录名清理，绝不能以空 id 删除整个 temp-chunks 目录
       // Temp sessions have an empty sessionId: clean up by their own temp dir name, never the whole temp-chunks base
+      // 临时会话 sessionId 为空：用其自身临时目录名清理，绝不能以空 id 删除整个 temp-chunks 目录
       const sessionId = session.sessionId || session.tempDir?.split("/").pop() || key;
       await this.failSession(
         plugin,
@@ -286,8 +360,9 @@ export class FileDownloadStorage {
   }
 
   /**
-   * 手动取消同步时清理所有在途下载会话（释放内存与临时分片目录，不计入失败统计）
    * Clear all in-flight download sessions on manual cancel without counting failures.
+   * 手动取消同步时清理所有在途下载会话（释放内存与临时分片目录，不计入失败统计）。
+   * @param plugin Plugin instance / 插件实例
    */
   cancelAllSessions(plugin: FastSync): void {
     if (!plugin.fileDownloadSessions || plugin.fileDownloadSessions.size === 0) return;
@@ -304,8 +379,12 @@ export class FileDownloadStorage {
   }
 
   /**
-   * 大文件跳过同步的通知去重：同一 (path, size) 组合本会话或历史设置中已提示过则只 dump，不再弹 toast
    * Dedup notice for large-file-skip across this session and persisted settings history.
+   * 大文件跳过同步的通知去重：同一 (path, size) 组合本会话或历史设置中已提示过则只 dump，不再弹 toast。
+   * @param plugin Plugin instance / 插件实例
+   * @param path Skipped file path / 被跳过的文件路径
+   * @param size Skipped file size in bytes / 被跳过的文件大小（字节）
+   * @param message Notice message to display / 要显示的提示消息
    */
   notifyLargeFileSkipped(plugin: FastSync, path: string, size: number, message: string): void {
     const key = `${path}|${size}`;
@@ -316,6 +395,7 @@ export class FileDownloadStorage {
     }
     showSyncNotice(message, 5000);
     this.sessionLargeFileNotified.add(key);
+    // Reassign instead of push: settings may share the same array reference as a shallow copy of DEFAULT_SETTINGS
     // 重新赋值而非 push：settings 可能与 DEFAULT_SETTINGS 浅拷贝共享同一数组引用，原地 push 会污染默认值
     const next = [...shown, key];
     if (next.length > 200) next.shift();
