@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
-import ts from 'typescript';
+import { createTsLoader } from './helpers/load_ts.mjs';
 
 const noop = () => {};
 class TFile {
@@ -29,27 +27,14 @@ class MockNotice {
 }
 
 function loadModule(filePath, requireStub, globals = {}) {
-  const module = { exports: {} };
-  const code = ts.transpileModule(fs.readFileSync(filePath, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
-  }).outputText;
-  vm.runInNewContext(code, {
-    module,
-    exports: module.exports,
-    console,
-    Error,
-    Map,
-    Set,
-    WeakMap,
-    ArrayBuffer,
-    Uint8Array,
-    Date,
-    JSON,
-    window: { setTimeout: fn => { fn(); return 1; }, clearTimeout: noop },
-    ...globals,
-    require: requireStub,
-  });
-  return module.exports;
+  return createTsLoader({
+    fallbackEmpty: true,
+    globals: {
+      window: { setTimeout: fn => { fn(); return 1; }, clearTimeout: noop },
+      ...globals,
+    },
+    mocks: id => requireStub(id),
+  }).load(filePath);
 }
 
 const logManagerStub = {
@@ -121,9 +106,9 @@ const operatorRequire = id => {
   if (id.includes('helpers')) return operatorHelpers;
   if (id.includes('sync_log_manager')) return logManagerStub;
   if (id.includes('remote_path_guard')) return { blockAliasedRemoteMutation: () => false };
-  if (id.includes('remote_delete_guard')) return { firstKeepWithoutBaseline: () => true };
   if (id.includes('i18n')) return { $: k => k };
-  return {};
+  if (id.includes('file_cloud_preview') || id.includes('http_api_service')) return {};
+  return undefined;
 };
 
 const noteOps = loadModule('src/lib/sync/operator_note.ts', operatorRequire);

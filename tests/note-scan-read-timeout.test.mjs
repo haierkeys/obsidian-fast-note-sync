@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 
-const source = ts.createSourceFile('operator.ts', fs.readFileSync('src/lib/sync/operator.ts', 'utf8'), ts.ScriptTarget.Latest, true);
+const source = ts.createSourceFile('vault_scanner.ts', fs.readFileSync('src/lib/sync/vault_scanner.ts', 'utf8'), ts.ScriptTarget.Latest, true);
 let expression;
 function visit(node) {
   if (ts.isCallExpression(node) && node.expression.getText(source) === 'Promise.race'

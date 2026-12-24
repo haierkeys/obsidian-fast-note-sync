@@ -1,22 +1,23 @@
 // A file the user creates while the parent folder of a new download is being created must win,
 // and the in-progress marker must not stay behind: next to a local file it would make recovery
 // download over that file. Runs the real handler against an in-memory vault.
-const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path'),assert=require('node:assert/strict');
-const ts=require('typescript');
-const root=path.join(__dirname,'..');
-const source=fs.readFileSync(path.join(root,'src/lib/sync/operator_file.ts'),'utf8')+'\nexport {handleFileChunkDownloadComplete as testComplete, captureDownloadGuard as testCapture};\n';
-const transpiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
+const assert=require('node:assert/strict');
+const { loadTsModule }=require('./helpers/load_ts.cjs');
 const noop=()=>{};
 class TFile{constructor(p,bytes){this.path=p;this.bytes=bytes;this.stat={size:bytes.length,ctime:1,mtime:100};}}
-const m={exports:{}};
 const helpers={dump:noop,dumpError:noop,isLargeBinarySyncRisk:()=>false,isPathExcluded:()=>false,checkAndNotifyCaseConflict:()=>false,notifySyncFailureOnce:noop,hashArrayBuffer:async()=>'h',getPluginDir:()=>'.plugin',logMemorySnapshot:noop};
-vm.runInNewContext(transpiled,{module:m,exports:m.exports,console,Uint8Array,ArrayBuffer,Map,Set,Date,JSON,window:{setTimeout:()=>1,clearTimeout:noop},require:id=>{
- if(id==='obsidian')return{TFile,normalizePath:p=>p,Platform:{isMobile:false}};
- if(id==='../utils/helpers')return helpers;
- if(id.includes('sync_log_manager'))return{SyncLogManager:{getInstance:()=>({addLog:noop,addOrUpdateLog:noop})}};
- if(id.includes('remote_path_guard'))return{blockAliasedRemoteMutation:()=>false};
- return {};
-}});
+const m={exports:loadTsModule('src/lib/sync/operator_file.ts',{
+ fallbackEmpty:true,
+ globals:{window:{setTimeout:()=>1,clearTimeout:noop}},
+ mocks:id=>{
+  if(id==='obsidian')return{TFile,normalizePath:p=>p,Platform:{isMobile:false}};
+  if(id.includes('utils/helpers'))return helpers;
+  if(id.includes('sync_log_manager'))return{SyncLogManager:{getInstance:()=>({addLog:noop,addOrUpdateLog:noop})}};
+  if(id.includes('remote_path_guard'))return{blockAliasedRemoteMutation:()=>false};
+  if(id.includes('file_cloud_preview')||id.includes('http_api_service'))return{};
+  return undefined;
+ }
+},{appendSource:'export {handleFileChunkDownloadComplete as testComplete, captureDownloadGuard as testCapture};'})};
 const target='dir/new.bin';
 async function scenario(localCreate){
  const files=new Map(),folders=new Set(),stored=new Map(),writes=[];

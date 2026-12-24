@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import vm from "node:vm";
-import ts from "typescript";
+import { createTsLoader } from "./helpers/load_ts.mjs";
 
 // #205 scan-path empty-note probe: a zero-byte note that was never synced has no trusted
 // baseline; listing it straight away as a regular new note would either overwrite the server
@@ -15,7 +12,6 @@ import ts from "typescript";
 // 进清单会覆盖服务端已有内容（若服务端已有当日日记），或以 baseHashMissing 上报导致
 // 服务端的已有内容永远不会下载。扫描必须先与实时路径一致地用 NoteRePush 探测服务端；
 // 只读 / 仅手动模式、非空笔记以及已有基线的有意清空保持原行为。
-const root = path.resolve(import.meta.dirname, "..");
 const noop = () => undefined;
 
 class TFile {
@@ -28,24 +24,14 @@ class TFile {
 class TFolder {}
 
 const transpileAndRun = (relPath, customRequire) => {
-  const absPath = path.join(root, relPath);
-  const module = { exports: {} };
-  const code = ts.transpileModule(fs.readFileSync(absPath, "utf8"), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-  }).outputText;
-  vm.runInNewContext(code, {
-    module,
-    exports: module.exports,
-    console,
-    Map,
-    Set,
-    Promise,
-    Proxy,
-    sleep: async () => {},
-    window: { setTimeout: () => 1, clearTimeout: noop, setInterval: () => 1, clearInterval: noop },
-    require: customRequire,
-  });
-  return module.exports;
+  return createTsLoader({
+    fallbackEmpty: true,
+    globals: {
+      sleep: async () => {},
+      window: { setTimeout: () => 1, clearTimeout: noop, setInterval: () => 1, clearInterval: noop },
+    },
+    mocks: (id) => customRequire(id),
+  }).load(relPath);
 };
 
 const { SyncState } = transpileAndRun("src/lib/sync/sync_state.ts", () => ({}));
@@ -70,6 +56,7 @@ const op = transpileAndRun("src/lib/sync/operator.ts", (id) => {
       describeBinarySyncLimit: () => "",
       formatFileSize: (n) => String(n),
       yieldToMain: async () => {},
+      sleep: async () => {},
       getPluginDir: () => ".obsidian/plugins/fast-note-sync",
     };
   }
@@ -115,6 +102,18 @@ const op = transpileAndRun("src/lib/sync/operator.ts", (id) => {
       receiveFolderSyncEnd: noop,
     };
   }
+  if (id === "./empty_note_probe") {
+    return {
+      EmptyNoteProbe: class {},
+      probeEmptyNoteInsteadOfUpload: (plugin, p, content, baseHash) => {
+        probes.push({ path: p, content, baseHash });
+        return true;
+      },
+    };
+  }
+  if (id === "./conflict_manager") {
+    return { pruneStaleConflictBackups: async () => {} };
+  }
   if (id === "./operator_note") {
     return {
       receiveNoteSyncModify: noop,
@@ -126,10 +125,6 @@ const op = transpileAndRun("src/lib/sync/operator.ts", (id) => {
       receiveNoteModifyAck: noop,
       receiveNoteRenameAck: noop,
       receiveNoteDeleteAck: noop,
-      probeEmptyNoteInsteadOfUpload: (plugin, p, content, baseHash) => {
-        probes.push({ path: p, content, baseHash });
-        return true;
-      },
     };
   }
   if (id === "../storage/file_cloud_preview") {
@@ -144,7 +139,7 @@ const op = transpileAndRun("src/lib/sync/operator.ts", (id) => {
   if (id === "./sync_progress_tracker") return {};
   if (id === "../../main") return {};
   if (id === "../utils/types") return {};
-  return {};
+  return undefined;
 });
 
 const tasks = () => ({ needUpload: 0, needModify: 0, needSyncMtime: 0, needDelete: 0, completed: 0, failed: 0 });

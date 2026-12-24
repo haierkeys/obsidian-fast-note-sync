@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import vm from "node:vm";
-import ts from "typescript";
+import { createTsLoader } from "./helpers/load_ts.mjs";
 
 // #276: a path in conflictedPaths must not upload (local edits or server NeedPush) until the user
 // resolves it, and its base/remote backups survive the start-of-sync cleanup.
@@ -19,21 +18,20 @@ const helpers = new Proxy({
   generateUUID: () => "ctx",
 }, { get: (target, name) => target[name] ?? (() => undefined) });
 function load(name, extra = {}) {
-  const source = fs.readFileSync(path.join(root, `src/lib/sync/${name}.ts`), "utf8");
-  const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
-  const module = { exports: {} };
-  vm.runInNewContext(code, {
-    module, exports: module.exports, console, window: { setTimeout: () => 1, clearTimeout() {} },
-    require(id) {
+  const loader = createTsLoader({
+    fallbackEmpty: true,
+    globals: { window: { setTimeout: () => 1, clearTimeout() {} } },
+    mocks: (id) => {
+      if (id in extra) return extra[id];
       if (id === "obsidian") return { TFile, TFolder: class {}, normalizePath: p => p, Platform: { isMobile: false } };
-      if (id === "../utils/helpers") return helpers;
+      if (id.includes("utils/helpers")) return helpers;
       if (id.includes("sync_log_manager")) return { SyncLogManager: { getInstance: () => ({ addLog: (...a) => logs.push(a), addOrUpdateLog() {} }) } };
       if (id.includes("i18n")) return { $: k => k };
-      if (id in extra) return extra[id];
-      return {};
+      if (id.includes("operator_file") || id.includes("operator_config") || id.includes("operator_folder") || id.includes("file_cloud_preview") || id.includes("confirm-modal") || id.includes("sync_progress_tracker")) return {};
+      return undefined;
     },
   });
-  return module.exports;
+  return loader.load(`src/lib/sync/${name}.ts`);
 }
 const note = load("operator_note");
 

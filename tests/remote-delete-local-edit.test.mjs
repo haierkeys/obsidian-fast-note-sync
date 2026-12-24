@@ -1,14 +1,10 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import vm from "node:vm";
-import ts from "typescript";
+import { createTsLoader } from "./helpers/load_ts.mjs";
 
 // #277: a remote delete must not discard unsynced local edits. The note/file is kept and uploaded
 // again; a clean copy or a read-only device still deletes. A copy without a baseline was never
 // confirmed by the server and is kept too (haierkeys/fast-note-sync-service#514 #391, see
 // remote-delete-no-baseline.test.mjs).
-const root = path.resolve(import.meta.dirname, "..");
 class TFile { constructor(p) { this.path = p; this.stat = { size: 1, mtime: 9, ctime: 1 }; } }
 const logs = [];
 const helpers = new Proxy({
@@ -20,25 +16,19 @@ const helpers = new Proxy({
   hashFileAsync: async () => "edited",
   vaultDelete: (vault, f) => vault.delete(f),
 }, { get: (target, name) => target[name] ?? (() => undefined) });
-function load(name) {
-  const source = fs.readFileSync(path.join(root, `src/lib/sync/${name}.ts`), "utf8");
-  const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
-  const module = { exports: {} };
-  vm.runInNewContext(code, {
-    module, exports: module.exports, console, Map, Set,
-    window: { setTimeout: () => 1, clearTimeout() {} },
-    require(id) {
-      if (id === "obsidian") return { TFile, normalizePath: p => p, Platform: { isMobile: false } };
-      if (id === "../utils/helpers") return helpers;
-      if (id === "./remote_path_guard") return { blockAliasedRemoteMutation: () => false };
-      if (id === "./remote_delete_guard") return { firstKeepWithoutBaseline: () => true };
-      if (id === "./sync_log_manager") return { SyncLogManager: { getInstance: () => ({ addLog: (...a) => logs.push(a) }) } };
-      return {};
-    },
-  });
-  return module.exports;
-}
-const ops = { note: load("operator_note"), file: load("operator_file") };
+const loader = createTsLoader({
+  fallbackEmpty: true,
+  globals: { window: { setTimeout: () => 1, clearTimeout() {} } },
+  mocks: (id) => {
+    if (id === "obsidian") return { TFile, normalizePath: p => p, Platform: { isMobile: false } };
+    if (id.includes("utils/helpers")) return helpers;
+    if (id.includes("remote_path_guard")) return { blockAliasedRemoteMutation: () => false };
+    if (id.includes("sync_log_manager")) return { SyncLogManager: { getInstance: () => ({ addLog: (...a) => logs.push(a) }) } };
+    if (id.includes("file_cloud_preview") || id.includes("http_api_service")) return {};
+    return undefined;
+  },
+});
+const ops = { note: loader.load("src/lib/sync/operator_note.ts"), file: loader.load("src/lib/sync/operator_file.ts") };
 
 async function run(kind, { pending = false, content = "synced", base = "synced", readonly = false }) {
   const p = kind === "note" ? "a.md" : "a.png";

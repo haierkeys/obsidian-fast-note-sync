@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
-import ts from 'typescript';
+import { createTsLoader } from './helpers/load_ts.mjs';
 
 const noop = () => {};
 class TFile { constructor(path) { this.path = path; this.stat = { mtime: 1, ctime: 1, size: 1 }; } }
@@ -12,22 +10,19 @@ const helpers = { dump: noop, dumpError: noop, isPathExcluded: () => false,
   checkAndNotifyCaseConflict: () => false, notifySyncFailureOnce: noop, isLargeBinarySyncRisk: () => false };
 let permanentCalls = 0;
 const forbidden = () => { permanentCalls++; throw new Error('unexpected deletion API called'); };
-function load(file) {
-  const module = { exports: {} };
-  const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
-  }).outputText;
-  vm.runInNewContext(code, { module, exports: module.exports, console,
-    window: { setTimeout: fn => { fn(); return 1; } },
-    require: id => id === 'obsidian' ? { TFile, TFolder, normalizePath: x => x.replace(/\\/g, '/') }
-      : id.includes('helpers_obsidian_bypass') ? { ...helpers, vaultDelete: forbidden, adapterRemove: (adapter, p) => adapter.remove(p) }
-      : id.includes('helpers') ? { ...helpers, vaultDelete: forbidden, adapterRemove: (adapter, p) => adapter.remove(p) }
-      : id.includes('remote_path_guard') ? { blockAliasedRemoteMutation: () => false }
-      : id.includes('remote_delete_guard') ? { firstKeepWithoutBaseline: () => true }
-      : id.includes('sync_log_manager') ? { SyncLogManager: { getInstance: () => ({ addLog: noop }) } }
-      : {} });
-  return module.exports;
-}
+const makeLoader = () => createTsLoader({
+  fallbackEmpty: true,
+  globals: { window: { setTimeout: fn => { fn(); return 1; }, clearTimeout: noop } },
+  mocks: id => id === 'obsidian' ? { TFile, TFolder, normalizePath: x => x.replace(/\\/g, '/') }
+    : id.includes('helpers_obsidian_bypass') ? { ...helpers, vaultDelete: forbidden, adapterRemove: (adapter, p) => adapter.remove(p) }
+    : id.includes('utils/helpers') ? { ...helpers, vaultDelete: forbidden, adapterRemove: (adapter, p) => adapter.remove(p) }
+    : id.includes('remote_path_guard') ? { blockAliasedRemoteMutation: () => false }
+    : id.includes('sync_log_manager') ? { SyncLogManager: { getInstance: () => ({ addLog: noop }) } }
+    : (id.includes('file_cloud_preview') || id.includes('http_api_service')) ? {}
+    : id.includes('i18n/lang') ? { $: k => k }
+    : undefined,
+});
+const load = (p) => makeLoader().load(p);
 const note = load('src/lib/sync/operator_note.ts');
 const file = load('src/lib/sync/operator_file.ts');
 const folder = load('src/lib/sync/operator_folder.ts');

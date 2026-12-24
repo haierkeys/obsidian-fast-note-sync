@@ -115,7 +115,7 @@ const websocketRequireStub = (id) => {
         startupFullSync: () => { calls.startupFullSync++; },
         settleAllBatchSendSessionsOnClose: noop,
       };
-    case "./operator_note":
+    case "./empty_note_probe":
       return {
         clearEmptyNoteProbes: (plugin) => {
           calls.clear.push(plugin);
@@ -127,6 +127,19 @@ const websocketRequireStub = (id) => {
         },
         isEmptyNoteProbePending: (_plugin, p) => pendingProbePaths.has(p),
       };
+    case "./sync_runtime":
+      return {
+        getSyncRuntime: (plugin) => ({
+          onDisconnect: () => {
+            calls.clear.push(plugin);
+            pendingProbePaths.clear();
+          },
+        }),
+      };
+    case "./conflict_manager":
+      return { safeWriteConflictBackups: noop, markConflictPath: noop };
+    case "./operator_note":
+      return {};
     case "./sync_log_manager":
       return {
         SyncLogManager: {

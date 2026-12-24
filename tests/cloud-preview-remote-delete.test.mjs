@@ -2,27 +2,23 @@
 // Cloud preview only suppresses downloads: server deletions and mtime updates still apply to
 // attachments that exist locally.
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
-import ts from 'typescript';
+import { loadTsModule } from './helpers/load_ts.mjs';
 
 const noop = () => {};
 class TFile { constructor(path) { this.path = path; this.stat = { size: 1, mtime: 1 }; } }
-const code = ts.transpileModule(fs.readFileSync('src/lib/sync/operator_file.ts', 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
-}).outputText;
-const module = { exports: {} };
-vm.runInNewContext(code, { module, exports: module.exports, console,
-  window: { setTimeout: fn => { fn(); return 1; } },
-  require: id => id === 'obsidian' ? { TFile, normalizePath: p => p, Platform: { isMobile: false } }
+const ops = loadTsModule('src/lib/sync/operator_file.ts', {
+  fallbackEmpty: true,
+  globals: { window: { setTimeout: fn => { fn(); return 1; }, clearTimeout: noop } },
+  mocks: id => id === 'obsidian' ? { TFile, normalizePath: p => p, Platform: { isMobile: false } }
     : id.includes('file_cloud_preview') ? { FileCloudPreview: { isRestrictedType: ext => ext === '.png' } }
     : id.includes('remote_path_guard') ? { blockAliasedRemoteMutation: () => false }
-    : id.includes('helpers') ? new Proxy({ isPathExcluded: () => false, isLargeBinarySyncRisk: () => false,
+    : id.includes('utils/helpers') ? new Proxy({ isPathExcluded: () => false, isLargeBinarySyncRisk: () => false,
         checkAndNotifyCaseConflict: () => false, getPluginDir: () => 'plugin',
         vaultDelete: (vault, f) => vault.delete(f) }, { get: (t, k) => t[k] ?? noop })
     : id.includes('sync_log_manager') ? { SyncLogManager: { getInstance: () => ({ addLog: noop }) } }
-    : {} });
-const ops = module.exports;
+    : id.includes('http_api_service') ? {}
+    : undefined,
+});
 
 function fixture(restricted) {
   const file = new TFile('image.png');

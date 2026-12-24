@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import vm from "node:vm";
-import ts from "typescript";
+import { createTsLoader } from "./helpers/load_ts.mjs";
 
 // haierkeys/fast-note-sync-service#514 #391: a local file without a sync baseline has never been
 // confirmed by the server (created offline, written by an external tool). The server sends a
@@ -10,7 +7,6 @@ import ts from "typescript";
 // on that path, and SyncEnd (which clears the pending-upload maps) arrives before the paged
 // details. The delete must not trash such a file: it is kept and uploaded again, once per
 // connection, so the exchange with the server always terminates.
-const root = path.resolve(import.meta.dirname, "..");
 class TFile { constructor(p, stat) { this.path = p; this.stat = stat; } }
 const logs = [];
 const noop = () => undefined;
@@ -24,33 +20,24 @@ const helpers = new Proxy({
   getSafeCtime: stat => stat.ctime,
   vaultDelete: async (vault, f) => vault.delete(f),
 }, { get: (target, name) => target[name] ?? noop });
-function load(name, modules = {}) {
-  const source = fs.readFileSync(path.join(root, `src/lib/sync/${name}.ts`), "utf8");
-  const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
-  const module = { exports: {} };
-  vm.runInNewContext(code, {
-    module, exports: module.exports, console, Map, Set, WeakMap, WebSocket: { OPEN: 1 },
-    window: { setTimeout: () => 1, clearTimeout: noop, clearInterval: noop },
-    require(id) {
-      if (id in modules) return modules[id];
-      if (id === "obsidian") return { TFile, TFolder: class {}, normalizePath: p => p, Platform: { isMobile: false } };
-      if (id === "../utils/helpers") return helpers;
-      if (id === "./remote_path_guard") return { blockAliasedRemoteMutation: () => false };
-      if (id === "./sync_log_manager") return { SyncLogManager: { getInstance: () => ({ addLog: (...a) => logs.push(a), addOrUpdateLog: noop }) } };
-      if (id === "../../i18n/lang") return { $: key => key };
-      return {};
-    },
-  });
-  return module.exports;
-}
-const guard = { "./remote_delete_guard": load("remote_delete_guard") };
-const note = load("operator_note", guard);
-const file = load("operator_file", guard);
-// The real SyncEnd wrapper, to reproduce "pending is cleared before the delete detail arrives"
-const { receiveOperators } = load("operator", {
-  "./operator_note": note, "./operator_file": file,
-  "./websocket_action": new Proxy({}, { get: (_, key) => key }),
+const loader = createTsLoader({
+  fallbackEmpty: true,
+  globals: { WebSocket: { OPEN: 1 }, window: { setTimeout: () => 1, clearTimeout: noop, clearInterval: noop } },
+  mocks: (id) => {
+    if (id === "obsidian") return { TFile, TFolder: class {}, normalizePath: p => p, Platform: { isMobile: false } };
+    if (id.includes("utils/helpers")) return helpers;
+    if (id.includes("remote_path_guard")) return { blockAliasedRemoteMutation: () => false };
+    if (id.includes("sync_log_manager")) return { SyncLogManager: { getInstance: () => ({ addLog: (...a) => logs.push(a), addOrUpdateLog: noop }) } };
+    if (id.includes("i18n/lang")) return { $: key => key };
+    if (id === "./websocket_action") return new Proxy({}, { get: (_, key) => key });
+    if (id.includes("file_cloud_preview") || id.includes("http_api_service") || id.includes("confirm-modal") || id.includes("operator_config") || id.includes("operator_folder")) return {};
+    return undefined;
+  },
 });
+const note = loader.load("src/lib/sync/operator_note.ts");
+const file = loader.load("src/lib/sync/operator_file.ts");
+// The real SyncEnd wrapper, to reproduce "pending is cleared before the delete detail arrives"
+const { receiveOperators } = loader.load("src/lib/sync/operator.ts");
 
 // Mirrors FileHashManager: setFileHash writes cache + baseline, setFileHashes only the cache
 function hashManager() {

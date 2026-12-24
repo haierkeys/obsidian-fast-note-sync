@@ -1,10 +1,12 @@
 import { moment, Platform, normalizePath } from "obsidian";
 
-import { invalidateFileDownloads, handleFileChunkDownload, BINARY_PREFIX_FILE_SYNC, clearUploadQueue, receiveFileUploadSessionNotFound } from "./operator_file";
-import { dump, addRandomParam, showSyncNotice, safeStringify, getPluginDir, hashContent } from "../utils/helpers";
+import { handleFileChunkDownload, BINARY_PREFIX_FILE_SYNC, receiveFileUploadSessionNotFound } from "./operator_file";
+import { dump, addRandomParam, showSyncNotice, safeStringify } from "../utils/helpers";
 import { enSendDTOToProtobuf, deReceivePacket } from "../../pb/protobuf_mapper";
-import { receiveOperators, startupSync, startupFullSync, settleAllBatchSendSessionsOnClose } from "./operator";
-import { clearEmptyNoteProbes, isEmptyNoteProbePending, releaseEmptyNoteProbe } from "./operator_note";
+import { receiveOperators, startupSync, startupFullSync } from "./operator";
+import { isEmptyNoteProbePending, releaseEmptyNoteProbe } from "./empty_note_probe";
+import { safeWriteConflictBackups, markConflictPath } from "./conflict_manager";
+import { getSyncRuntime } from "./sync_runtime";
 import { SyncLogManager } from "./sync_log_manager";
 import * as WSAction from "./websocket_action";
 import { WebSocketClient } from "./websocket_client";
@@ -179,17 +181,11 @@ export class WebSocketManager {
           // and sending a full round under a dead context.
           this.plugin.syncState.activeSyncContext = null;
         }
-        // Downloads requested on the closed connection may no longer commit.
-        invalidateFileDownloads(this.plugin);
         this.receivedFileDetails.clear();
-        clearUploadQueue();
-        // #205：断线后探测结论不会再到达，清空在途空白笔记探测与"已确认缺失"标记
-        // #205: no probe verdict can arrive after the drop; clear in-flight empty-note probes
-        clearEmptyNoteProbes(this.plugin);
+        // #205：断线后统一通过 SyncRuntime 触发各子模块清理（下载守卫、上传队列、空白笔记探测、批发送会话等）
+        // #205: trigger unified disconnect cleanup via SyncRuntime (guards, uploads, probes, batch sessions)
+        getSyncRuntime(this.plugin).onDisconnect();
         this.plugin.concurrencyLimiter.clear();
-        // 断线：清空所有在途上行批发送窗口会话的重传 timer（设计稿 §3.2 异常路径表）；
-        // W==0/旧路径下没有会话注册，no-op
-        settleAllBatchSendSessionsOnClose();
       },
       onMessage: (client, action, data) => {
         this.handleStructuredMessage(action, data);
@@ -673,28 +669,14 @@ export class WebSocketManager {
       );
 
       // 写入 Base 和 Remote 物理冲突文件到 conflict-notes (位于插件目录下，文件名附加路径哈希以防碰撞)
-      try {
-        const adapter = this.plugin.app.vault.adapter;
-        const conflictDir = `${getPluginDir(this.plugin)}/conflict-notes`;
-        if (!(await adapter.exists(conflictDir))) {
-          await adapter.mkdir(conflictDir);
-        }
+      await safeWriteConflictBackups(
+        this.plugin,
+        path,
+        { baseContent, remoteContent: serverContent },
+        "Failed to create conflict-notes backup files:",
+      );
 
-        const safeName = path.replace(/\.md$/, "").replace(/[/\\]/g, "_");
-        const pathHash = hashContent(path);
-        const baseBackupPath = `${conflictDir}/${safeName}_${pathHash}.base.md`;
-        const remoteBackupPath = `${conflictDir}/${safeName}_${pathHash}.remote.md`;
-
-        await adapter.write(baseBackupPath, baseContent);
-        await adapter.write(remoteBackupPath, serverContent);
-      } catch (e) {
-        dump("Failed to create conflict-notes backup files:", e);
-      }
-
-      this.plugin.syncState.conflictedPaths.add(path);
-      this.plugin.syncState.newConflictedPathsThisRound.add(path);
-      this.plugin.localStorageManager.setConflictedPaths(this.plugin.syncState.conflictedPaths);
-      this.plugin.statusBarManager.updateConflictBadge();
+      markConflictPath(this.plugin, path);
     } else {
       if (typeof path === "string") {
         dump("Conflict detected:", { code: data.code, Path: path, message: data.message });

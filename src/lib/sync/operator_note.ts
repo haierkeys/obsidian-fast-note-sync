@@ -1,166 +1,28 @@
 import { blockAliasedRemoteMutation } from "./remote_path_guard";
-import { firstKeepWithoutBaseline } from "./remote_delete_guard";
+import { decideRemoteDeleteAction } from "./remote_delete_guard";
+import { safeWriteConflictBackups, markConflictPath } from "./conflict_manager";
+import {
+  probeEmptyNoteInsteadOfUpload,
+  consumeEmptyNoteProbe,
+  isEmptyNoteProbePending,
+  markEmptyNoteConfirmedAbsent,
+  releaseEmptyNoteProbe,
+  clearEmptyNoteProbes,
+} from "./empty_note_probe";
 import { TFile, TAbstractFile, normalizePath } from "obsidian";
 
 import { ReceiveMessage, ReceiveMtimeMessage, ReceivePathMessage, SyncEndData } from "../utils/types";
-import { hashContent, hashContentAsync, dump, dumpError, isPathExcluded, getSafeCtime, checkAndNotifyCaseConflict, notifySyncFailureOnce, getPluginDir } from "../utils/helpers";
+import { hashContent, hashContentAsync, dump, dumpError, isPathExcluded, getSafeCtime, checkAndNotifyCaseConflict, notifySyncFailureOnce } from "../utils/helpers";
 import { SyncLogManager } from "./sync_log_manager";
 import type FastSync from "../../main";
 
-// #205：正在通过 NoteRePush 探测服务端是否已有该笔记的路径 → 本次查询的登记对象
-// （挂在 plugin 实例上，每个插件实例独立）。登记超过 EMPTY_NOTE_PROBE_TTL_MS、或消息
-// 没有真正发出时允许重新查询；断线重连后由 websocket_manager onClose 统一清空，探测
-// 随下一轮事件重发。
-// #205: path -> registration of the in-flight NoteRePush probe for whether the server
-// already has the note (per plugin instance). A registration older than
-// EMPTY_NOTE_PROBE_TTL_MS, or a send that never actually left, allows a fresh probe.
-// Cleared on disconnect by websocket_manager onClose.
-const emptyNoteProbing = new WeakMap<FastSync, Map<string, EmptyNoteProbeEntry>>();
-
-/** 在途探测的登记对象 / In-flight probe registration */
-interface EmptyNoteProbeEntry {
-  /** 本次查询的登记时间（毫秒） / When this probe was registered (ms) */
-  startedAt: number;
-}
-
-/**
- * 在途探测的有效期：查询发出后超过该时长仍没有结论（回复丢失、服务端回普通错误等），
- * 允许同一路径重新查询，避免一篇笔记在同一连接内永久卡在“探测在途”。
- * Probe TTL: once a query has been outstanding this long without a verdict (lost reply,
- * plain server error), the same path may be probed again instead of being stuck
- * "in flight" forever within one connection.
- */
-const EMPTY_NOTE_PROBE_TTL_MS = 60_000;
-
-// #205：探测结论为“服务端没有该笔记”的路径集合。下一次 noteModify 检查到本标记时跳过
-// 拦截直接上传，打断“探测 → NoteSyncDelete → 重传 → 再探测”的循环；上传发起后标记即
-// 清除（一次性），Ack 后 hashManager 建立基线，后续编辑走正常路径。
-// #205: paths whose probe verdict was "server doesn't have this note". The next
-// noteModify skips the interception and uploads directly, breaking the probe ->
-// NoteSyncDelete -> re-upload -> probe loop; the mark is one-shot (cleared once the
-// upload is issued), and after the Ack the hashManager baseline makes later edits normal.
-const emptyNoteConfirmedAbsent = new WeakMap<FastSync, Set<string>>();
-
-function emptyNoteProbeSet(plugin: FastSync): Map<string, EmptyNoteProbeEntry> {
-  let map = emptyNoteProbing.get(plugin);
-  if (!map) {
-    map = new Map<string, EmptyNoteProbeEntry>();
-    emptyNoteProbing.set(plugin, map);
-  }
-  return map;
-}
-
-function emptyNoteConfirmedAbsentSet(plugin: FastSync): Set<string> {
-  let set = emptyNoteConfirmedAbsent.get(plugin);
-  if (!set) {
-    set = new Set<string>();
-    emptyNoteConfirmedAbsent.set(plugin, set);
-  }
-  return set;
-}
-
-function emptyNoteProbeKey(path: string): string {
-  return normalizePath(path);
-}
-
-/**
- * #205：本地空白笔记（如 Obsidian 自动创建的当日日记）在从未同步过（无同步基线）时，
- * 直接上传会覆盖服务端已有内容。满足三条件（内容为空 / 无基线 / 非冲突路径）时拦截上传，
- * 改发 NoteRePush 探测：服务端有 → 回 NoteSyncModify 覆盖本地空文件；没有 → 回
- * NoteSyncDelete，由 receiveNoteSyncDelete 识别在途探测后保留并重传空文件完成新建。
- * 服务端证据：ws_note.go NoteRePush（存在且非删除回 NoteSyncModify，否则回 NoteSyncDelete）。
- * 在途登记超过 EMPTY_NOTE_PROBE_TTL_MS 未获结论、或消息没有真正发出时，允许再次查询。
- * 返回 true 表示已拦截（调用方不再上传）。
- *
- * #205: uploading a never-synced empty local note (e.g. Obsidian's auto-created daily
- * note) would overwrite the server copy. When all three conditions hold (empty content /
- * no sync baseline / not a conflicted path), hold the upload and probe with NoteRePush
- * instead: server has it -> NoteSyncModify overwrites the local empty file; server doesn't
- * -> NoteSyncDelete, where receiveNoteSyncDelete keeps the local empty file and re-uploads
- * it as a genuine create. Server evidence: ws_note.go NoteRePush (NoteSyncModify when
- * present and not deleted, NoteSyncDelete otherwise). A registration older than
- * EMPTY_NOTE_PROBE_TTL_MS with no verdict, or a send that never actually left, allows a
- * fresh query. Returns true when the upload was intercepted.
- */
-export function probeEmptyNoteInsteadOfUpload(plugin: FastSync, path: string, content: string, baseHash: string | null): boolean {
-  if (content.trim().length !== 0) return false
-  if (baseHash !== null) return false
-  const key = emptyNoteProbeKey(path)
-  if (plugin.syncState.conflictedPaths.has(path) || plugin.syncState.conflictedPaths.has(key)) return false
-  // 探测已确认服务端没有该笔记：本次上传就是探测结论的落地，直接放行
-  // Probe already confirmed the server doesn't have this note: this upload lands the verdict
-  const confirmedAbsent = emptyNoteConfirmedAbsentSet(plugin)
-  if (confirmedAbsent.has(key)) {
-    confirmedAbsent.delete(key)
-    return false
-  }
-  const probing = emptyNoteProbeSet(plugin)
-  const inFlight = probing.get(key)
-  if (inFlight && Date.now() - inFlight.startedAt < EMPTY_NOTE_PROBE_TTL_MS) return true
-  // 没有登记或登记已超时：登记本次查询（超时的旧登记被直接覆盖）
-  // No registration or a timed-out one: register this attempt (a stale one is overwritten)
-  const entry: EmptyNoteProbeEntry = { startedAt: Date.now() }
-  probing.set(key, entry)
-  dump(`Empty unsynced note, probing server instead of uploading: ${path}`)
-  SyncLogManager.getInstance().addLog('send', 'NoteEmptyProbe',
-    `本地空白笔记尚未同步，先探测服务端是否已有该笔记: ${path}`, 'cancelled', path)
-  // 第四个参数只在消息真正交给连接时才被调用；连接没打开时消息被丢弃、回调不会执行。
-  // 发送结束后仍未发出（或被拒绝）就清掉本次登记，让下一次扫描可以重新查询。
-  // The 4th argument only runs when the message is really handed to the connection; if the
-  // connection is closed the message is dropped and the callback never fires. If the send
-  // finishes without it (or rejects), release this registration so the next scan can retry.
-  let sent = false
-  const release = (): void => { if (probing.get(key) === entry) probing.delete(key) }
-  void Promise.resolve(plugin.websocket.SendMessage("NoteRePush", {
-    vault: plugin.settings.vault,
-    path: path,
-    pathHash: hashContent(path),
-  }, undefined, () => { sent = true })).then(() => { if (!sent) release() }, () => release())
-  return true
-}
-
-/** #205：探测结论到达（NoteSyncModify / NoteSyncDelete 处理入口）时清除在途标记 */
-export function consumeEmptyNoteProbe(plugin: FastSync, path: string): void {
-  emptyNoteProbeSet(plugin).delete(emptyNoteProbeKey(path))
-}
-
-/**
- * #205：该路径是否有在途的空白笔记探测。同步轮次进行中（activeSyncContext 非空）时，
- * websocket_manager 的 context 过滤用它放行 NoteRePush 的应答（服务端 NoteRePush 回包
- * 不带 context），避免探测结论被当作不匹配本轮的消息丢弃。
- * #205: whether this path has an in-flight empty-note probe. Used by websocket_manager's
- * context filter during an active sync round to let NoteRePush replies through (the server's
- * NoteRePush response carries no context), so the verdict is never discarded as a mismatch.
- */
-export function isEmptyNoteProbePending(plugin: FastSync, path: string): boolean {
-  return emptyNoteProbeSet(plugin).has(emptyNoteProbeKey(path))
-}
-
-/**
- * #205：主动放弃某路径的在途探测登记（服务端回了普通错误等），不影响“已确认缺失”标记。
- * 登记清除后，下一次扫描可以重新查询（在确认服务端没有之前仍不会直接上传空笔记）。
- * #205: drop the in-flight probe registration for a path (e.g. the server replied with a
- * plain error) without touching the confirmed-absent mark. The next scan may probe again;
- * the empty note is still never uploaded before the server is confirmed to lack it.
- */
-export function releaseEmptyNoteProbe(plugin: FastSync, path: string): void {
-  emptyNoteProbeSet(plugin).delete(emptyNoteProbeKey(path))
-}
-
-/**
- * #205：连接断开时清空在途探测与“已确认缺失”标记（由 websocket_manager onClose 调用）。
- * 断线后探测结论不会再到达；在途标记若不清空，重连后同路径的 noteModify 会被
- * 误判为“探测已在途”而静默拦截。“已确认缺失”标记保留至下一次上传落地，断线同样作废
- * （服务端状态可能已变，重新探测更安全）。
- * #205: clear in-flight probe and confirmed-absent marks on disconnect (called from
- * websocket_manager onClose). No verdict can arrive after the drop; a stale in-flight mark
- * would silently intercept the same path's noteModify after reconnect. The confirmed-absent
- * mark is voided too — the server state may have changed, re-probing is safer.
- */
-export function clearEmptyNoteProbes(plugin: FastSync): void {
-  emptyNoteProbing.get(plugin)?.clear();
-  emptyNoteConfirmedAbsent.get(plugin)?.clear();
-}
+export {
+  probeEmptyNoteInsteadOfUpload,
+  consumeEmptyNoteProbe,
+  isEmptyNoteProbePending,
+  releaseEmptyNoteProbe,
+  clearEmptyNoteProbes,
+};
 
 
 /**
@@ -461,37 +323,18 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
 
               // 如果存在未同步的本地修改或已在冲突列表中，将服务端最新推送的内容写入/更新到远端备份文件 xxx.remote.md
               // If local unsynced edit exists or path is in conflict state, write/update the server's latest content into xxx.remote.md
-              try {
-                const adapter = plugin.app.vault.adapter;
-                const conflictDir = `${getPluginDir(plugin)}/conflict-notes`;
-                const safeName = normalizedPath.replace(/\.md$/, "").replace(/[/\\]/g, "_");
-                const pathHash = hashContent(normalizedPath);
-                const baseBackupPath = `${conflictDir}/${safeName}_${pathHash}.base.md`;
-                const remoteBackupPath = `${conflictDir}/${safeName}_${pathHash}.remote.md`;
-
-                if (!(await adapter.exists(conflictDir))) {
-                  await adapter.mkdir(conflictDir);
-                }
-
-                // 写入服务端最新推送的内容至 remote 备份文件
-                await adapter.write(remoteBackupPath, data.content || "");
-
-                // 若 base 备份不存在，使用当前本地内容建立初始 base 备份
-                if (!(await adapter.exists(baseBackupPath))) {
-                  const localContent = await plugin.app.vault.read(file);
-                  await adapter.write(baseBackupPath, localContent);
-                }
-
-                dump(`[FastSync] Updated remote backup file for conflict: ${remoteBackupPath}`);
-              } catch (err) {
-                dumpError(`[FastSync] Failed to update remote backup file: ${normalizedPath}`, err);
-              }
+              await safeWriteConflictBackups(
+                plugin,
+                normalizedPath,
+                {
+                  remoteContent: data.content || "",
+                  createBaseIfMissing: () => plugin.app.vault.read(file),
+                },
+                `[FastSync] Failed to update remote backup file: ${normalizedPath}`,
+              );
 
               // 保持在冲突列表中并刷新状态栏
-              plugin.syncState.conflictedPaths.add(normalizedPath);
-              plugin.syncState.newConflictedPathsThisRound.add(normalizedPath);
-              plugin.localStorageManager.setConflictedPaths(plugin.syncState.conflictedPaths);
-              plugin.statusBarManager.updateConflictBadge();
+              markConflictPath(plugin, normalizedPath);
 
               SyncLogManager.getInstance().addLog('receive', 'NoteModifyConflict', `本地存在未同步的改动，跳过服务端覆盖，等待下一轮同步处理冲突: ${normalizedPath}`, 'cancelled', data.path)
               return
@@ -726,7 +569,7 @@ export const receiveNoteSyncDelete = async function (data: ReceiveMessage, plugi
   const wasEmptyNoteProbing = isEmptyNoteProbePending(plugin, normalizedPath)
   if (wasEmptyNoteProbing) {
     consumeEmptyNoteProbe(plugin, normalizedPath)
-    emptyNoteConfirmedAbsentSet(plugin).add(normalizedPath)
+    markEmptyNoteConfirmedAbsent(plugin, normalizedPath)
   }
 
   try {
@@ -745,29 +588,19 @@ export const receiveNoteSyncDelete = async function (data: ReceiveMessage, plugi
             keptLocal = file
             return
           }
-          // 本地有未同步的改动时不执行远端删除：保留本地并重新上传（#277）。只读端以服务端为准，照常删除
-          // Unsynced local edits win over a remote delete: keep the note and upload it again (#277).
-          // A read-only device mirrors the server and still deletes
-          const baseHash = plugin.fileHashManager.getPathHash(normalizedPath)
-          let changed = plugin.pendingNoteModifies.has(normalizedPath)
-          if (!changed && baseHash !== null) {
-            const localHash = plugin.fileHashManager.getValidHash(normalizedPath, file.stat.mtime, file.stat.size)
-              ?? await hashContentAsync(await plugin.app.vault.read(file))
-            changed = localHash !== baseHash
+          const decision = await decideRemoteDeleteAction({
+            plugin,
+            normalizedPath,
+            hasPendingEdit: plugin.pendingNoteModifies.has(normalizedPath),
+            computeLocalHash: async () =>
+              plugin.fileHashManager.getValidHash(normalizedPath, file.stat.mtime, file.stat.size)
+                ?? await hashContentAsync(await plugin.app.vault.read(file)),
+          })
+          if (decision === "keep-only") {
+            SyncLogManager.getInstance().addLog('receive', 'NoteDeleteConflict', `本地文件尚未同步且已重新上传，等待服务端确认，保留本地: ${normalizedPath}`, 'cancelled', data.path)
+            return
           }
-          // 无同步基线：服务端从未确认过这份内容（离线新建、外部工具写入），不能按远端删除处理。
-          // 本连接内首次：保留并重新上传；已重传过：只保留（haierkeys/fast-note-sync-service#514 #391）
-          // No sync baseline: the server never confirmed this content (created offline, written by an
-          // external tool), so a remote delete must not remove it. First time on this connection: keep
-          // and upload again; already re-uploaded: keep only
-          if (!changed && baseHash === null) {
-            if (!firstKeepWithoutBaseline(plugin, normalizedPath)) {
-              SyncLogManager.getInstance().addLog('receive', 'NoteDeleteConflict', `本地文件尚未同步且已重新上传，等待服务端确认，保留本地: ${normalizedPath}`, 'cancelled', data.path)
-              return
-            }
-            changed = true
-          }
-          if (changed) {
+          if (decision === "keep-and-reupload") {
             SyncLogManager.getInstance().addLog('receive', 'NoteDeleteConflict', `本地存在未同步的改动，保留本地并重新上传: ${normalizedPath}`, 'cancelled', data.path)
             keptLocal = file
             return

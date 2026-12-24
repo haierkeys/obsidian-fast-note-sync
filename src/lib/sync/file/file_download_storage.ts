@@ -1,0 +1,302 @@
+import { Platform, normalizePath } from "obsidian";
+import { dump, dumpError, getPluginDir, notifySyncFailureOnce, showSyncNotice } from "../../utils/helpers";
+import { FileDownloadSession } from "../../utils/types";
+import { SyncLogManager } from "../sync_log_manager";
+import type FastSync from "../../../main";
+
+/** 下载内存缓冲上限（20 MB，防止 OOM） / In-memory download buffer limit (20 MB) */
+export const MAX_DOWNLOAD_BUFFER_BYTES = 20 * 1024 * 1024;
+/** 下载会话闲置超时阈值（120 秒） / Idle timeout for stalled download sessions (120 s) */
+export const DOWNLOAD_SESSION_IDLE_MS = 120000;
+
+/**
+ * 获取临时分片目录路径
+ * Get the temp-chunks directory path (optionally scoped to a session ID).
+ */
+export const getTempChunksDir = (plugin: FastSync, sessionId?: string) => {
+  const base = normalizePath(`${getPluginDir(plugin)}/temp-chunks`);
+  return sessionId ? normalizePath(`${base}/${sessionId}`) : base;
+};
+
+/**
+ * 清理指定会话的临时目录
+ * Remove the temporary chunk directory for a given session.
+ */
+export const clearTempChunksDir = async (plugin: FastSync, sessionId: string) => {
+  const path = getTempChunksDir(plugin, sessionId);
+  if (await plugin.app.vault.adapter.exists(path)) {
+    await plugin.app.vault.adapter.rmdir(path, true);
+  }
+};
+
+/**
+ * 清理所有残留的临时分片目录（失败时退回逐项删除，不中断初始化）
+ * Clean all leftover temp-chunks directories (falling back to entry-by-entry removal on error).
+ */
+export const clearAllTempChunks = async (plugin: FastSync) => {
+  const adapter = plugin.app.vault.adapter;
+  const path = getTempChunksDir(plugin);
+
+  const removeEntries = async (dirPath: string) => {
+    if (typeof adapter.list !== "function") return;
+    try {
+      const entries = await adapter.list(dirPath);
+      for (const file of entries.files || []) {
+        try {
+          await adapter.remove(file);
+        } catch (err) {
+          dumpError(`Failed to remove temp chunk file: ${file}`, err);
+        }
+      }
+      for (const folder of entries.folders || []) {
+        await removeEntries(folder);
+        try {
+          await adapter.rmdir(folder, true);
+        } catch (err) {
+          dumpError(`Failed to remove temp chunk folder: ${folder}`, err);
+        }
+      }
+    } catch (err) {
+      dumpError(`Failed to list temp chunk dir: ${dirPath}`, err);
+    }
+  };
+
+  try {
+    if (await adapter.exists(path)) {
+      dump(`Cleaning all temp chunks: ${path}`);
+      try {
+        await adapter.rmdir(path, true);
+      } catch (e) {
+        dumpError(`Failed to remove temp chunks dir: ${path}`, e);
+        await removeEntries(path);
+      }
+    }
+  } catch (e) {
+    dumpError(`Failed to clean temp chunks: ${path}`, e);
+  }
+
+  // 确保基础目录在清理后立即存在 (Ensure base dir exists immediately after cleanup)
+  try {
+    if (!(await adapter.exists(path))) {
+      await adapter.mkdir(path);
+    }
+  } catch (e) {
+    dumpError(`Failed to ensure temp chunks dir exists: ${path}`, e);
+  }
+};
+
+/**
+ * 格式化下载错误为字符串
+ * Format an unknown download error into a readable string.
+ */
+export const formatDownloadError = (e: unknown): string => {
+  return e instanceof Error ? e.message : String(e);
+};
+
+/**
+ * 下载存储与会话状态管理：负责内存缓冲计量、磁盘分片降级、会话清理、
+ * 停滞会话看门狗与大文件跳过通知去重。
+ *
+ * Manages download chunk storage, memory buffer accounting, fallback-to-memory,
+ * session cleanup/failure, stalled-download watchdog, and large-file notice deduplication.
+ */
+export class FileDownloadStorage {
+  private currentDownloadBufferBytes = 0;
+  private lastDownloadSweepAt = 0;
+  private readonly sessionLargeFileNotified = new Set<string>();
+
+  /** 当前内存下载缓冲占用字节数 / Current in-memory download buffer bytes */
+  getBufferBytes(): number {
+    return this.currentDownloadBufferBytes;
+  }
+
+  /** 是否应走内存分片下载 / Whether this download should buffer chunks in memory */
+  shouldUseMemoryDownload(size: number): boolean {
+    return Platform.isMobile && size <= MAX_DOWNLOAD_BUFFER_BYTES;
+  }
+
+  /** 为下载会话创建存储结构（内存 Map 或磁盘临时目录） / Create chunk storage metadata for a session */
+  createDownloadStorage(
+    plugin: FastSync,
+    sessionId: string,
+    size: number,
+  ): Pick<FileDownloadSession, "chunks" | "downloadedChunks" | "tempDir"> {
+    if (this.shouldUseMemoryDownload(size)) {
+      return { chunks: new Map<number, ArrayBuffer>() };
+    }
+    return {
+      downloadedChunks: new Set<number>(),
+      tempDir: getTempChunksDir(plugin, sessionId),
+    };
+  }
+
+  /** 统计会话已下载的分片数 / Count downloaded chunks for a session */
+  getCompletedDownloadChunks(session: FileDownloadSession): number {
+    return session.tempDir ? session.downloadedChunks?.size || 0 : session.chunks?.size || 0;
+  }
+
+  private getSessionMemoryBytes(session: FileDownloadSession): number {
+    if (session.tempDir) return 0;
+    return Array.from(session.chunks?.values() || []).reduce((sum, c) => sum + c.byteLength, 0);
+  }
+
+  /** 释放会话占用的内存缓冲计数 / Release memory buffer accounting held by a session */
+  releaseSessionMemory(session: FileDownloadSession): void {
+    const sessionSize = this.getSessionMemoryBytes(session);
+    if (sessionSize > 0) {
+      this.currentDownloadBufferBytes = Math.max(0, this.currentDownloadBufferBytes - sessionSize);
+    }
+  }
+
+  /** 写入单个内存分片并更新缓冲字节数 / Store one chunk in memory and update buffer accounting */
+  storeMemoryChunk(session: FileDownloadSession, chunkIndex: number, chunkData: ArrayBuffer): boolean {
+    if (!session.chunks) session.chunks = new Map<number, ArrayBuffer>();
+    const existingChunk = session.chunks.get(chunkIndex);
+    session.chunks.set(chunkIndex, chunkData);
+    if (existingChunk) {
+      this.currentDownloadBufferBytes = Math.max(
+        0,
+        this.currentDownloadBufferBytes - existingChunk.byteLength + chunkData.byteLength,
+      );
+      return false;
+    }
+    this.currentDownloadBufferBytes += chunkData.byteLength;
+    return true;
+  }
+
+  /** 临时目录写盘失败时回退到内存缓冲 / Fall back from disk temp chunks to memory buffer */
+  async fallbackToMemory(
+    plugin: FastSync,
+    session: FileDownloadSession,
+    chunkIndex: number,
+    chunkData: ArrayBuffer,
+  ): Promise<boolean> {
+    const oldTempDir = session.tempDir;
+    const downloadedChunks = Array.from(session.downloadedChunks || []);
+    session.chunks = new Map<number, ArrayBuffer>();
+
+    if (oldTempDir) {
+      for (const index of downloadedChunks) {
+        const chunkPath = normalizePath(`${oldTempDir}/${index}.bin`);
+        if (await plugin.app.vault.adapter.exists(chunkPath)) {
+          const chunk = await plugin.app.vault.adapter.readBinary(chunkPath);
+          this.storeMemoryChunk(session, index, chunk);
+        }
+      }
+    }
+
+    const wasNewChunk = this.storeMemoryChunk(session, chunkIndex, chunkData);
+    session.tempDir = undefined;
+    session.downloadedChunks = undefined;
+    if (oldTempDir) await clearTempChunksDir(plugin, session.sessionId);
+    return wasNewChunk;
+  }
+
+  /**
+   * 清理下载会话（释放内存、所有权、临时目录并归账完成/失败）
+   * Clean up a download session (memory, ownership, temp dir, and task/page bookkeeping).
+   */
+  async cleanupSession(
+    plugin: FastSync,
+    session: FileDownloadSession,
+    releaseOwner: (session: FileDownloadSession) => void,
+    failed = false,
+  ): Promise<void> {
+    this.releaseSessionMemory(session);
+    releaseOwner(session);
+    plugin.fileDownloadSessions.delete(session.sessionId);
+    // 清理临时目录失败不能中断记账：否则会话已移除，但失败计数、页完成与名额释放都会丢失
+    // A temp-dir cleanup failure must not abort bookkeeping; otherwise failure/page/slot accounting is lost
+    if (session.tempDir) {
+      try {
+        await clearTempChunksDir(plugin, session.sessionId);
+      } catch (e) {
+        dumpError(`Temp chunk cleanup failed for session ${session.sessionId}`, e);
+      }
+    }
+    if (failed) plugin.fileSyncTasks.failed++;
+    plugin.recordSyncCompleted("file", session.pageIndex);
+  }
+
+  /**
+   * 标记下载会话失败并执行清理与槽位释放
+   * Fail a download session, record error logs/notice, clean up, and optionally release its slot.
+   */
+  async failSession(
+    plugin: FastSync,
+    session: FileDownloadSession,
+    message: string,
+    releaseOwner: (session: FileDownloadSession) => void,
+    releaseSlot = true,
+  ): Promise<void> {
+    dumpError(`File download failed: ${session.path} (${session.sessionId}) - ${message}`);
+    const completedCount = this.getCompletedDownloadChunks(session);
+    SyncLogManager.getInstance().addOrUpdateLog({
+      id: session.sessionId,
+      type: "receive",
+      action: "FileDownload",
+      path: session.path,
+      status: "error",
+      progress: session.totalChunks === 0 ? 0 : Math.floor((completedCount / session.totalChunks) * 100),
+      message,
+    });
+    notifySyncFailureOnce(plugin, session.path, message);
+    await this.cleanupSession(plugin, session, releaseOwner, true);
+    if (releaseSlot) {
+      plugin.concurrencyLimiter.releaseSlot(session.initialSlotKey || `download_${session.path}`);
+    }
+  }
+
+  /**
+   * 下载会话看门狗：超过闲置期仍无响应/分片的会话按失败处理，释放名额并归账所属页
+   * Download watchdog: fail sessions idle past the limit so slots and pages are released.
+   */
+  async sweepStalledSessions(
+    plugin: FastSync,
+    releaseOwner: (session: FileDownloadSession) => void,
+    idleMs = DOWNLOAD_SESSION_IDLE_MS,
+    now = Date.now(),
+  ): Promise<number> {
+    if (now - this.lastDownloadSweepAt < 10000) return 0;
+    this.lastDownloadSweepAt = now;
+    const stalled: Array<[string, FileDownloadSession]> = [];
+    for (const [key, session] of plugin.fileDownloadSessions) {
+      if (!session.isCompleting && session.lastActivityAt !== undefined && now - session.lastActivityAt > idleMs) {
+        stalled.push([key, session]);
+      }
+    }
+    for (const [key, session] of stalled) {
+      plugin.fileDownloadSessions.delete(key);
+      // 临时会话 sessionId 为空：用其自身临时目录名清理，绝不能以空 id 删除整个 temp-chunks 目录
+      // Temp sessions have an empty sessionId: clean up by their own temp dir name, never the whole temp-chunks base
+      const sessionId = session.sessionId || session.tempDir?.split("/").pop() || key;
+      await this.failSession(
+        plugin,
+        { ...session, sessionId },
+        `No download data received for ${Math.round(idleMs / 1000)}s`,
+        releaseOwner,
+      );
+    }
+    return stalled.length;
+  }
+
+  /**
+   * 大文件跳过同步的通知去重：同一 (path, size) 组合本会话或历史设置中已提示过则只 dump，不再弹 toast
+   * Dedup notice for large-file-skip across this session and persisted settings history.
+   */
+  notifyLargeFileSkipped(plugin: FastSync, path: string, size: number, message: string): void {
+    const key = `${path}|${size}`;
+    const shown = plugin.settings.largeFileNoticeShown ?? [];
+    if (this.sessionLargeFileNotified.has(key) || shown.includes(key)) {
+      dump(`Large file skip notice suppressed (already shown): ${key}`);
+      return;
+    }
+    showSyncNotice(message, 5000);
+    this.sessionLargeFileNotified.add(key);
+    // 重新赋值而非 push：settings 可能与 DEFAULT_SETTINGS 浅拷贝共享同一数组引用，原地 push 会污染默认值
+    const next = [...shown, key];
+    if (next.length > 200) next.shift();
+    plugin.settings.largeFileNoticeShown = next;
+    void plugin.saveSettings();
+  }
+}

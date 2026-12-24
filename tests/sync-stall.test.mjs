@@ -1,20 +1,18 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
-import ts from 'typescript';
+import { loadTsModule } from './helpers/load_ts.mjs';
 
 const noop = () => {};
-const module = { exports: {} };
-const code = ts.transpileModule(fs.readFileSync('src/lib/sync/operator.ts', 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
-}).outputText;
-vm.runInNewContext(code, { module, exports: module.exports, console, window: { setTimeout: () => 1, clearTimeout: noop },
-  require: id => id === 'obsidian' ? { normalizePath: x => x, TFile: class {}, Platform: {} }
-    : id.includes('helpers') ? { dump: noop }
+const { isSyncStalled, SYNC_STALL_RESTART_MS } = loadTsModule('src/lib/sync/operator.ts', {
+  fallbackEmpty: true,
+  globals: { window: { setTimeout: () => 1, clearTimeout: noop } },
+  mocks: id => id === 'obsidian' ? { normalizePath: x => x, TFile: class {}, Platform: {} }
+    : id.includes('utils/helpers') ? { dump: noop }
     : id.includes('sync_log_manager') ? { SyncLogManager: { getInstance: () => ({ addOrUpdateLog: noop }) } }
     : id.includes('operator_file') ? { sweepStalledDownloadSessions: async () => 0 }
-    : id.includes('i18n') ? { $: k => k } : {} });
-const { isSyncStalled, SYNC_STALL_RESTART_MS } = module.exports;
+    : id.includes('i18n') ? { $: k => k }
+    : (id.includes('operator_config') || id.includes('operator_folder') || id.includes('operator_note') || id.includes('file_cloud_preview') || id.includes('confirm-modal') || id.includes('websocket_action')) ? {}
+    : undefined,
+});
 
 const mk = () => ({
   noteSyncTasks: { completed: 1, failed: 0 }, fileSyncTasks: { completed: 5, failed: 0 },
@@ -57,24 +55,21 @@ let sweeps = 0;
 class FakeDate extends Date {
   static now() { return now; }
 }
-const integrationModule = { exports: {} };
-const integrationCode = ts.transpileModule(fs.readFileSync('src/lib/sync/operator.ts', 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
-}).outputText;
-vm.runInNewContext(integrationCode, {
-  module: integrationModule,
-  exports: integrationModule.exports,
-  console,
-  Date: FakeDate,
-  WebSocket: { OPEN: 1 },
-  window: { setTimeout: () => 1, clearInterval: noop },
-  require: id => id === 'obsidian' ? { normalizePath: x => x, TFile: class {}, TFolder: class {} }
-    : id.includes('helpers') ? { dump: noop, dumpError: noop }
+const integrationModule = { exports: loadTsModule('src/lib/sync/operator.ts', {
+  fallbackEmpty: true,
+  globals: {
+    Date: FakeDate,
+    WebSocket: { OPEN: 1 },
+    window: { setTimeout: () => 1, clearInterval: noop },
+  },
+  mocks: id => id === 'obsidian' ? { normalizePath: x => x, TFile: class {}, TFolder: class {} }
+    : id.includes('utils/helpers') ? { dump: noop, dumpError: noop }
     : id.includes('sync_log_manager') ? { SyncLogManager: { getInstance: () => ({ addOrUpdateLog: log => logs.push(log) }) } }
     : id.includes('operator_file') ? { sweepStalledDownloadSessions: async () => { sweeps++; return 0; } }
     : id.includes('i18n') ? { $: key => key }
-    : {},
-});
+    : (id.includes('operator_config') || id.includes('operator_folder') || id.includes('operator_note') || id.includes('file_cloud_preview') || id.includes('confirm-modal') || id.includes('websocket_action')) ? {}
+    : undefined,
+}) };
 const { checkSyncCompletion } = integrationModule.exports;
 const statusUpdates = [];
 const failIfReset = () => { throw new Error('active long-running sync must not be reset'); };

@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
-import ts from 'typescript';
-const source = fs.readFileSync(new URL('../src/lib/sync/operator_file.ts', import.meta.url), 'utf8');
-const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
-const module = { exports: {} };
-vm.runInNewContext(code, { module, exports: module.exports, console, require(id) {
-  if (id === 'obsidian') return { normalizePath: p => p, Platform: { isMobile: false } };
-  if (id === '../storage/file_cloud_preview') return { FileCloudPreview: { isRestrictedType: ext => ['.pdf', '.png'].includes(ext) } };
-  if (id === '../utils/helpers') return new Proxy({ isPathExcluded: () => false, isLargeBinarySyncRisk: () => false, getPluginDir: () => 'plugin' }, { get: (t, k) => t[k] ?? (() => undefined) });
-  return {};
-} });
+import { loadTsModule } from './helpers/load_ts.mjs';
+const module = { exports: loadTsModule('src/lib/sync/operator_file.ts', {
+  fallbackEmpty: true,
+  mocks: id => {
+    if (id === 'obsidian') return { normalizePath: p => p, Platform: { isMobile: false } };
+    if (id.includes('file_cloud_preview')) return { FileCloudPreview: { isRestrictedType: ext => ['.pdf', '.png'].includes(ext) } };
+    if (id.includes('utils/helpers')) return new Proxy({ isPathExcluded: () => false, isLargeBinarySyncRisk: () => false, getPluginDir: () => 'plugin' }, { get: (t, k) => t[k] ?? (() => undefined) });
+    if (id.includes('http_api_service') || id.includes('sync_log_manager')) return {};
+    if (id.includes('i18n/lang')) return { $: k => k };
+    return undefined;
+  }
+}) };
 let cases = 0;
 for (const initialized of [false, true]) {
   for (const [restricted, path, skip] of [[false, 'a.zip', true], [true, 'a.PDF', true], [true, 'a.zip', false]]) {

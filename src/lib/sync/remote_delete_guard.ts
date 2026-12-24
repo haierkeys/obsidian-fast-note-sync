@@ -30,3 +30,41 @@ export function firstKeepWithoutBaseline(plugin: FastSync, path: string): boolea
   state.paths.add(path);
   return true;
 }
+
+/** 远端删除决策结果 / Remote delete decision outcome */
+export type RemoteDeleteDecision = "delete" | "keep-and-reupload" | "keep-only";
+
+/**
+ * 统一评估收到远端删除时对本地文件应采取的动作（#277、#514 #391）：
+ * - 只读端以服务端为准，直接删除；
+ * - 存在 pending 上传或本地哈希与同步基线不一致：保留并重新上传；
+ * - 无同步基线：本连接内首次保留并重新上传，已重传过则仅保留等待确认。
+ *
+ * Decide how to handle a remote delete for a local note/attachment (#277, #514 #391):
+ * - read-only devices always delete;
+ * - pending upload or local hash differing from baseline: keep and re-upload;
+ * - no sync baseline: keep and re-upload once per connection, otherwise keep only.
+ */
+export async function decideRemoteDeleteAction(options: {
+  plugin: FastSync;
+  normalizedPath: string;
+  hasPendingEdit: boolean;
+  computeLocalHash: () => Promise<string | null>;
+}): Promise<RemoteDeleteDecision> {
+  const { plugin, normalizedPath, hasPendingEdit, computeLocalHash } = options;
+  if (plugin.settings.readonlySyncEnabled) {
+    return "delete";
+  }
+
+  const baseHash = plugin.fileHashManager.getPathHash(normalizedPath);
+  if (hasPendingEdit) {
+    return "keep-and-reupload";
+  }
+
+  if (baseHash !== null) {
+    const localHash = await computeLocalHash();
+    return localHash !== baseHash ? "keep-and-reupload" : "delete";
+  }
+
+  return firstKeepWithoutBaseline(plugin, normalizedPath) ? "keep-and-reupload" : "keep-only";
+}

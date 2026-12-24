@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import vm from "node:vm";
-import ts from "typescript";
+import { createTsLoader } from "./helpers/load_ts.mjs";
 
-const root = path.resolve(import.meta.dirname, "..");
 class TFile { constructor(path) { this.path = path; this.stat = { size: 1, mtime: 1 }; } }
 class TFolder { constructor(path) { this.path = path; this.children = []; } }
 // Model Obsidian's space folding and NFC conversion before a vault lookup.
@@ -17,16 +13,8 @@ const helpers = new Proxy({
   vaultDelete: (vault, file) => vault.trash(file),
   waitForFolderEmpty: async () => { onWait(); return empty; },
 }, { get: (target, name) => target[name] ?? (() => undefined) });
-const cache = new Map();
-function load(name) {
-  if (cache.has(name)) return cache.get(name);
-  const source = fs.readFileSync(path.join(root, `src/lib/sync/${name}.ts`), "utf8");
-  const code = ts.transpileModule(source, { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true,
-  } }).outputText;
-  const module = { exports: {} };
-  vm.runInNewContext(code, {
-    module, exports: module.exports, console, AbortController,
+const loader = createTsLoader({
+  globals: {
     window: {
       setTimeout: (callback, delay = 0) => {
         const id = nextTimerId++;
@@ -35,20 +23,19 @@ function load(name) {
       },
       clearTimeout() {},
     },
-    require(id) {
-      if (id === "obsidian") return { TFile, TFolder, normalizePath, Platform: { isMobile: false } };
-      if (id === "./remote_path_guard") return load("remote_path_guard");
-      if (id === "./remote_delete_guard") return load("remote_delete_guard");
-      if (id === "./sync_log_manager") return { SyncLogManager: logger };
-      if (id === "../../i18n/lang") return { $: key => key };
-      if (id === "../utils/helpers") return helpers;
-      if (id === "../storage/file_cloud_preview") return { FileCloudPreview: { isRestrictedType: () => false } };
-      if (id === "../api/http_api_service") return { HttpApiService: class { async getFileInfo() { return null; } } };
-      throw new Error(`Unexpected import: ${id}`);
-    },
-  }, { filename: name });
-  cache.set(name, module.exports);
-  return module.exports;
+  },
+  mocks: (id) => {
+    if (id === "obsidian") return { TFile, TFolder, normalizePath, Platform: { isMobile: false } };
+    if (id.includes("sync_log_manager")) return { SyncLogManager: logger };
+    if (id.includes("i18n/lang")) return { $: key => key };
+    if (id.includes("utils/helpers")) return helpers;
+    if (id.includes("file_cloud_preview")) return { FileCloudPreview: { isRestrictedType: () => false } };
+    if (id.includes("http_api_service")) return { HttpApiService: class { async getFileInfo() { return null; } } };
+    return undefined;
+  },
+});
+function load(name) {
+  return loader.load(`src/lib/sync/${name}.ts`);
 }
 
 let cases = 0;

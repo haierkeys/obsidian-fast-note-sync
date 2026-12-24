@@ -1,23 +1,8 @@
 // NFD/NFC 编码变体重复删除测试，使用内存 Vault 与可控定时器运行真实 receiveFileSyncDelete（无网络与真实库依赖）
 // NFD/NFC duplicate delete tests, run against the real receiveFileSyncDelete with an in-memory vault and controllable timers (no network, no live vault).
 
-const fs = require("node:fs");
-const vm = require("node:vm");
-const path = require("node:path");
 const assert = require("node:assert/strict");
-const ts = require("typescript");
-
-const root = path.join(__dirname, "..");
-const source = fs.readFileSync(
-  path.join(root, "src/lib/sync/operator_file.ts"),
-  "utf8"
-);
-const transpiled = ts.transpileModule(source, {
-  compilerOptions: {
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2020,
-  },
-}).outputText;
+const { loadTsModule } = require("./helpers/load_ts.cjs");
 
 const noop = () => {};
 
@@ -46,76 +31,66 @@ const helpers = {
   vaultDelete: async (v, f) => v.delete(f),
 };
 
-const mod = { exports: {} };
-vm.runInNewContext(transpiled, {
-  module: mod,
-  exports: mod.exports,
-  console,
-  AbortController,
-  Uint8Array,
-  ArrayBuffer,
-  Map,
-  Set,
-  Date,
-  JSON,
-  Array,
-  Number,
-  String,
-  Math,
-  Promise,
-  window: {
-    setTimeout: (fn, delay) => {
-      const id = nextTimerId++;
-      activeTimers.set(id, { fn, delay });
-      if (fireLookupTimeoutImmediately && delay === 5000) {
-        queueMicrotask(() => {
-          if (activeTimers.has(id)) {
-            activeTimers.delete(id);
-            fn();
+const mod = {
+  exports: loadTsModule("src/lib/sync/operator_file.ts", {
+    fallbackEmpty: true,
+    globals: {
+      window: {
+        setTimeout: (fn, delay) => {
+          const id = nextTimerId++;
+          activeTimers.set(id, { fn, delay });
+          if (fireLookupTimeoutImmediately && delay === 5000) {
+            queueMicrotask(() => {
+              if (activeTimers.has(id)) {
+                activeTimers.delete(id);
+                fn();
+              }
+            });
           }
-        });
+          return id;
+        },
+        clearTimeout: (id) => {
+          clearedTimerIds.push(id);
+          activeTimers.delete(id);
+        },
+      },
+    },
+    mocks: (id) => {
+      if (id === "obsidian") {
+        return {
+          TFile,
+          normalizePath: (p) => p.normalize("NFC"),
+          Platform: { isMobile: false },
+        };
       }
-      return id;
+      if (id.includes("utils/helpers")) return helpers;
+      if (id.includes("remote_path_guard")) return { blockAliasedRemoteMutation: () => false };
+      if (id.includes("remote_delete_guard")) return { firstKeepWithoutBaseline: () => true, decideRemoteDeleteAction: async () => "delete" };
+      if (id.includes("sync_log_manager")) {
+        return {
+          SyncLogManager: {
+            getInstance: () => ({
+              addLog: (...args) => logs.push(args),
+              addOrUpdateLog: noop,
+            }),
+          },
+        };
+      }
+      if (id.includes("http_api_service")) {
+        return {
+          HttpApiService: class {
+            async getFileInfo(filePath, signal) {
+              infoCalls.push({ path: filePath, signal, lockedDuringCall: isLocked });
+              return fileInfo(filePath, signal);
+            }
+          },
+        };
+      }
+      if (id.includes("file_cloud_preview")) return {};
+      return undefined;
     },
-    clearTimeout: (id) => {
-      clearedTimerIds.push(id);
-      activeTimers.delete(id);
-    },
-  },
-  require: (id) => {
-    if (id === "obsidian") {
-      return {
-        TFile,
-        normalizePath: (p) => p.normalize("NFC"),
-        Platform: { isMobile: false },
-      };
-    }
-    if (id === "../utils/helpers") return helpers;
-    if (id === "./remote_path_guard") return { blockAliasedRemoteMutation: () => false };
-    if (id === "./remote_delete_guard") return { firstKeepWithoutBaseline: () => true };
-    if (id.includes("sync_log_manager")) {
-      return {
-        SyncLogManager: {
-          getInstance: () => ({
-            addLog: (...args) => logs.push(args),
-            addOrUpdateLog: noop,
-          }),
-        },
-      };
-    }
-    if (id.includes("http_api_service")) {
-      return {
-        HttpApiService: class {
-          async getFileInfo(filePath, signal) {
-            infoCalls.push({ path: filePath, signal, lockedDuringCall: isLocked });
-            return fileInfo(filePath, signal);
-          }
-        },
-      };
-    }
-    return {};
-  },
-});
+  }),
+};
 
 const E = mod.exports;
 const nfc = "資料/ガイド.pdf";

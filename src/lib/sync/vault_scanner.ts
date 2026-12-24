@@ -1,0 +1,508 @@
+import { TFile, TFolder, normalizePath } from "obsidian";
+import {
+  hashContent,
+  hashContentAsync,
+  dump,
+  isPathExcluded,
+  isFolderSyncPathExcluded,
+  configIsPathExcluded,
+  getConfigSyncCustomDirs,
+  isLargeBinarySyncRisk,
+  describeBinarySyncLimit,
+  hashFileAsync,
+  formatFileSize,
+  yieldToMain,
+  sleep,
+} from "../utils/helpers";
+import {
+  SnapFile,
+  SnapFolder,
+  PathHashFile,
+  NoteSyncData,
+  FileSyncData,
+  ConfigSyncData,
+  FolderSyncData,
+} from "../utils/types";
+import { configAllPaths } from "./operator_config";
+import { probeEmptyNoteInsteadOfUpload } from "./empty_note_probe";
+import { isPluginUnloading, hasPendingDownloadCommit } from "./operator_file";
+import { FileCloudPreview } from "../storage/file_cloud_preview";
+import { SyncLogManager } from "./sync_log_manager";
+import type FastSync from "../../main";
+
+/** 扫描期计算出的哈希缓存表类型 / Map of hashes computed during a vault/config scan */
+export type ScannedHashMap = Map<string, { hash: string; mtime: number; size: number }>;
+
+/**
+ * 提交扫描期算出的哈希，并只移除本次已提交的条目。
+ * scannedXxxHashes 是挂在 syncState 上的全局表，整表 clear 会连带清掉另一轮
+ * 并发扫描刚算出、还没落盘的哈希，导致这些文件的哈希白算、下次同步继续重算。
+ *
+ * Commit hashes computed during the scan, removing only the entries just committed.
+ */
+export function commitScannedHashes(scanned: ScannedHashMap, commit: (m: ScannedHashMap) => void): void {
+  if (scanned.size === 0) return;
+  const committed: ScannedHashMap = new Map(scanned);
+  commit(committed);
+  for (const path of committed.keys()) {
+    scanned.delete(path);
+  }
+}
+
+/** 扫描结果 / Result returned by scanVaultForSync */
+export type VaultScanResult =
+  | { aborted: true }
+  | {
+      aborted: false;
+      noteData: NoteSyncData;
+      fileData: FileSyncData;
+      configData: ConfigSyncData;
+      folderData: FolderSyncData;
+    };
+
+/**
+ * 执行本地 Vault（笔记、附件、文件夹）与配置目录扫描，
+ * 使用 6 路并发有限哈希计算并收集新增/修改/删除/缺失清单。
+ *
+ * Scan the local vault (notes, attachments, folders) and config directories with bounded
+ * 6-way concurrent hashing, collecting upload/delete/missing manifests.
+ */
+export async function scanVaultForSync(
+  plugin: FastSync,
+  options: {
+    context: string;
+    isLoadLastTime: boolean;
+    shouldSyncNotes: boolean;
+    shouldSyncConfigs: boolean;
+    hashingLogId: string;
+  },
+): Promise<VaultScanResult> {
+  const { context, isLoadLastTime, shouldSyncNotes, shouldSyncConfigs, hashingLogId } = options;
+
+  const notes: SnapFile[] = [],
+    files: SnapFile[] = [],
+    configs: SnapFile[] = [],
+    folders: SnapFolder[] = [];
+  const delNotes: PathHashFile[] = [],
+    delFiles: PathHashFile[] = [],
+    delConfigs: PathHashFile[] = [],
+    delFolders: PathHashFile[] = [];
+  const missingNotes: PathHashFile[] = [],
+    missingFiles: PathHashFile[] = [],
+    missingConfigs: PathHashFile[] = [],
+    missingFolders: PathHashFile[] = [];
+
+  if (plugin.settings.syncEnabled && shouldSyncNotes) {
+    const list = plugin.app.vault.getAllLoadedFiles();
+    let processedCount = 0;
+    const totalFiles = list.length;
+    const estimatedConfigCount = plugin.settings.configSyncEnabled ? 100 : 0;
+    const totalToProcess = totalFiles + estimatedConfigCount;
+
+    const MAX_HASH_PER_CYCLE =
+      plugin.settings.hashSyncLimitEnabled !== false ? (plugin.settings.hashSyncLimit ?? 20000) : Infinity;
+    let hashComputeCount = 0;
+
+    // --- PERF: bounded concurrency for cache-miss hash computation (6-way) ---
+    const MAX_CONCURRENT_HASH = 6;
+    const hashInFlight = new Set<Promise<void>>();
+    const scheduleHashTask = async (task: () => Promise<void>) => {
+      let p: Promise<void>;
+      p = task().finally(() => hashInFlight.delete(p));
+      hashInFlight.add(p);
+      if (hashInFlight.size >= MAX_CONCURRENT_HASH) {
+        await Promise.race(hashInFlight);
+      }
+    };
+
+    for (const file of list) {
+      if (++processedCount % 20 === 0) {
+        await yieldToMain();
+        if (isPluginUnloading) {
+          plugin.syncState.activeSyncContext = null;
+          return { aborted: true };
+        }
+        // 本轮扫描已被新一轮同步取代，立即退出 / Abort if superseded by a newer sync context
+        if (plugin.syncState.activeSyncContext !== context) {
+          dump(`[SyncContext] Scan (context=${context}) superseded, aborting vault scan.`);
+          return { aborted: true };
+        }
+        const pct = Math.floor((processedCount / totalToProcess) * 100);
+        plugin.progressTracker.recordHashProgress(pct);
+        if (processedCount % 100 === 0) {
+          SyncLogManager.getInstance().addOrUpdateLog({
+            id: hashingLogId,
+            type: "info",
+            action: `VaultScanning_${plugin.currentSyncType}`,
+            status: "pending",
+            progress: pct,
+            message: `${plugin.currentSyncType === "full" ? "🔍 正在全量扫描" : "🔍 正在增量扫描"}... (${processedCount}/${totalFiles})`,
+          });
+        }
+      }
+
+      try {
+        if (file instanceof TFolder) {
+          if (file.path === "/") continue;
+          if (isFolderSyncPathExcluded(file.path, plugin)) continue;
+          const mtime = plugin.folderSnapshotManager.getMtime(file.path) || Date.now();
+          if (
+            isLoadLastTime &&
+            mtime < Number(plugin.localStorageManager.getMetadata("lastFolderSyncTime")) &&
+            plugin.folderSnapshotManager.getMtime(file.path) !== undefined
+          ) {
+            continue;
+          }
+          folders.push({
+            path: file.path,
+            pathHash: hashContent(file.path),
+          });
+          continue;
+        }
+
+        if (file instanceof TFile) {
+          if (isPathExcluded(file.path, plugin)) continue;
+          if (file.extension === "md") {
+            if (
+              isLoadLastTime &&
+              file.stat.mtime < Number(plugin.localStorageManager.getMetadata("lastNoteSyncTime")) &&
+              plugin.fileHashManager.getPathHash(file.path) !== null &&
+              !plugin.pendingNoteModifies.has(file.path) &&
+              !plugin.syncState.conflictedPaths.has(file.path)
+            ) {
+              continue;
+            }
+
+            const noteLimit = (plugin.settings.noteSyncLimit ?? 20) * 1024 * 1024;
+            if (file.stat.size > noteLimit) continue;
+
+            // #205 扫描路径：0 字节且没有任何同步基线的笔记先探测服务端是否已有该笔记
+            // #205 scan path: probe the server first for never-synced empty notes
+            if (
+              !plugin.settings.readonlySyncEnabled &&
+              !plugin.settings.manualSyncEnabled &&
+              file.stat.size === 0 &&
+              plugin.fileHashManager.getPathHash(file.path) === null &&
+              probeEmptyNoteInsteadOfUpload(plugin, file.path, "", null)
+            ) {
+              continue;
+            }
+
+            const cachedNoteHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
+            if (cachedNoteHash !== null) {
+              const baseHash = plugin.fileHashManager.getPathHash(file.path);
+              notes.push({
+                path: file.path,
+                pathHash: hashContent(file.path),
+                contentHash: cachedNoteHash,
+                mtime: file.stat.mtime,
+                ctime: file.stat.ctime,
+                size: file.stat.size,
+                ...(baseHash !== null ? { baseHash } : { baseHashMissing: true }),
+              });
+            } else {
+              if (hashComputeCount >= MAX_HASH_PER_CYCLE) continue;
+              hashComputeCount++;
+              const notePath = file.path,
+                noteMtime = file.stat.mtime,
+                noteCtime = file.stat.ctime,
+                noteSize = file.stat.size;
+              await scheduleHashTask(async () => {
+                try {
+                  const contentHash = await Promise.race([
+                    plugin.app.vault.read(file).then((content) => hashContentAsync(content)),
+                    new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error(`Hash timeout`)), 15000)),
+                  ]);
+                  plugin.scannedNoteHashes.set(notePath, { hash: contentHash, mtime: noteMtime, size: noteSize });
+                  const baseHash = plugin.fileHashManager.getPathHash(notePath);
+                  notes.push({
+                    path: notePath,
+                    pathHash: hashContent(notePath),
+                    contentHash: contentHash,
+                    mtime: noteMtime,
+                    ctime: noteCtime,
+                    size: noteSize,
+                    ...(baseHash !== null ? { baseHash } : { baseHashMissing: true }),
+                  });
+                } catch {
+                  // 哈希失败或超时，跳过该文件，不计入本轮同步 / Skip file on hash failure or timeout
+                }
+              });
+            }
+          } else {
+            if (isLargeBinarySyncRisk(file.stat.size, plugin)) continue;
+            // 上次下载写盘被打断，本地文件可能残缺：本轮不列入（不上传），同步结束后重新下载
+            // Skip files with an interrupted download commit so they are re-downloaded instead of uploaded
+            if (hasPendingDownloadCommit(plugin, file.path)) continue;
+            const skipSync =
+              plugin.settings.cloudPreviewEnabled &&
+              (!plugin.settings.cloudPreviewTypeRestricted ||
+                FileCloudPreview.isRestrictedType("." + file.extension));
+            if (skipSync) continue;
+
+            if (
+              isLoadLastTime &&
+              file.stat.mtime < Number(plugin.localStorageManager.getMetadata("lastFileSyncTime")) &&
+              plugin.fileHashManager.getPathHash(file.path) !== null &&
+              !plugin.pendingUploadHashes.has(file.path)
+            ) {
+              continue;
+            }
+
+            const cachedFileHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
+            if (cachedFileHash !== null) {
+              const baseHash = plugin.fileHashManager.getPathHash(file.path);
+              files.push({
+                path: file.path,
+                pathHash: hashContent(file.path),
+                contentHash: cachedFileHash,
+                mtime: file.stat.mtime,
+                ctime: file.stat.ctime,
+                size: file.stat.size,
+                ...(baseHash !== null ? { baseHash } : { baseHashMissing: true }),
+              });
+            } else {
+              if (hashComputeCount >= MAX_HASH_PER_CYCLE) continue;
+              hashComputeCount++;
+              const attPath = file.path,
+                attMtime = file.stat.mtime,
+                attCtime = file.stat.ctime,
+                attSize = file.stat.size;
+              await scheduleHashTask(async () => {
+                try {
+                  const contentHash = await Promise.race([
+                    hashFileAsync(plugin.app, attPath),
+                    new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error(`Hash timeout`)), 15000)),
+                  ]);
+                  plugin.scannedFileHashes.set(attPath, { hash: contentHash, mtime: attMtime, size: attSize });
+                  const baseHash = plugin.fileHashManager.getPathHash(attPath);
+                  files.push({
+                    path: attPath,
+                    pathHash: hashContent(attPath),
+                    contentHash: contentHash,
+                    mtime: attMtime,
+                    ctime: attCtime,
+                    size: attSize,
+                    ...(baseHash !== null ? { baseHash } : { baseHashMissing: true }),
+                  });
+                } catch {
+                  // 哈希失败或超时，跳过该文件，不计入本轮同步 / Skip file on hash failure or timeout
+                }
+              });
+            }
+          }
+        }
+      } catch {
+        continue;
+      }
+    }
+
+    if (hashInFlight.size > 0) {
+      await Promise.all(Array.from(hashInFlight));
+    }
+
+    commitScannedHashes(plugin.scannedNoteHashes, (m) => plugin.fileHashManager.bulkSetFromScanned(m));
+    commitScannedHashes(plugin.scannedFileHashes, (m) => plugin.fileHashManager.bulkSetFromScanned(m));
+    dump(`[ScanPerf] Scan done: ${hashComputeCount}/${MAX_HASH_PER_CYCLE} hashes computed, notes=${notes.length}, files=${files.length}, folders=${folders.length}`);
+
+    if (plugin.settings.offlineDeleteSyncEnabled) {
+      const trackedPaths = plugin.fileHashManager.getAllPaths();
+      const localPathsSet = new Set(list.map((f) => f.path));
+      let delCount = 0;
+      for (const path of trackedPaths) {
+        if (++delCount % 100 === 0) await yieldToMain();
+        if (isPathExcluded(path, plugin)) continue;
+        if (!localPathsSet.has(path)) {
+          if (hasPendingDownloadCommit(plugin, path)) continue;
+          const item = { path, pathHash: hashContent(path) };
+          if (path.endsWith(".md")) delNotes.push(item);
+          else delFiles.push(item);
+        }
+      }
+
+      if (plugin.folderSnapshotManager && plugin.folderSnapshotManager.isReady()) {
+        const trackedFolderPaths = plugin.folderSnapshotManager.getAllPaths();
+        const localFolderPathsSet = new Set(list.filter((f) => f instanceof TFolder).map((f) => f.path));
+        let folderCount = 0;
+        for (const path of trackedFolderPaths) {
+          if (++folderCount % 100 === 0) await yieldToMain();
+          if (isFolderSyncPathExcluded(path, plugin)) continue;
+          if (!localFolderPathsSet.has(path)) {
+            delFolders.push({ path, pathHash: hashContent(path) });
+          }
+        }
+      }
+    } else if (isLoadLastTime) {
+      const trackedPaths = plugin.fileHashManager.getAllPaths();
+      const localPathsSet = new Set(list.map((f) => f.path));
+      let missingCount = 0;
+      for (const path of trackedPaths) {
+        if (++missingCount % 100 === 0) await yieldToMain();
+        if (isPathExcluded(path, plugin)) continue;
+        if (!localPathsSet.has(path)) {
+          const item = { path, pathHash: hashContent(path) };
+          if (path.endsWith(".md")) missingNotes.push(item);
+          else missingFiles.push(item);
+        }
+      }
+
+      if (plugin.folderSnapshotManager && plugin.folderSnapshotManager.isReady()) {
+        const trackedFolderPaths = plugin.folderSnapshotManager.getAllPaths();
+        const localFolderPathsSet = new Set(list.filter((f) => f instanceof TFolder).map((f) => f.path));
+        let folderCount = 0;
+        for (const path of trackedFolderPaths) {
+          if (++folderCount % 100 === 0) await yieldToMain();
+          if (isFolderSyncPathExcluded(path, plugin)) continue;
+          if (!localFolderPathsSet.has(path)) {
+            missingFolders.push({ path, pathHash: hashContent(path) });
+          }
+        }
+      }
+    }
+  }
+
+  const configDirs = [plugin.app.vault.configDir, ...getConfigSyncCustomDirs(plugin)];
+  const configPaths = plugin.settings.configSyncEnabled && shouldSyncConfigs ? await configAllPaths(configDirs, plugin) : [];
+
+  let configCount = 0;
+  const totalConfigs = configPaths.length;
+  const baseProcessedCount = plugin.settings.syncEnabled ? plugin.app.vault.getAllLoadedFiles().length : 0;
+  const overallTotal = baseProcessedCount + totalConfigs;
+
+  for (const path of configPaths) {
+    if (++configCount % 20 === 0) {
+      await sleep(0);
+      if (isPluginUnloading) {
+        plugin.syncState.activeSyncContext = null;
+        return { aborted: true };
+      }
+      if (plugin.syncState.activeSyncContext !== context) {
+        dump(`[SyncContext] Scan (context=${context}) superseded, aborting config scan.`);
+        return { aborted: true };
+      }
+      const pct = overallTotal > 0 ? Math.floor(((baseProcessedCount + configCount) / overallTotal) * 100) : 100;
+      plugin.progressTracker.recordHashProgress(pct);
+      SyncLogManager.getInstance().addOrUpdateLog({
+        id: hashingLogId,
+        type: "info",
+        action: `VaultScanning_${plugin.currentSyncType}`,
+        status: "pending",
+        progress: pct,
+        message: `${plugin.currentSyncType === "full" ? "⚙️ 正在全量扫描配置" : "⚙️ 正在增量扫描配置"}... (${configCount}/${totalConfigs})`,
+      });
+    }
+
+    try {
+      if (configIsPathExcluded(path, plugin)) continue;
+      const fullPath = normalizePath(path);
+      const stat = await plugin.app.vault.adapter.stat(fullPath);
+      if (!stat) continue;
+      if (isLargeBinarySyncRisk(stat.size, plugin)) {
+        dump(`Skip scanning large config file (${describeBinarySyncLimit(plugin)} limit): ${path}`, stat.size);
+        continue;
+      }
+      if (
+        isLoadLastTime &&
+        stat.mtime < Number(plugin.localStorageManager.getMetadata("lastConfigSyncTime")) &&
+        !plugin.pendingConfigModifies.has(path)
+      ) {
+        continue;
+      }
+
+      if (stat.size > 2 * 1024 * 1024) {
+        SyncLogManager.getInstance().addOrUpdateLog({
+          id: hashingLogId,
+          type: "info",
+          action: `VaultScanning_${plugin.currentSyncType}`,
+          message: `⚙️ 正在哈希配置: ${path.split("/").pop()} (${formatFileSize(stat.size)})`,
+        });
+      }
+
+      let contentHash = plugin.configHashManager.getValidHash(path, stat.mtime, stat.size);
+      if (contentHash === null) {
+        try {
+          contentHash = await hashFileAsync(plugin.app, path);
+          plugin.scannedConfigHashes.set(path, { hash: contentHash, mtime: stat.mtime, size: stat.size });
+        } catch (e) {
+          console.warn(`[FastNoteSync] config hash failed, skipping: ${path}`, e);
+          continue;
+        }
+      } else {
+        dump(`[HashConfig] [Cache] path=${path} size=${formatFileSize(stat.size)} hash=${contentHash}`);
+      }
+
+      configs.push({
+        path,
+        pathHash: hashContent(path),
+        contentHash,
+        mtime: stat.mtime,
+        ctime: stat.ctime,
+        size: stat.size,
+      });
+    } catch (e) {
+      const errorMsg = e instanceof Error ? e.message : String(e);
+      console.warn(`[FastNoteSync] skipping invalid config file ${path}: ${errorMsg}`);
+      dump(`Error processing config file ${path}:`, e);
+    }
+  }
+
+  if (plugin.settings.configSyncEnabled && shouldSyncConfigs) {
+    const storageConfigs = await plugin.localStorageManager.getStorageConfigs();
+    for (const sc of storageConfigs) {
+      configs.push(sc);
+    }
+  }
+
+  if (plugin.settings.configSyncEnabled && shouldSyncConfigs && plugin.settings.offlineDeleteSyncEnabled) {
+    if (plugin.configHashManager && plugin.configHashManager.isReady()) {
+      const trackedConfigPaths = plugin.configHashManager.getAllPaths();
+      const localConfigPathsSet = new Set(configPaths);
+      const storageConfigs = await plugin.localStorageManager.getStorageConfigs();
+      for (const sc of storageConfigs) {
+        localConfigPathsSet.add(sc.path);
+      }
+      for (const path of trackedConfigPaths) {
+        if (configIsPathExcluded(path, plugin)) continue;
+        if (!localConfigPathsSet.has(path)) {
+          delConfigs.push({ path, pathHash: hashContent(path) });
+        }
+      }
+    }
+  } else if (plugin.settings.configSyncEnabled && shouldSyncConfigs && isLoadLastTime) {
+    if (plugin.configHashManager && plugin.configHashManager.isReady()) {
+      const trackedConfigPaths = plugin.configHashManager.getAllPaths();
+      const localConfigPathsSet = new Set(configPaths);
+      const storageConfigs = await plugin.localStorageManager.getStorageConfigs();
+      for (const sc of storageConfigs) {
+        localConfigPathsSet.add(sc.path);
+      }
+      for (const path of trackedConfigPaths) {
+        if (configIsPathExcluded(path, plugin)) continue;
+        if (!localConfigPathsSet.has(path)) {
+          missingConfigs.push({ path, pathHash: hashContent(path) });
+        }
+      }
+    }
+  }
+
+  let fileTime = 0,
+    noteTime = 0,
+    configTime = 0,
+    folderTime = 0;
+  if (isLoadLastTime) {
+    fileTime = Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"));
+    noteTime = Number(plugin.localStorageManager.getMetadata("lastNoteSyncTime"));
+    configTime = Number(plugin.localStorageManager.getMetadata("lastConfigSyncTime"));
+    folderTime = Number(plugin.localStorageManager.getMetadata("lastFolderSyncTime"));
+  }
+
+  dump(`[Sync] Arrays ready: notes=${notes.length}, files=${files.length}, folders=${folders.length}, configs=${configs.length}`);
+
+  return {
+    aborted: false,
+    noteData: { lastTime: noteTime, notes, delNotes, missingNotes, context },
+    fileData: { lastTime: fileTime, files, delFiles, missingFiles, context },
+    configData: { lastTime: configTime, configs, delConfigs, missingConfigs, context },
+    folderData: { lastTime: folderTime, folders, delFolders, missingFolders, context },
+  };
+}

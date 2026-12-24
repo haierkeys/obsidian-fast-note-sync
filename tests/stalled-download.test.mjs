@@ -1,24 +1,21 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
-import ts from 'typescript';
+import { loadTsModule } from './helpers/load_ts.mjs';
 
 const noop = () => {};
 const helpers = { dump: noop, dumpError: noop, isPathExcluded: () => false,
   hashContent: x => x, hashContentAsync: async x => x, getPluginDir: () => '.plugin',
   checkAndNotifyCaseConflict: () => false, notifySyncFailureOnce: noop };
 const logs = { addLog: noop, addOrUpdateLog: noop, logReceivedMessage: noop };
-const module = { exports: {} };
-const code = ts.transpileModule(fs.readFileSync('src/lib/sync/operator_file.ts', 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
-}).outputText;
-vm.runInNewContext(code, { module, exports: module.exports, console,
-  window: { setTimeout: () => 1, clearTimeout: noop },
-  require: id => id === 'obsidian' ? { normalizePath: x => x, TFile: class {}, Platform: { isMobile: false } }
-    : id.includes('helpers') ? helpers
+const { sweepStalledDownloadSessions } = loadTsModule('src/lib/sync/operator_file.ts', {
+  fallbackEmpty: true,
+  globals: { window: { setTimeout: () => 1, clearTimeout: noop } },
+  mocks: id => id === 'obsidian' ? { normalizePath: x => x, TFile: class {}, Platform: { isMobile: false } }
+    : id.includes('utils/helpers') ? helpers
     : id.includes('sync_log_manager') ? { SyncLogManager: { getInstance: () => logs } }
-    : {} });
-const { sweepStalledDownloadSessions } = module.exports;
+    : (id.includes('file_cloud_preview') || id.includes('http_api_service')) ? {}
+    : id.includes('i18n/lang') ? { $: k => k }
+    : undefined,
+});
 
 const removed = [], released = [], completed = [];
 const now = 1_000_000;

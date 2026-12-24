@@ -45,10 +45,10 @@ test("attachment skip logs use the configured limit", () => {
 
 test("vault scan queues a 96 MB attachment only when the limit permits it", async () => {
   // Run the actual scan through hash completion, without starting a WebSocket session.
-  const operator = readSource("sync/operator");
+  const operator = readSource("sync/vault_scanner");
   const start = operator.indexOf("const list = plugin.app.vault.getAllLoadedFiles()");
   const end = operator.indexOf("commitScannedHashes(", start);
-  assert.ok(start >= 0 && end > start, "Could not locate the vault scan in handleSync");
+  assert.ok(start >= 0 && end > start, "Could not locate the vault scan in vault_scanner");
 
   class TFile {
     constructor(path, size) {

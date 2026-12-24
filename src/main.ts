@@ -1,7 +1,7 @@
 import { Plugin, Platform, addIcon, normalizePath } from "obsidian";
 
 import { dump, dumpError, checkAndNotifyCaseConflict, setLogEnabled, isPathMatch, parseRules, stringifyRules, getPluginDir, showSyncNotice, loadApiToken, saveApiToken, loadApiUrl, saveApiUrl, loadVault, saveVault, loadAutoRedirect, saveAutoRedirect, loadWsPreProbe, saveWsPreProbe, obfuscateToken } from "./lib/utils/helpers";
-import { clearAllTempChunks, abortAllFileOperations, resetFileOperations, clearAllDownloadCommits } from "./lib/sync/operator_file";
+import { clearAllTempChunks, abortAllFileOperations, resetFileOperations } from "./lib/sync/operator_file";
 import { SettingTab, PluginSettings, DEFAULT_SETTINGS } from "./setting";
 import { SyncLogView, SYNC_LOG_VIEW_TYPE } from "./views/sync-log-view";
 import { ShareIndicatorManager } from "./lib/ui/share_indicator_manager";
@@ -28,6 +28,7 @@ import { handleSync, cancelSync } from "./lib/sync/operator";
 import { cleanupConfigReloadTimer } from "./lib/sync/operator_config";
 import { HttpApiService } from "./lib/api/http_api_service";
 import { SyncState } from "./lib/sync/sync_state";
+import { SyncRuntime } from "./lib/sync/sync_runtime";
 import { RuntimeConfig } from "./lib/sync/runtime_config";
 import { $ } from "./i18n/lang";
 import { SsoImportModal } from "./views/sso-import-modal";
@@ -74,6 +75,8 @@ export default class FastSync extends Plugin {
   // ─── Aggregated state objects (replaces 30+ scattered fields) ────────────────
   /** 同步会话运行时状态 / Sync-session runtime state */
   readonly syncState = new SyncState()
+  /** 同步子模块生命周期容器 / Stateful sync sub-module runtime container */
+  readonly syncRuntime = new SyncRuntime()
 
   // ─── Sync page state tracking ───────────────────────────────────────────────
   /**
@@ -481,7 +484,7 @@ export default class FastSync extends Plugin {
                 }
                 this.wsSettingChange = true;
                 this.localStorageManager.clearSyncTime();
-                clearAllDownloadCommits(this);
+                this.syncRuntime.onVaultReset(this);
                 await this.saveSettings();
                 showSyncNotice($("ui.status.config_imported"), 5000);
                 void this.reloadServices();
@@ -696,7 +699,7 @@ export default class FastSync extends Plugin {
     setDiagnosticRedactionContext(null)
     // 取消当前正在进行的同步，重置运行时状态
     cancelSync(this)
-    abortAllFileOperations()
+    abortAllFileOperations(this)
     this.localStorageManager?.stopWatch()
     this.shareIndicatorManager?.unload()
     this.menuManager?.unload()

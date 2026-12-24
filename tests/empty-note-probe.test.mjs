@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import vm from "node:vm";
-import ts from "typescript";
+import { loadTsModule } from "./helpers/load_ts.mjs";
 
 // #205: a never-synced empty local note (e.g. Obsidian's auto-created daily note) must not
 // overwrite the server copy. Both upload entries (live noteModify and scan-driven
@@ -10,43 +7,29 @@ import ts from "typescript";
 // - server has the note  -> NoteSyncModify overwrites the local empty file
 // - server doesn't      -> NoteSyncDelete keeps the local empty file and re-uploads it directly
 // An empty note WITH a sync baseline (user deliberately cleared it) still uploads directly.
-const root = path.resolve(import.meta.dirname, "..");
 class TFile { constructor(p) { this.path = p; this.stat = { size: 0, mtime: 5, ctime: 1 }; } }
 const logs = [];
-function load(name) {
-  const sourcePath = path.join(root, `src/lib/sync/${name}.ts`);
-  const source = fs.readFileSync(sourcePath, "utf8");
-  const code = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-    fileName: sourcePath,
-  }).outputText;
-  const module = { exports: {} };
-  const helpers = new Proxy({
-    isPathExcluded: () => false,
-    checkAndNotifyCaseConflict: () => false,
-    hashContent: (s) => `h${s.length}`,
-    hashContentAsync: async (s) => `h${s.length}`,
-    getSafeCtime: (stat) => stat.ctime ?? 0,
-    getPluginDir: () => ".obsidian/plugins/fast-note-sync",
-    vaultDelete: async (vault, file) => { vault.__deleted.push(file.path); },
-    dump: () => undefined,
-    dumpError: () => undefined,
-  }, { get: (target, name) => target[name] ?? (() => undefined) });
-  vm.runInNewContext(code, {
-    module, exports: module.exports, console, Map, Set, Date, Promise, WeakMap,
-    window: { setTimeout: (fn) => { fn(); return 1; }, clearTimeout() {} },
-    require(id) {
-      if (id === "obsidian") return { TFile, normalizePath: (p) => p };
-      if (id === "../utils/helpers") return helpers;
-      if (id === "./remote_path_guard") return { blockAliasedRemoteMutation: () => false };
-      if (id === "./remote_delete_guard") return load("remote_delete_guard");
-      if (id === "./sync_log_manager") return { SyncLogManager: { getInstance: () => ({ addLog: (...a) => logs.push(a) }) } };
-      throw new Error(`Unexpected require in operator_note: ${id}`);
-    },
-  });
-  return module.exports;
-}
-const note = load("operator_note");
+const helpers = new Proxy({
+  isPathExcluded: () => false,
+  checkAndNotifyCaseConflict: () => false,
+  hashContent: (s) => `h${s.length}`,
+  hashContentAsync: async (s) => `h${s.length}`,
+  getSafeCtime: (stat) => stat.ctime ?? 0,
+  getPluginDir: () => ".obsidian/plugins/fast-note-sync",
+  vaultDelete: async (vault, file) => { vault.__deleted.push(file.path); },
+  dump: () => undefined,
+  dumpError: () => undefined,
+}, { get: (target, name) => target[name] ?? (() => undefined) });
+const note = loadTsModule("src/lib/sync/operator_note.ts", {
+  globals: { window: { setTimeout: (fn) => { fn(); return 1; }, clearTimeout() {} } },
+  mocks: (id) => {
+    if (id === "obsidian") return { TFile, normalizePath: (p) => p };
+    if (id.includes("utils/helpers")) return helpers;
+    if (id.includes("remote_path_guard")) return { blockAliasedRemoteMutation: () => false };
+    if (id.includes("sync_log_manager")) return { SyncLogManager: { getInstance: () => ({ addLog: (...a) => logs.push(a) }) } };
+    return undefined;
+  },
+});
 
 function fixture({ content = "", base = null, conflicted = false } = {}, { sendMode = "ok" } = {}) {
   const file = new TFile("diary/2026-11-18.md"), sent = [], completed = [], written = [], ignored = new Set();

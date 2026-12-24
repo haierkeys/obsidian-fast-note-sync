@@ -4,7 +4,8 @@ import { startupSync, startupFullSync, resetSettingSyncTime, rebuildAllHashes, c
 import { AppWithInternal, MenuItemWithDom, MenuWithHide, MenuItemWithInternal } from "../utils/types";
 import { NoteHistoryModal } from '../../views/note-history/history-modal';
 import { RecycleBinModal } from '../../views/recycle-bin-modal';
-import { showSyncNotice, getPluginDir, hashContent } from '../utils/helpers';
+import { showSyncNotice } from '../utils/helpers';
+import { readConflictBackups } from '../sync/conflict_manager';
 import { ShareModal } from '../../views/share-modal';
 import { AboutModal } from '../../views/about-modal';
 import { $ } from "../../i18n/lang";
@@ -798,21 +799,7 @@ export class MenuManager {
     }
 
     try {
-      const adapter = this.plugin.app.vault.adapter;
-      const safeName = normalizedPath.replace(/\.md$/, "").replace(/[/\\]/g, "_");
-      const pathHash = hashContent(normalizedPath);
-      const conflictDir = `${getPluginDir(this.plugin)}/conflict-notes`;
-      const baseBackupPath = `${conflictDir}/${safeName}_${pathHash}.base.md`;
-      const remoteBackupPath = `${conflictDir}/${safeName}_${pathHash}.remote.md`;
-
-      let baseContent = "";
-      let serverContent = "";
-      if (await adapter.exists(baseBackupPath)) {
-        baseContent = await adapter.read(baseBackupPath);
-      }
-      if (await adapter.exists(remoteBackupPath)) {
-        serverContent = await adapter.read(remoteBackupPath);
-      }
+      let { baseContent, remoteContent: serverContent } = await readConflictBackups(this.plugin, normalizedPath);
 
       const localContent = await this.plugin.app.vault.read(file);
 

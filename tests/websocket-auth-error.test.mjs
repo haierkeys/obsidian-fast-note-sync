@@ -64,12 +64,18 @@ const requireStub = (id) => {
         startupFullSync: () => undefined,
         settleAllBatchSendSessionsOnClose: () => undefined,
       };
-    case "./operator_note":
+    case "./empty_note_probe":
       return {
         clearEmptyNoteProbes: () => undefined,
         releaseEmptyNoteProbe: () => undefined,
         isEmptyNoteProbePending: () => false,
       };
+    case "./conflict_manager":
+      return { safeWriteConflictBackups: () => undefined, markConflictPath: () => undefined };
+    case "./sync_runtime":
+      return { getSyncRuntime: () => ({ onDisconnect: () => undefined }) };
+    case "./operator_note":
+      return {};
     case "./sync_log_manager":
       return { SyncLogManager: { getInstance: () => ({ logReceivedMessage: () => undefined, logSentMessage: () => undefined }) } };
     case "./websocket_action":

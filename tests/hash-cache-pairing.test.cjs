@@ -2,42 +2,32 @@
 // 上传确认（Ack）那一段由 haierkeys/obsidian-fast-note-sync#325 处理。
 // On renames, mtime-only updates and re-push requests, a cached hash and its mtime and size must belong to the
 // same content (in-memory vault, no network). The upload Ack path is covered by haierkeys/obsidian-fast-note-sync#325.
-const fs = require("node:fs");
-const vm = require("node:vm");
-const path = require("node:path");
 const assert = require("node:assert/strict");
-const ts = require("typescript");
+const { createTsLoader } = require("./helpers/load_ts.cjs");
 
-const root = path.join(__dirname, "..");
 const noop = () => {};
 class TFile { constructor(p, stat) { this.path = p; this.stat = { ctime: 1, ...stat }; } }
-const load = (file, requireStub) => {
-  const mod = { exports: {} };
-  const code = ts.transpileModule(fs.readFileSync(path.join(root, file), "utf8"), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText;
-  vm.runInNewContext(code, {
-    module: mod, exports: mod.exports, console, Uint8Array, ArrayBuffer,
-    window: { setTimeout: noop, clearTimeout: noop }, require: requireStub,
-  });
-  return mod.exports;
-};
 const hash = (text) => { let h = 0; for (const c of text) h = ((h << 5) - h + c.charCodeAt(0)) | 0; return String(h); };
-const requireStub = (id) => {
-  if (id === "obsidian") return { TFile, normalizePath: (p) => p, Platform: { isMobile: false } };
-  if (id === "../utils/helpers") {
-    return {
-      dump: noop, dumpError: noop, isPathExcluded: () => false, isLargeBinarySyncRisk: () => false, getSafeCtime: () => 1,
-      hashContent: hash, hashContentAsync: async (text) => hash(text), hashFileAsync: async () => "file-hash", checkAndNotifyCaseConflict: () => false,
-      hashArrayBuffer: async (b) => hash(new TextDecoder().decode(b)),
-    };
-  }
-  if (id === "./remote_path_guard") return { blockAliasedRemoteMutation: () => false };
-  if (id.includes("sync_log_manager")) return { SyncLogManager: { getInstance: () => ({ addLog: noop, addOrUpdateLog: noop }) } };
-  return {};
-};
-const notes = load("src/lib/sync/operator_note.ts", requireStub);
-const files = load("src/lib/sync/operator_file.ts", requireStub);
+const loader = createTsLoader({
+  fallbackEmpty: true,
+  globals: { window: { setTimeout: noop, clearTimeout: noop } },
+  mocks: (id) => {
+    if (id === "obsidian") return { TFile, normalizePath: (p) => p, Platform: { isMobile: false } };
+    if (id.includes("utils/helpers")) {
+      return {
+        dump: noop, dumpError: noop, isPathExcluded: () => false, isLargeBinarySyncRisk: () => false, getSafeCtime: () => 1,
+        hashContent: hash, hashContentAsync: async (text) => hash(text), hashFileAsync: async () => "file-hash", checkAndNotifyCaseConflict: () => false,
+        hashArrayBuffer: async (b) => hash(new TextDecoder().decode(b)),
+      };
+    }
+    if (id.includes("remote_path_guard")) return { blockAliasedRemoteMutation: () => false };
+    if (id.includes("sync_log_manager")) return { SyncLogManager: { getInstance: () => ({ addLog: noop, addOrUpdateLog: noop }) } };
+    if (id.includes("file_cloud_preview") || id.includes("http_api_service")) return {};
+    return undefined;
+  },
+});
+const notes = loader.load("src/lib/sync/operator_note.ts");
+const files = loader.load("src/lib/sync/operator_file.ts");
 
 function fixture(name, text) {
   const file = new TFile(name, { size: text.length, mtime: 100 });

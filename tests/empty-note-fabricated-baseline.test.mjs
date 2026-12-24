@@ -1,33 +1,19 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import vm from "node:vm";
-import ts from "typescript";
+import { createTsLoader } from "./helpers/load_ts.mjs";
 
 // #205 (follow-up): the first-install baseline migration (hashMap -> syncHashMap) fabricates a
 // sync baseline for never-synced files. Fabricating one for an EMPTY local note (Obsidian's
 // auto-created daily note on a new device joining an existing vault) defeats the empty-note
 // probe: the first sync would upload the empty file and overwrite the server copy. The
 // migration must skip size-0 files; non-empty files keep getting a baseline (upgrade users).
-const root = path.resolve(import.meta.dirname, "..");
-
-function transpile(relPath) {
-  const sourcePath = path.join(root, relPath);
-  const source = fs.readFileSync(sourcePath, "utf8");
-  return ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
-    fileName: sourcePath,
-  }).outputText;
-}
-
 function loadModule(relPath, requireStub, extraGlobals = {}) {
-  const module = { exports: {} };
-  vm.runInNewContext(transpile(relPath), {
-    require: requireStub, module, exports: module.exports, console,
-    window: { setTimeout, clearTimeout }, setTimeout, clearTimeout,
-    ...extraGlobals,
-  });
-  return module.exports;
+  return createTsLoader({
+    globals: {
+      window: { setTimeout, clearTimeout },
+      ...extraGlobals,
+    },
+    mocks: (id) => requireStub(id),
+  }).load(relPath);
 }
 
 const helpersRequireStub = (id) => {
@@ -142,11 +128,11 @@ function makeFakePlugin(localStorageMap, files, { read } = {}) {
   }, { get: (target, name) => target[name] ?? (() => undefined) });
   const ops = loadModule("src/lib/sync/operator_note.ts", (id) => {
     if (id === "obsidian") return { TFile, normalizePath: (p) => p };
-    if (id === "../utils/helpers") return helpersStub;
-    if (id === "./remote_path_guard") return { blockAliasedRemoteMutation: () => false };
-    if (id === "./remote_delete_guard") return loadModule("src/lib/sync/remote_delete_guard.ts", () => ({}));
-    if (id === "./sync_log_manager") return { SyncLogManager: { getInstance: () => ({ addLog: (...a) => logs.push(a) }) } };
-    throw new Error(`Unexpected require in operator_note: ${id}`);
+    if (id.includes("utils/helpers")) return helpersStub;
+    if (id.includes("remote_path_guard")) return { blockAliasedRemoteMutation: () => false };
+    if (id.includes("sync_log_manager")) return { SyncLogManager: { getInstance: () => ({ addLog: (...a) => logs.push(a) }) } };
+    if (id.includes("i18n/lang")) return { $: (k) => k };
+    return undefined;
   }, { Map, Set, Date, Promise, WeakMap });
 
   const makeFresh = () => {

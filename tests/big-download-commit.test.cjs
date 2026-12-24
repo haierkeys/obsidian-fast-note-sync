@@ -1,23 +1,8 @@
 // 大附件分片落盘、中断写盘恢复、移动端 mtime 保护与重命名标记联动测试（使用内存 Vault，无网络与真实库依赖）
 // Large attachment commits, interrupted-write recovery, mobile mtime guards, and rename marker sync tests (in-memory vault, no network or live vault)
 
-const fs = require("node:fs");
-const vm = require("node:vm");
-const path = require("node:path");
 const assert = require("node:assert/strict");
-const ts = require("typescript");
-
-const root = path.join(__dirname, "..");
-const sourcePath = path.join(root, "src/lib/sync/operator_file.ts");
-const source =
-  fs.readFileSync(sourcePath, "utf8") +
-  "\nexport { handleFileChunkDownloadComplete as testComplete };\n";
-const transpiled = ts.transpileModule(source, {
-  compilerOptions: {
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2020,
-  },
-}).outputText;
+const { loadTsModule } = require("./helpers/load_ts.cjs");
 
 const noop = () => {};
 const MiB = 1024 * 1024;
@@ -52,51 +37,45 @@ const helpers = {
   vaultDelete: async (vault, file) => vault.trash(file),
 };
 
-const mod = { exports: {} };
-vm.runInNewContext(transpiled, {
-  module: mod,
-  exports: mod.exports,
-  console,
-  Uint8Array,
-  ArrayBuffer,
-  Map,
-  Set,
-  Date,
-  JSON,
-  Array,
-  Number,
-  String,
-  Math,
-  window: {
-    setTimeout: () => 1,
-    clearTimeout: noop,
+const operatorFile = loadTsModule(
+  "src/lib/sync/operator_file.ts",
+  {
+    fallbackEmpty: true,
+    globals: {
+      window: {
+        setTimeout: () => 1,
+        clearTimeout: noop,
+      },
+    },
+    mocks: (id) => {
+      if (id === "obsidian") {
+        return {
+          TFile,
+          normalizePath: (p) => p.normalize("NFC"),
+          Platform,
+        };
+      }
+      if (id === "../utils/helpers" || id.endsWith("/utils/helpers")) return helpers;
+      if (id.includes("remote_path_guard")) return { blockAliasedRemoteMutation: () => false };
+      if (id.includes("remote_delete_guard")) return { firstKeepWithoutBaseline: () => true, decideRemoteDeleteAction: async () => "delete" };
+      if (id.includes("sync_log_manager")) {
+        return {
+          SyncLogManager: {
+            getInstance: () => ({
+              addLog: (...args) => logs.push(args),
+              addOrUpdateLog: noop,
+            }),
+          },
+        };
+      }
+      if (id.includes("file_cloud_preview")) return {};
+      if (id.includes("http_api_service")) return {};
+      if (id.includes("i18n/lang")) return { $: (k) => k };
+      return undefined;
+    },
   },
-  require: (id) => {
-    if (id === "obsidian") {
-      return {
-        TFile,
-        normalizePath: (p) => p.normalize("NFC"),
-        Platform,
-      };
-    }
-    if (id === "../utils/helpers") return helpers;
-    if (id === "./remote_path_guard") return { blockAliasedRemoteMutation: () => false };
-    if (id === "./remote_delete_guard") return { firstKeepWithoutBaseline: () => true };
-    if (id.includes("sync_log_manager")) {
-      return {
-        SyncLogManager: {
-          getInstance: () => ({
-            addLog: (...args) => logs.push(args),
-            addOrUpdateLog: noop,
-          }),
-        },
-      };
-    }
-    return {};
-  },
-});
-
-const operatorFile = mod.exports;
+  { appendSource: "export { handleFileChunkDownloadComplete as testComplete };" },
+);
 
 // 生成带周期特征字节的测试缓冲区 / Generate a deterministic test buffer
 const makeBytes = (size, seed) => {

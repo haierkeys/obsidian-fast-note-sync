@@ -1,0 +1,244 @@
+import { dump, dumpError, showSyncNotice } from "../utils/helpers";
+import { SyncLogManager } from "./sync_log_manager";
+import {
+  sweepStalledDownloadSessions,
+  recoverInterruptedDownloads,
+  checkAndUploadAttachments,
+} from "./operator_file";
+import { getSyncRuntime } from "./sync_runtime";
+import { $ } from "../../i18n/lang";
+import type FastSync from "../../main";
+
+/**
+ * 检查同步是否完成；在停滞且完全空闲时委托 SyncWatchdog 重启本轮。
+ * Check whether the active sync round has completed; restart via SyncWatchdog when stalled and idle.
+ */
+export function checkSyncCompletion(
+  plugin: FastSync,
+  intervalId?: number,
+  _syncStartTime?: number,
+  ownerContext?: string,
+  onStalledRestart?: () => void,
+): void {
+  // 会话归属守卫：本轮检测所属的 context 已被新会话取代时只清理自身 interval
+  // Ownership guard: if superseded by a newer sync context, only clear this interval.
+  if (ownerContext && plugin.syncState.activeSyncContext !== ownerContext) {
+    if (intervalId) {
+      window.clearInterval(intervalId);
+      if (plugin.syncState.progressCheckIntervalId === intervalId) {
+        plugin.syncState.progressCheckIntervalId = null;
+      }
+    }
+    return;
+  }
+
+  void sweepStalledDownloadSessions(plugin).catch((e) => dumpError("[Sync] Stalled download sweep failed", e));
+
+  const runtime = getSyncRuntime(plugin);
+  if (ownerContext && runtime.watchdog.isStalled(plugin, ownerContext)) {
+    runtime.watchdog.restartStalledSync(plugin, intervalId, () => onStalledRestart?.(), $("ui.status.stalled_restarting"));
+    return;
+  }
+
+  const ws = plugin.websocket.ws;
+  const bufferedAmount = ws && ws.readyState === WebSocket.OPEN ? ws.bufferedAmount : 0;
+
+  const noteSyncDone = plugin.progressTracker.isTypeFullyDone("note");
+  const fileSyncDone = plugin.progressTracker.isTypeFullyDone("file");
+  const configSyncDone = plugin.progressTracker.isTypeFullyDone("setting");
+  const folderSyncDone = plugin.progressTracker.isTypeFullyDone("folder");
+
+  const allSyncDone =
+    (!plugin.settings.syncEnabled || (noteSyncDone && folderSyncDone && fileSyncDone)) &&
+    (!plugin.settings.configSyncEnabled || configSyncDone);
+
+  const allDownloadsComplete = plugin.fileDownloadSessions.size === 0;
+  const bufferCleared = bufferedAmount === 0;
+  const overallPercentage = plugin.progressTracker.getOverallPct();
+
+  if (allSyncDone && allDownloadsComplete && bufferCleared && !plugin.isSyncRequesting) {
+    if (intervalId) {
+      window.clearInterval(intervalId);
+      if (plugin.syncState.progressCheckIntervalId === intervalId) {
+        plugin.syncState.progressCheckIntervalId = null;
+      }
+    }
+
+    const syncType = plugin.syncState.currentSyncType;
+    const noteStats = {
+      upload: plugin.noteSyncTasks.needUpload,
+      modify: plugin.noteSyncTasks.needModify + plugin.noteSyncTasks.needSyncMtime,
+      delete: plugin.noteSyncTasks.needDelete,
+    };
+    const fileStats = {
+      upload: plugin.fileSyncTasks.needUpload,
+      modify: plugin.fileSyncTasks.needModify + plugin.fileSyncTasks.needSyncMtime,
+      delete: plugin.fileSyncTasks.needDelete,
+    };
+    const configStats = {
+      upload: plugin.configSyncTasks.needUpload,
+      modify: plugin.configSyncTasks.needModify + plugin.configSyncTasks.needSyncMtime,
+      delete: plugin.configSyncTasks.needDelete,
+    };
+
+    const hasChanges =
+      Object.values(noteStats).some((v) => v > 0) ||
+      Object.values(fileStats).some((v) => v > 0) ||
+      Object.values(configStats).some((v) => v > 0);
+
+    const totalFailed =
+      plugin.noteSyncTasks.failed +
+      plugin.fileSyncTasks.failed +
+      plugin.configSyncTasks.failed +
+      plugin.folderSyncTasks.failed;
+
+    const summaryMessage = JSON.stringify({
+      syncType,
+      hasChanges,
+      note: noteStats,
+      file: fileStats,
+      config: configStats,
+      failed: totalFailed,
+    });
+
+    SyncLogManager.getInstance().addOrUpdateLog({
+      id: `summary-${Date.now()}`,
+      type: "info",
+      action: "SyncSummary",
+      status: "success",
+      message: summaryMessage,
+      timestamp: Date.now(),
+    });
+
+    const offlineGuardSkippedThisRound = plugin.syncState.offlineGuardSkippedThisRound;
+
+    plugin.syncState.activeSyncContext = null;
+    plugin.isSyncing = false;
+    plugin.syncTypeCompleteCount = 0;
+    plugin.resetSyncTasks();
+    plugin.syncPageStateMap.clear();
+    plugin.totalFilesToDownload = 0;
+    plugin.downloadedFilesCount = 0;
+    plugin.totalChunksToDownload = 0;
+    plugin.downloadedChunksCount = 0;
+    plugin.totalChunksToUpload = 0;
+    plugin.uploadedChunksCount = 0;
+
+    plugin.progressTracker.forceComplete();
+
+    const completionText =
+      totalFailed > 0
+        ? $("ui.status.completed_with_failures", { count: String(totalFailed) })
+        : $("ui.status.completed");
+    if (plugin.settings.isShowNotice) {
+      showSyncNotice(completionText);
+    }
+    plugin.updateStatusBar(completionText);
+
+    if (plugin.syncState.newConflictedPathsThisRound.size > 0) {
+      plugin.syncState.newConflictedPathsThisRound.clear();
+      void (async () => {
+        const { ConflictListModal } = await import("../../views/conflict-list-modal");
+        new ConflictListModal(plugin.app, plugin).open();
+      })();
+    }
+
+    plugin.statusBarManager.updateConflictBadge();
+
+    if (plugin.expectedSyncCount > 0 && !plugin.localStorageManager.getMetadata("isInitSync")) {
+      plugin.localStorageManager.setMetadata("isInitSync", true);
+    }
+
+    if (!offlineGuardSkippedThisRound && totalFailed === 0) {
+      plugin.localStorageManager.setMetadata("lastSyncSuccessTime", Date.now());
+    }
+
+    void recoverInterruptedDownloads(plugin).catch((e) => dumpError("[Sync] Interrupted download recovery failed", e));
+
+    if (plugin.settings.cloudPreviewEnabled) {
+      void checkAndUploadAttachments(plugin);
+    }
+
+    void plugin.shareIndicatorManager?.syncWithServer();
+
+    window.setTimeout(() => plugin.updateStatusBar(""), 10000);
+  } else {
+    let statusText = $("ui.status.syncing");
+    if (bufferedAmount > 0) {
+      const bufferMB = (bufferedAmount / 1024 / 1024).toFixed(2);
+      statusText = `${$("ui.status.syncing")} (${$("ui.status.buffer", { mb: bufferMB })})`;
+    }
+
+    const detailText = plugin.progressTracker.getDetailText();
+    const finalStatusText = detailText ? `${statusText} · ${detailText}` : statusText;
+
+    plugin.updateStatusBar(finalStatusText, Math.min(overallPercentage, 99), 100);
+  }
+}
+
+/**
+ * 取消当前正在进行的同步，并重置所有运行时状态。
+ * Cancel the active sync round and reset runtime state.
+ */
+export function cancelSync(plugin: FastSync): void {
+  if (plugin.syncState.progressCheckIntervalId !== null) {
+    window.clearInterval(plugin.syncState.progressCheckIntervalId);
+    plugin.syncState.progressCheckIntervalId = null;
+  }
+
+  plugin.syncState.activeSyncContext = null;
+  plugin.syncTypeCompleteCount = 0;
+  plugin.resetSyncTasks();
+  plugin.syncPageStateMap.clear();
+  plugin.totalFilesToDownload = 0;
+  plugin.downloadedFilesCount = 0;
+  plugin.totalChunksToDownload = 0;
+  plugin.downloadedChunksCount = 0;
+  plugin.totalChunksToUpload = 0;
+  plugin.uploadedChunksCount = 0;
+
+  plugin.pendingFileRenames = [];
+  plugin.pendingNoteRenames = new Map();
+  plugin.pendingDeleteNotePaths.clear();
+  plugin.pendingDeleteFilePaths.clear();
+  plugin.pendingDeleteFolderPaths.clear();
+  plugin.pendingDeleteConfigPaths.clear();
+  plugin.pendingNoteDeleteAcks.clear();
+  plugin.pendingFileDeleteAcks.clear();
+  plugin.pendingConfigDeleteAcks.clear();
+  plugin.syncState.pendingNotePushPageIndex.clear();
+  plugin.syncState.pendingFilePushPageIndex.clear();
+  plugin.syncState.pendingConfigPushPageIndex.clear();
+  plugin.pendingConfigModifies.clear();
+  plugin.localStorageManager.clearPending("pendingConfigModifies");
+  plugin.pendingNoteModifies.clear();
+  plugin.localStorageManager.clearPending("pendingNoteModifies");
+  plugin.pendingUploadHashes.clear();
+  plugin.localStorageManager.clearPending("pendingUploadHashes");
+
+  // 预留统一取消生命周期入口（目前各参与者未定义 onCancel，行为保持 100% 等价）
+  // Unified cancel hook for stateful sub-modules (no-op until participants opt in).
+  getSyncRuntime(plugin).onCancel();
+
+  plugin.progressTracker.forceComplete();
+  plugin.updateStatusBar($("ui.status.cancelled") || "Sync Cancelled");
+  window.setTimeout(() => plugin.updateStatusBar(""), 10000);
+
+  const syncType = plugin.syncState.currentSyncType;
+  const summaryMessage = JSON.stringify({
+    syncType,
+    hasChanges: false,
+  });
+
+  SyncLogManager.getInstance().addOrUpdateLog({
+    id: `summary-${Date.now()}`,
+    type: "info",
+    action: "SyncSummary",
+    status: "cancelled",
+    message: summaryMessage,
+    timestamp: Date.now(),
+  });
+
+  plugin.isSyncing = false;
+  dump("Sync cancelled by user");
+}

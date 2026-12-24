@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
-import ts from 'typescript';
+import { loadTsModule } from './helpers/load_ts.mjs';
 
 const noop = () => {};
 class MockFile {}
@@ -10,18 +8,25 @@ const helpers = { dump: noop, dumpError: noop, isPathExcluded: () => false,
   checkAndNotifyCaseConflict: () => false, notifySyncFailureOnce: noop };
 const logs = { addLog: noop, addOrUpdateLog: noop, logReceivedMessage: noop };
 function load(file, extra = {}, globals = {}) {
-  const module = { exports: {} };
-  const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
-  }).outputText;
-  vm.runInNewContext(code, { module, exports: module.exports, console,
-    window: { setTimeout: fn => { fn(); return 1; }, clearTimeout: noop },
-    ...globals,
-    require: id => id === 'obsidian' ? { normalizePath: x => x, TFile: MockFile, Platform: { isMobile: false } }
-      : id.includes('helpers') ? helpers
-      : id.includes('sync_log_manager') ? { SyncLogManager: { getInstance: () => logs } }
-      : extra[id] || {} });
-  return module.exports;
+  return loadTsModule(file, {
+    fallbackEmpty: true,
+    globals: {
+      window: { setTimeout: fn => { fn(); return 1; }, clearTimeout: noop },
+      ...globals,
+    },
+    mocks: id => {
+      if (id in extra) return extra[id];
+      if (id === 'obsidian') return { normalizePath: x => x, TFile: MockFile, Platform: { isMobile: false } };
+      if (id.includes('helpers_obsidian_bypass')) return helpers;
+      if (id.includes('utils/helpers') && !file.endsWith('utils/helpers.ts')) return helpers;
+      if (id.includes('sync_log_manager')) return { SyncLogManager: { getInstance: () => logs } };
+      if (id.includes('i18n/lang')) return { $: key => key };
+      if (id.includes('file_cloud_preview') || id.includes('http_api_service') || id.includes('confirm-modal') || id.includes('operator_config') || id.includes('operator_folder') || id.includes('protobuf_mapper') || id.includes('websocket_client') || id.includes('utils/types')) return {};
+      if (file.includes('websocket_manager') && (id === './operator_file' || id === './operator_note')) return {};
+      if (file.includes('operator.ts') && (id === './operator_note' || id === './operator_config' || id === './operator_folder' || id === './websocket_action')) return {};
+      return undefined;
+    },
+  });
 }
 const { ConcurrencyLimiter } = load('src/lib/sync/concurrency_limiter.ts');
 {

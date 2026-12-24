@@ -3,9 +3,7 @@
 // rewrite the note on every device.
 // Run: node tests/attachment-note-path.test.mjs
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
-import ts from 'typescript';
+import { loadTsModule } from './helpers/load_ts.mjs';
 
 const noop = () => {};
 class TFile { constructor(path) { this.path = path; this.stat = { mtime: 1, ctime: 1, size: 3 }; } }
@@ -16,18 +14,16 @@ const helpers = { dump: noop, dumpError: noop, isPathExcluded: () => false,
   checkAndNotifyCaseConflict: () => false, notifySyncFailureOnce: noop, isLargeBinarySyncRisk: () => false,
   describeBinarySyncLimit: () => '50 MB', sleep: async () => {}, logMemorySnapshot: noop,
   vaultDelete: async (_vault, f) => deleted.push(['delete', f.path]) };
-const code = ts.transpileModule(fs.readFileSync('src/lib/sync/operator_file.ts', 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
-}).outputText;
-const module = { exports: {} };
-vm.runInNewContext(code, { module, exports: module.exports, console,
-  window: { setTimeout: fn => { fn(); return 1; }, clearTimeout: noop },
-  require: id => id === 'obsidian' ? { TFile, TFolder, normalizePath: x => x.replace(/\\/g, '/').normalize('NFC'), Platform: { isMobile: false } }
+const file = loadTsModule('src/lib/sync/operator_file.ts', {
+  fallbackEmpty: true,
+  globals: { window: { setTimeout: fn => { fn(); return 1; }, clearTimeout: noop } },
+  mocks: id => id === 'obsidian' ? { TFile, TFolder, normalizePath: x => x.replace(/\\/g, '/').normalize('NFC'), Platform: { isMobile: false } }
     : id.includes('sync_log_manager') ? { SyncLogManager: { getInstance: () => ({ addLog: (...a) => logs.push(a), addOrUpdateLog: noop }) } }
-    : id === './remote_path_guard' ? { blockAliasedRemoteMutation: () => false }
-    : id.includes('helpers') ? helpers
-    : {} });
-const file = module.exports;
+    : id.includes('remote_path_guard') ? { blockAliasedRemoteMutation: () => false }
+    : id.includes('utils/helpers') ? helpers
+    : (id.includes('file_cloud_preview') || id.includes('http_api_service')) ? {}
+    : undefined,
+});
 
 function fixture(paths) {
   const items = new Map(paths.map(p => [p, new TFile(p)]));

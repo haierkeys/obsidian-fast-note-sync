@@ -3,29 +3,24 @@
 // an unhandled promise rejection, fall back to removing deletable entries inside temp-chunks,
 // and ensure the temp-chunks directory exists afterwards.
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import vm from "node:vm";
-import ts from "typescript";
+import { loadTsModule } from "./helpers/load_ts.mjs";
 
 const noop = () => {};
 const errors = [];
-const module = { exports: {} };
-const code = ts.transpileModule(fs.readFileSync("src/lib/sync/operator_file.ts", "utf8"), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-}).outputText;
-vm.runInNewContext(code, {
-  module, exports: module.exports, console, window: { setTimeout: () => 1, clearTimeout: noop },
-  require: id => id === "obsidian" ? { normalizePath: p => p, TFile: class {}, Platform: { isMobile: false } }
-    : id.includes("helpers") ? new Proxy({
+const { clearAllTempChunks, getTempChunksDir } = loadTsModule("src/lib/sync/operator_file.ts", {
+  fallbackEmpty: true,
+  globals: { window: { setTimeout: () => 1, clearTimeout: noop } },
+  mocks: id => id === "obsidian" ? { normalizePath: p => p, TFile: class {}, Platform: { isMobile: false } }
+    : id.includes("utils/helpers") ? new Proxy({
       dump: noop,
       dumpError: (...a) => errors.push(a),
       getPluginDir: () => ".obsidian/plugins/fast-note-sync",
     }, { get: (t, k) => t[k] ?? noop })
     : id.includes("sync_log_manager") ? { SyncLogManager: { getInstance: () => ({ addLog: noop, addOrUpdateLog: noop }) } }
     : id.includes("i18n") ? { $: k => k }
-    : {},
+    : (id.includes("file_cloud_preview") || id.includes("http_api_service")) ? {}
+    : undefined,
 });
-const { clearAllTempChunks, getTempChunksDir } = module.exports;
 
 // Scenario 1: rmdir(temp-chunks, true) fails with EPERM; one nested file can be deleted, another is locked
 {
