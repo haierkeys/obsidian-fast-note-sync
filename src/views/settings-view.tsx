@@ -59,7 +59,8 @@ export function parseRemoteConfigText(rawText: string): RemoteAuthConfig | null 
 }
 
 async function applyRemoteConfig(plugin: FastSync, config: RemoteAuthConfig): Promise<void> {
-  if (plugin.settings.api != config.api || plugin.settings.apiToken != config.apiToken) {
+  const vaultChanged = plugin.settings.vault !== config.vault;
+  if (plugin.settings.api != config.api || plugin.settings.apiToken != config.apiToken || vaultChanged) {
     plugin.wsSettingChange = true;
   }
   plugin.settings.api = config.api;
@@ -68,6 +69,11 @@ async function applyRemoteConfig(plugin: FastSync, config: RemoteAuthConfig): Pr
   plugin.clipboardReadTip = $("setting.remote.paste_success");
 
   plugin.localStorageManager.clearSyncTime();
+  // 切换远端库时同步触发运行时库级重置，避免旧库未完成下载标记串入新库
+  // Reset vault-scoped runtime state when switching vaults to avoid leaking stale markers across vaults
+  if (vaultChanged) {
+    plugin.syncRuntime?.onVaultReset(plugin);
+  }
   await plugin.saveAndReloadServices();
   plugin.settingTab.refresh();
 

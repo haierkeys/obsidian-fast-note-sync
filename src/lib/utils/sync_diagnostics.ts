@@ -40,12 +40,13 @@ export interface RoundCounts {
 
 export interface RoundSummary {
     syncType: SyncTypeLabel;
-    status: "success" | "cancelled";
+    status: "success" | "cancelled" | "error";
     hasChanges: boolean;
     failed: number;
     note: RoundCounts;
     file: RoundCounts;
     config: RoundCounts;
+    stalled?: boolean;
 }
 
 export interface StartupSnapshot {
@@ -139,7 +140,7 @@ function toRoundCounts(value: unknown): RoundCounts {
 }
 
 /** 只从 SyncSummary JSON 中取允许的数值 / 布尔 / 枚举字段，其他字段全部丢弃 */
-function parseRoundSummary(message: unknown, status: "success" | "cancelled"): RoundSummary {
+function parseRoundSummary(message: unknown, status: "success" | "cancelled" | "error"): RoundSummary {
     let parsed: Record<string, unknown> = {};
     if (typeof message === "string") {
         try {
@@ -159,6 +160,7 @@ function parseRoundSummary(message: unknown, status: "success" | "cancelled"): R
         note: toRoundCounts(parsed.note),
         file: toRoundCounts(parsed.file),
         config: toRoundCounts(parsed.config),
+        ...(parsed.stalled === true ? { stalled: true } : {}),
     };
 }
 
@@ -196,9 +198,15 @@ function append(level: DiagLevel, kind: DiagKind, detail?: DiagDetail): void {
 export function mirrorSyncLog(log: { action?: unknown; status?: unknown; message?: unknown } | null | undefined): void {
     if (!log) return;
     if (log.action === "SyncSummary") {
-        if (log.status !== "success" && log.status !== "cancelled") return;
+        // 保留停滞看门狗等发出的 error 级 SyncSummary / Preserve error-level SyncSummary entries (e.g. stall restarts)
+        if (log.status !== "success" && log.status !== "cancelled" && log.status !== "error") return;
         const summary = parseRoundSummary(log.message, log.status);
-        const level: DiagLevel = summary.status === "cancelled" || summary.failed > 0 ? "warn" : "info";
+        const level: DiagLevel =
+            summary.status === "error"
+                ? "error"
+                : summary.status === "cancelled" || summary.failed > 0
+                    ? "warn"
+                    : "info";
         append(level, "SyncRoundSummary", summary);
         roundSummaries.push(summary);
         if (roundSummaries.length > MAX_ROUND_SUMMARIES) {

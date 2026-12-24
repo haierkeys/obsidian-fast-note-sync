@@ -266,6 +266,11 @@ export class FileDownloadStorage {
       }
     }
     for (const [key, session] of stalled) {
+      // 异步清理前一个超时会话期间，当前会话可能已收齐分片进入落盘或被替换，须二次确认
+      // Re-verify before failing: the session may have entered completion or been replaced while awaiting an earlier cleanup
+      if (plugin.fileDownloadSessions.get(key) !== session || session.isCompleting) {
+        continue;
+      }
       plugin.fileDownloadSessions.delete(key);
       // 临时会话 sessionId 为空：用其自身临时目录名清理，绝不能以空 id 删除整个 temp-chunks 目录
       // Temp sessions have an empty sessionId: clean up by their own temp dir name, never the whole temp-chunks base

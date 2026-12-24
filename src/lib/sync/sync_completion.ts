@@ -153,11 +153,18 @@ export function checkSyncCompletion(
       plugin.localStorageManager.setMetadata("lastSyncSuccessTime", Date.now());
     }
 
-    void recoverInterruptedDownloads(plugin).catch((e) => dumpError("[Sync] Interrupted download recovery failed", e));
-
-    if (plugin.settings.cloudPreviewEnabled) {
-      void checkAndUploadAttachments(plugin);
-    }
+    // 串行执行中断下载恢复后再触发云预览，且新一轮同步已启动时跳过云预览避免竞态
+    // Run interrupted download recovery before cloud preview upload, skipping preview if a new sync round started
+    void (async () => {
+      try {
+        await recoverInterruptedDownloads(plugin);
+      } catch (e) {
+        dumpError("[Sync] Interrupted download recovery failed", e);
+      }
+      if (plugin.settings.cloudPreviewEnabled && !plugin.isSyncing && !plugin.syncState.activeSyncContext) {
+        void checkAndUploadAttachments(plugin);
+      }
+    })();
 
     void plugin.shareIndicatorManager?.syncWithServer();
 

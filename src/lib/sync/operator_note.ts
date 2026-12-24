@@ -1,11 +1,12 @@
 import { blockAliasedRemoteMutation } from "./remote_path_guard";
 import { decideRemoteDeleteAction } from "./remote_delete_guard";
-import { safeWriteConflictBackups, markConflictPath } from "./conflict_manager";
+import { safeWriteConflictBackups, markConflictPath, clearConflictPath, clearConflictBackupsForPath } from "./conflict_manager";
 import {
   probeEmptyNoteInsteadOfUpload,
   consumeEmptyNoteProbe,
   isEmptyNoteProbePending,
   markEmptyNoteConfirmedAbsent,
+  clearEmptyNoteConfirmedAbsent,
   releaseEmptyNoteProbe,
   clearEmptyNoteProbes,
 } from "./empty_note_probe";
@@ -117,8 +118,9 @@ export const noteDelete = async function (file: TAbstractFile, plugin: FastSync,
   }
 
   await plugin.lockManager.withLock(file.path, async () => {
-    // 清理可能存在的待确认上传记录，避免 pending map 内存泄漏
-    // Clean up any pending note modify record to avoid memory leak
+    // 清理可能存在的待确认上传记录与滞留的空白探测标记
+    // Clean up any pending note modify record and stale empty-note confirmed-absent mark
+    clearEmptyNoteConfirmedAbsent(plugin, file.path)
     plugin.pendingNoteModifies.delete(file.path)
     plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
     plugin.addIgnoredFile(file.path)
@@ -153,8 +155,9 @@ export const noteDeleteByPath = async function (filePath: string, plugin: FastSy
   if (plugin.lastSyncPathDeleted.has(filePath)) return
 
   await plugin.lockManager.withLock(filePath, async () => {
-    // 清理可能存在的待确认上传记录，避免 pending map 内存泄漏
-    // Clean up any pending note modify record to avoid memory leak
+    // 清理可能存在的待确认上传记录与滞留的空白探测标记
+    // Clean up any pending note modify record and stale empty-note confirmed-absent mark
+    clearEmptyNoteConfirmedAbsent(plugin, filePath)
     plugin.pendingNoteModifies.delete(filePath)
     plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
     plugin.addIgnoredFile(filePath)
@@ -215,6 +218,8 @@ export const noteRename = async function (file: TAbstractFile, oldfile: string, 
 
   // 重命名涉及两个路径，我们锁定新路径，旧路径由调用方或原子性保证
   await plugin.lockManager.withLock(file.path, async () => {
+    clearEmptyNoteConfirmedAbsent(plugin, oldfile)
+    clearEmptyNoteConfirmedAbsent(plugin, file.path)
     plugin.addIgnoredFile(file.path)
     try {
       const { mtime, size } = file.stat
@@ -339,6 +344,16 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
               SyncLogManager.getInstance().addLog('receive', 'NoteModifyConflict', `本地存在未同步的改动，跳过服务端覆盖，等待下一轮同步处理冲突: ${normalizedPath}`, 'cancelled', data.path)
               return
             }
+
+            // 双端内容已完全一致且路径仍在冲突列表时，自动解除冲突并清理备份
+            // Auto-resolve conflict and remove backups when remote content converges identically with local content
+            if (plugin.syncState.conflictedPaths.has(normalizedPath)) {
+              clearConflictPath(plugin, normalizedPath)
+              void clearConflictBackupsForPath(plugin, normalizedPath).catch((err) =>
+                dumpError(`[FastSync] Failed to clear converged conflict backups: ${normalizedPath}`, err),
+              )
+              dump(`[FastSync] Auto-resolved conflict on identical remote content: ${normalizedPath}`)
+            }
           }
 
           await plugin.app.vault.modify(file, data.content, { ...(data.ctime > 0 && { ctime: data.ctime }), ...(data.mtime > 0 && { mtime: data.mtime }) })
@@ -372,8 +387,9 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
         // Server version overrides local; clear pending to avoid incremental filter bypass loop
         plugin.pendingNoteModifies.delete(data.path)
         plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
-        // 服务端推送新内容说明该路径已被创建/更新，清理可能残留 de deleteAck pending
-        // Server push means path was created/updated; clear any stale deleteAck pending
+        // 服务端推送新内容说明该路径已被创建/更新，清理可能残留 de deleteAck pending 与空笔记缺失标记
+        // Server push means path was created/updated; clear any stale deleteAck pending and confirmed-absent mark
+        clearEmptyNoteConfirmedAbsent(plugin, normalizedPath)
         plugin.pendingNoteDeleteAcks.delete(data.path)
       } finally {
         window.setTimeout(() => {

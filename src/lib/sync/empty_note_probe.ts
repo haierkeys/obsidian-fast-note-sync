@@ -58,9 +58,14 @@ export class EmptyNoteProbe implements SyncLifecycleParticipant {
    * Returns true when the upload was intercepted.
    */
   probeInsteadOfUpload(plugin: FastSync, path: string, content: string, baseHash: string | null): boolean {
-    if (content.trim().length !== 0) return false;
-    if (baseHash !== null) return false;
     const key = this.key(path);
+    if (content.trim().length !== 0) {
+      // 笔记已变为非空，清掉可能滞留的“已确认缺失”一次性标记
+      // Note is now non-empty; clear any stale confirmed-absent marker
+      this.confirmedAbsent.delete(key);
+      return false;
+    }
+    if (baseHash !== null) return false;
     if (plugin.syncState.conflictedPaths.has(path) || plugin.syncState.conflictedPaths.has(key)) return false;
     // 探测已确认服务端没有该笔记：本次上传就是探测结论的落地，直接放行
     // Probe already confirmed the server doesn't have this note: this upload lands the verdict
@@ -135,6 +140,14 @@ export class EmptyNoteProbe implements SyncLifecycleParticipant {
   }
 
   /**
+   * #205：清除某路径的“已确认缺失”一次性标记（笔记变为非空、删除、重命名或远端写入时调用）
+   * #205: clear a stale confirmed-absent mark when the note becomes non-empty, deleted, renamed, or remotely updated.
+   */
+  clearConfirmedAbsent(path: string): void {
+    this.confirmedAbsent.delete(this.key(path));
+  }
+
+  /**
    * #205：主动放弃某路径的在途探测登记（服务端回了普通错误等），不影响“已确认缺失”标记
    * #205: drop the in-flight probe registration without touching the confirmed-absent mark.
    */
@@ -171,6 +184,10 @@ export function isEmptyNoteProbePending(plugin: FastSync, path: string): boolean
 
 export function markEmptyNoteConfirmedAbsent(plugin: FastSync, path: string): void {
   getSyncRuntime(plugin).emptyNoteProbe.markConfirmedAbsent(path);
+}
+
+export function clearEmptyNoteConfirmedAbsent(plugin: FastSync, path: string): void {
+  getSyncRuntime(plugin).emptyNoteProbe.clearConfirmedAbsent(path);
 }
 
 export function releaseEmptyNoteProbe(plugin: FastSync, path: string): void {

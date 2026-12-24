@@ -196,7 +196,7 @@ export class FileDownloadCommitStore implements SyncLifecycleParticipant {
     if (commits.size === 0) return 0;
     let requested = 0;
     for (const path of Array.from(commits.keys())) {
-      if (getPluginUnloading() || !plugin.settings.syncEnabled) break;
+      if (getPluginUnloading() || !plugin.settings.syncEnabled || plugin.isSyncing || plugin.syncState?.activeSyncContext) break;
       if (Array.from(plugin.fileDownloadSessions.values()).some((s) => normalizePath(s.path) === path)) continue;
       const meta = this.read(plugin, path);
       if (!meta) {
@@ -247,6 +247,9 @@ export class FileDownloadCommitStore implements SyncLifecycleParticipant {
         }
         continue;
       }
+      // 发起无 context 恢复下载前再次确认没有新一轮同步占用，避免回包被 context 过滤丢弃
+      // Re-check before sending a contextless recovery download so a new sync round cannot drop it
+      if (plugin.isSyncing || plugin.syncState?.activeSyncContext) break;
       this.mark(plugin, path, { ...meta, attempts, lastAttemptAt: now });
       SyncLogManager.getInstance().addLog(
         "receive",

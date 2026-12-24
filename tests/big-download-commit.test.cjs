@@ -201,7 +201,9 @@ function createFixture({ withAppend = true, existing = null, readonly = false } 
       vault: "v",
     },
     syncState: {
-      activeSyncContext: "ctx",
+      // 中断恢复仅在同步轮次结束后（activeSyncContext 已清空）运行
+      // Interrupted recovery runs between sync rounds when activeSyncContext is cleared
+      activeSyncContext: null,
       pendingFilePushPageIndex: new Map(),
     },
     pendingUploadHashes: new Map(),
