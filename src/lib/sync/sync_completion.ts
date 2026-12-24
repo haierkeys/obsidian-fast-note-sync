@@ -4,6 +4,7 @@ import {
   sweepStalledDownloadSessions,
   recoverInterruptedDownloads,
   checkAndUploadAttachments,
+  cleanupFileUploadGuards,
 } from "./operator_file";
 import { getSyncRuntime } from "./sync_runtime";
 import { $ } from "../../i18n/lang";
@@ -237,6 +238,10 @@ export function cancelSync(plugin: FastSync): void {
   // Trigger unified cancel cleanup across session-scoped stateful sub-modules.
   // 触发各会话级有状态子模块取消清理（下载守卫、上传追踪、空白笔记探测、批发送会话）。
   runtime.onCancel();
+  // Sync cancelled: stop waiting for Acks; clear in-flight attachment upload snapshots
+  // (#325, also covers plugin unload).
+  // 取消同步后不再等待 Ack，清掉附件在途上传快照（#325，同时覆盖插件卸载路径）。
+  cleanupFileUploadGuards(plugin);
   // Clear concurrency slots and cancel queued waiters so the next sync round does not stall.
   // 释放并发槽位并取消排队等待者，防止下一轮同步卡死。
   plugin.concurrencyLimiter?.clear();

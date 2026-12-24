@@ -1,4 +1,4 @@
-import { TFile } from "obsidian";
+import { TFile, normalizePath } from "obsidian";
 import { dumpError } from "../../utils/helpers";
 import { SyncLogManager } from "../sync_log_manager";
 import type FastSync from "../../../main";
@@ -23,6 +23,24 @@ export interface ActiveUploadState {
 }
 
 /**
+ * Snapshot of attachment bytes actually sent, awaiting FileUploadAck.
+ * 已发送待 FileUploadAck 确认的附件字节快照。
+ */
+export interface SentFileUploadSnapshot {
+  /**
+   * Hash of the bytes actually sent.
+   * 实际发送字节的哈希。
+   */
+  hash: string;
+}
+
+/**
+ * Per-path cap for sent upload snapshots awaiting acknowledgement.
+ * 单路径待确认上传快照上限。
+ */
+const SENT_UPLOAD_QUEUE_LIMIT = 32;
+
+/**
  * Attachment upload tracker: manages active uploads, sessionId <-> path mappings,
  * ACK timeout timers, bounded retries, and owning sync contexts.
  * 附件上传会话追踪器：管理活跃上传任务、sessionId <-> path 双向映射、
@@ -35,6 +53,7 @@ export class FileUploadTracker implements SyncLifecycleParticipant {
   private readonly ackTimers = new Map<string, number>();
   private readonly retries = new Map<string, number>();
   private readonly contexts = new Map<string, string | null>();
+  private readonly sentUploads = new Map<string, SentFileUploadSnapshot[]>();
 
   /**
    * Clear all upload tracking state on disconnect.
@@ -159,6 +178,70 @@ export class FileUploadTracker implements SyncLifecycleParticipant {
   }
 
   /**
+   * Record a sent upload snapshot for a path (FIFO, bounded per path).
+   * 记录指定路径的待确认上传快照（FIFO，单路径有上限）。
+   * @param path File path / 文件路径
+   * @param snapshot Snapshot of the bytes sent / 已发送字节的快照
+   */
+  recordSentUpload(path: string, snapshot: SentFileUploadSnapshot): void {
+    const key = normalizePath(path);
+    let queue = this.sentUploads.get(key);
+    if (!queue) {
+      queue = [];
+      this.sentUploads.set(key, queue);
+    }
+    queue.push(snapshot);
+    if (queue.length > SENT_UPLOAD_QUEUE_LIMIT) queue.shift();
+  }
+
+  /**
+   * Take the oldest sent snapshot for a path.
+   * 取走指定路径最早的待确认上传快照。
+   * @param path File path / 文件路径
+   * @returns Oldest snapshot if present / 最早的快照（若存在）
+   */
+  takeSentUpload(path: string): SentFileUploadSnapshot | undefined {
+    const key = normalizePath(path);
+    const queue = this.sentUploads.get(key);
+    if (!queue) return undefined;
+    const snapshot = queue.shift();
+    if (queue.length === 0) this.sentUploads.delete(key);
+    return snapshot;
+  }
+
+  /**
+   * Remove a specific sent snapshot when that upload fails or is cancelled.
+   * 上传失败或被取消时移除指定的发送快照。
+   * @param path File path / 文件路径
+   * @param snapshot Snapshot to remove / 要移除的快照
+   */
+  removeSentUpload(path: string, snapshot: SentFileUploadSnapshot): void {
+    const key = normalizePath(path);
+    const queue = this.sentUploads.get(key);
+    if (!queue) return;
+    const index = queue.indexOf(snapshot);
+    if (index >= 0) queue.splice(index, 1);
+    if (queue.length === 0) this.sentUploads.delete(key);
+  }
+
+  /**
+   * Drop all sent snapshots for a path (remote overwrite, delete or rename landed).
+   * 清空指定路径的全部发送快照（远端覆盖、删除或改名已落地）。
+   * @param path File path / 文件路径
+   */
+  clearSentUploadsForPath(path: string): void {
+    this.sentUploads.delete(normalizePath(path));
+  }
+
+  /**
+   * Drop all sent snapshots (disconnect, cancel or unload).
+   * 清空全部发送快照（断线、取消同步或卸载时）。
+   */
+  clearSentUploads(): void {
+    this.sentUploads.clear();
+  }
+
+  /**
    * Clear timer, active upload, and session mapping for a path.
    * 清理指定路径的活跃上传、定时器与会话映射。
    * @param path File path / 文件路径
@@ -190,6 +273,7 @@ export class FileUploadTracker implements SyncLifecycleParticipant {
     plugin.syncState.pendingFilePushPageIndex.delete(path);
     this.clearTracking(path);
     this.clearPathMeta(path);
+    this.clearSentUploadsForPath(path);
     if (checkpointKey) {
       try {
         plugin.app.saveLocalStorage(checkpointKey, null);
@@ -236,6 +320,7 @@ export class FileUploadTracker implements SyncLifecycleParticipant {
   ): void {
     const context = this.contexts.get(path);
     this.clearTracking(path);
+    this.clearSentUploadsForPath(path);
     plugin.concurrencyLimiter.releaseSlot(path);
     if (getPluginUnloading() || !plugin.websocket.isOpen || context !== plugin.syncState.activeSyncContext) return;
     const attempts = (this.retries.get(path) || 0) + 1;
@@ -264,8 +349,8 @@ export class FileUploadTracker implements SyncLifecycleParticipant {
   }
 
   /**
-   * Clear all tracked uploads, sessions, retries, and timers.
-   * 清空全部上传队列追踪状态与定时器。
+   * Clear all tracked uploads, sessions, retries, timers, and sent snapshots.
+   * 清空全部上传队列追踪状态、会话、重试、定时器与发送快照。
    */
   clearAll(): void {
     for (const timer of this.ackTimers.values()) window.clearTimeout(timer);
@@ -276,6 +361,7 @@ export class FileUploadTracker implements SyncLifecycleParticipant {
     this.activeUploads.clear();
     this.sessionIdToPath.clear();
     this.pathToSessionId.clear();
+    this.sentUploads.clear();
   }
 
   /**

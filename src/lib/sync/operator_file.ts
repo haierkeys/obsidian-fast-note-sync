@@ -33,6 +33,7 @@ import { HttpApiService } from "../api/http_api_service";
 import type FastSync from "../../main";
 
 import { getSyncRuntime, getLatestSyncRuntime } from "./sync_runtime";
+import type { SentFileUploadSnapshot } from "./file/file_upload_tracker";
 import { isPluginUnloading, setPluginUnloading } from "./file/file_runtime";
 import {
   STREAM_COMMIT_MIN_BYTES,
@@ -76,7 +77,65 @@ export const BINARY_PREFIX_FILE_SYNC = "00";
  */
 export function invalidateFileDownloads(plugin: FastSync): void {
   getSyncRuntime(plugin).downloadGuard.invalidate();
+  // After disconnect no Ack will arrive on the old connection; drop in-flight upload snapshots too.
+  // 连接断开后旧连接不会再有 Ack，在途上传快照一并作废。
+  cleanupFileUploadGuards(plugin);
 }
+
+/**
+ * Clear all in-flight upload snapshots (disconnect, cancelSync or unload).
+ * 清理插件实例的全部在途上传快照（断线、取消同步或卸载时调用）。
+ * @param plugin Optional plugin instance / 可选的插件实例
+ */
+export const cleanupFileUploadGuards = (plugin?: FastSync): void => {
+  if (plugin) {
+    getSyncRuntime(plugin).uploadTracker.clearSentUploads();
+    return;
+  }
+  getLatestSyncRuntime()?.uploadTracker.clearSentUploads();
+};
+
+/**
+ * Drop sent upload snapshots for a path.
+ * 清空指定路径的在途上传快照。
+ * @param plugin Plugin instance / 插件实例
+ * @param path File path / 文件路径
+ */
+const clearSentFileUploadsForPath = (plugin: FastSync, path: string): void => {
+  getSyncRuntime(plugin).uploadTracker.clearSentUploadsForPath(path);
+};
+
+/**
+ * Remote overwrite, delete or rename landed: drop the path's in-flight upload snapshots and
+ * pending upload hashes so a late old Ack cannot roll the new baseline back to the old upload.
+ * 远端覆盖、删除或重命名已落地：作废该路径的在途上传快照与待确认哈希，
+ * 避免迟到的旧 Ack 消费快照后把已建立的新基线回退成旧上传内容。
+ * @param plugin Plugin instance / 插件实例
+ * @param path File path / 文件路径
+ */
+const clearFileUploadStateForPath = (plugin: FastSync, path: string): void => {
+  clearSentFileUploadsForPath(plugin, path);
+  if (!plugin.pendingUploadHashes) return;
+  let removed = false;
+  for (const key of new Set([path, normalizePath(path)])) {
+    if (plugin.pendingUploadHashes.delete(key)) removed = true;
+  }
+  if (removed && typeof plugin.localStorageManager?.savePending === "function") {
+    plugin.localStorageManager.savePending("pendingUploadHashes", plugin.pendingUploadHashes);
+  }
+};
+
+/**
+ * Advance the confirmed baseline only: sync hash map gets the sent hash while the (0, 0) cache
+ * entry can never match a real stat, so getValidHash is forced to miss.
+ * 只推进已确认基准：同步哈希表收到发送哈希，缓存项配 mtime=0/size=0 使 getValidHash 必然失效。
+ * @param plugin Plugin instance / 插件实例
+ * @param path File path / 文件路径
+ * @param hash Confirmed content hash / 已确认的内容哈希
+ */
+const advanceFileUploadBaseline = (plugin: FastSync, path: string, hash: string): void => {
+  plugin.fileHashManager.setFileHash(path, hash, 0, 0);
+};
 
 /**
  * Capture local file stats for the download commit guard.
@@ -288,6 +347,7 @@ export const fileDelete = async function (file: TAbstractFile, plugin: FastSync,
   runtime.downloadCommits.clear(plugin, file.path);
 
   await plugin.lockManager.withLock(file.path, async () => {
+    clearSentFileUploadsForPath(plugin, file.path);
     // If the file is uploading or queued, cancel the upload instead of sending a server delete message
     // 如果该文件正在上传或在队列中，则标记为取消，且不再发送服务端删除消息
     if (runtime.uploadTracker.hasActiveUpload(file.path)) {
@@ -334,6 +394,7 @@ export const fileDeleteByPath = async function (filePath: string, plugin: FastSy
 
   const runtime = getSyncRuntime(plugin);
   await plugin.lockManager.withLock(filePath, async () => {
+    clearSentFileUploadsForPath(plugin, filePath);
     if (runtime.uploadTracker.hasActiveUpload(filePath)) {
       runtime.uploadTracker.cancelActive(filePath, plugin);
       plugin.fileHashManager.removeFileHash(filePath);
@@ -524,6 +585,7 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
     runtime.uploadTracker.setActiveUpload(data.path, uploadState);
     runtime.uploadTracker.setContext(data.path, plugin.syncState.activeSyncContext);
 
+    let sentSnapshot: SentFileUploadSnapshot | null = null;
     try {
       let content: ArrayBuffer | null = null;
       try {
@@ -541,11 +603,18 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
         return;
       }
 
-      const contentHash = await hashFileAsync(plugin.app, file.path);
+      // Hash the exact bytes about to be uploaded; a second read could see different content.
+      // 哈希直接取自即将上传的字节，避免读取与重新读盘之间文件被改导致字节与哈希不同源。
+      const contentHash = await hashArrayBuffer(content);
       logMemorySnapshot(`after upload hash ${file.path}`);
+      // Record the snapshot actually sent; FileUploadAck verifies local content against it.
+      // 记录本次实际发送的快照，FileUploadAck 到达时据此校验本地内容是否仍等于上传内容。
+      sentSnapshot = { hash: contentHash };
+      runtime.uploadTracker.recordSentUpload(data.path, sentSnapshot);
+      // Temporarily store hash in pending map, update hashManager only after server FileUploadAck.
+      // 将 hash 暂存到 pending map，等待服务端 FileUploadAck 后再写入 hashManager。
       plugin.pendingUploadHashes.set(data.path, contentHash);
       plugin.localStorageManager.savePending("pendingUploadHashes", plugin.pendingUploadHashes);
-      plugin.fileHashManager.setFileHash(data.path, contentHash, file.stat.mtime, file.stat.size);
 
       // Resume upload: load the last interrupted checkpoint from localStorage
       // 断点续传：从 localStorage 读取上次中断的 checkpoint
@@ -646,6 +715,7 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
 
         if (sendResult === "closed") {
           dump(`Upload interrupted for ${data.path} at chunk ${i}/${actualTotalChunks} (connection closed), will resume after reconnect`);
+          if (sentSnapshot) runtime.uploadTracker.removeSentUpload(data.path, sentSnapshot);
           SyncLogManager.getInstance().addOrUpdateLog({
             id: data.sessionId,
             type: "send",
@@ -659,6 +729,7 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
         }
 
         if (uploadState.cancelled) {
+          if (sentSnapshot) runtime.uploadTracker.removeSentUpload(data.path, sentSnapshot);
           const currentSessionId = runtime.uploadTracker.getSessionByPath(data.path);
           if (!currentSessionId || currentSessionId === data.sessionId) {
             try { plugin.app.saveLocalStorage(checkpointKey, null); } catch {
@@ -669,6 +740,7 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
           return;
         }
         if (sendResult === "cancelled" || isPluginUnloading) {
+          if (sentSnapshot) runtime.uploadTracker.removeSentUpload(data.path, sentSnapshot);
           try { plugin.app.saveLocalStorage(checkpointKey, null); } catch {
             // Ignore localStorage cleanup errors
             // 忽略本地存储清理失败
@@ -721,6 +793,7 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
       }
     } catch (e) {
       dump(`Upload process error for ${data.path}`, e);
+      if (sentSnapshot) runtime.uploadTracker.removeSentUpload(data.path, sentSnapshot);
       try { plugin.app.saveLocalStorage(checkpointKey, null); } catch {
         // Ignore localStorage cleanup errors
         // 忽略本地存储清理失败
@@ -754,6 +827,10 @@ export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdate
   }
   if (skipNotePathAttachmentMessage(plugin, "FileUpdate", [data.path], data.pageIndex)) return;
   const runtime = getSyncRuntime(plugin);
+  // Server push will overwrite the path: drop in-flight upload snapshots so a late old Ack cannot
+  // confirm stale bytes while the remote version is being applied.
+  // 服务端推送将覆盖该路径：作废在途上传快照，避免迟到旧 Ack 在远端版本落盘前确认陈旧字节。
+  clearSentFileUploadsForPath(plugin, data.path);
   if (isLargeBinarySyncRisk(data.size, plugin)) {
     dump(`Skip file download for large attachment (${describeBinarySyncLimit(plugin)} limit): ${data.path}`, data.size);
     runtime.downloadStorage.notifyLargeFileSkipped(plugin, data.path, data.size, `Fast Note Sync skipped large file download: ${data.path}`);
@@ -889,6 +966,10 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
         await plugin.app.fileManager.trashFile(file);
         plugin.fileHashManager.removeFileHash(normalizedPath);
         plugin.lastSyncMtime.delete(normalizedPath);
+        // Server deleted the path: drop old upload snapshots and pending hashes so a late old Ack
+        // cannot rebuild a baseline for the deleted path.
+        // 服务端已删除该路径：作废旧上传快照与待确认哈希，避免迟到旧 Ack 为已删路径重建基线。
+        clearFileUploadStateForPath(plugin, data.path);
         if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
           plugin.localStorageManager.setMetadata("lastFileSyncTime", data.lastTime);
         }
@@ -900,6 +981,7 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
       }
     } else {
       runtime.downloadCommits.clear(plugin, normalizedPath);
+      clearFileUploadStateForPath(plugin, data.path);
     }
   }, { maxRetries: 5, retryInterval: 100 }).catch((e) => {
     dumpError(`[FastSync] Failed to receiveFileSyncDelete: ${normalizedPath}`, e);
@@ -926,6 +1008,7 @@ export const receiveFileSyncMtime = async function (data: ReceiveMtimeMessage, p
   const completionPage = pendingPage ?? data.pageIndex;
   runtime.uploadTracker.clearTracking(data.path);
   runtime.uploadTracker.clearPathMeta(data.path);
+  clearSentFileUploadsForPath(plugin, data.path);
   plugin.syncState.pendingFilePushPageIndex.delete(data.path);
   plugin.concurrencyLimiter.releaseSlot(data.path);
 
@@ -1268,6 +1351,10 @@ export const receiveFileSyncRename = async function (
     if (data.contentHash) {
       downloadingSession.contentHash = data.contentHash;
     }
+    // The old path was renamed on the server: drop its in-flight upload state so a late old Ack
+    // leaves no baseline at the vanished path.
+    // 旧路径已在服务端改名，作废旧路径的在途上传状态，避免迟到旧 Ack 为已不存在的路径留下基线。
+    clearFileUploadStateForPath(plugin, data.oldPath);
     plugin.recordSyncCompleted("file", data.pageIndex);
     return;
   }
@@ -1316,6 +1403,11 @@ export const receiveFileSyncRename = async function (
             isCurrent && renamedFile instanceof TFile ? renamedFile.stat.size : 0,
           );
         }
+        // Remote rename landed: the old path is gone and the new path now holds the remote version;
+        // drop in-flight upload state for both paths so a late old Ack cannot roll the baseline back.
+        // 远端改名已落地：旧路径不再存在、新路径由远端版本接管，清理两路径的在途上传状态，避免迟到旧 Ack 回退新基线。
+        clearFileUploadStateForPath(plugin, data.oldPath);
+        clearFileUploadStateForPath(plugin, data.path);
 
         if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
           plugin.localStorageManager.setMetadata("lastFileSyncTime", data.lastTime);
@@ -1343,6 +1435,8 @@ export const receiveFileSyncRename = async function (
             runtime.downloadCommits.clear(plugin, normalizedOldPath);
             runtime.downloadCommits.clear(plugin, normalizedNewPath);
             plugin.fileHashManager.setFileHash(data.path, data.contentHash, targetFile.stat.mtime, targetFile.stat.size);
+            clearFileUploadStateForPath(plugin, data.oldPath);
+            clearFileUploadStateForPath(plugin, data.path);
             plugin.recordSyncCompleted("file", data.pageIndex);
             return;
           }
@@ -1351,6 +1445,10 @@ export const receiveFileSyncRename = async function (
 
       dump(`Local attachment not found for rename, requesting RePush: ${data.oldPath} -> ${data.path}`);
       runtime.downloadCommits.clear(plugin, normalizedOldPath);
+      // The old path was renamed on the server: drop its in-flight upload state so a late old Ack
+      // leaves no baseline at the vanished path.
+      // 旧路径已被服务端改名：作废旧路径在途上传状态，避免迟到旧 Ack 为不存在的路径留下基线。
+      clearFileUploadStateForPath(plugin, data.oldPath);
       void plugin.websocket.SendMessage("FileRePush", {
         vault: plugin.settings.vault,
         path: data.path,
@@ -1492,6 +1590,10 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
       }
       plugin.fileHashManager.setFileHash(session.path, contentHash, session.mtime, session.size);
       plugin.lastSyncMtime.set(session.path, session.mtime);
+      // Remote version committed: drop old upload snapshots and pending hashes so a late old Ack
+      // cannot roll the freshly established baseline back.
+      // 远端版本已写盘：作废旧上传快照与待确认哈希，防止迟到旧 Ack 回退刚建立的新基线。
+      clearFileUploadStateForPath(plugin, session.path);
       runtime.downloadCommits.clear(plugin, normalizedPath);
       commit.marked = false;
       dump(`Download complete and hash updated for: ${session.path}`, contentHash);
@@ -1567,21 +1669,26 @@ export const receiveFileRenameAck = function (data: { lastTime?: number }, plugi
  * @param data FileUploadAck payload / FileUploadAck 消息载荷
  * @param plugin Plugin instance / 插件实例
  */
-export const receiveFileUploadAck = function (
+export const receiveFileUploadAck = async function (
   data: { lastTime?: number; path?: string; pathHash?: string },
   plugin: FastSync,
 ) {
+  // Server confirmed the upload: finish synchronous bookkeeping first (release slot, settle
+  // page, clear watchdog), then verify local content asynchronously. Cache only when it still
+  // matches the sent bytes; otherwise advance the baseline only.
+  // 服务端确认上传成功，先同步完成记账（释放槽位、归账分页、清看门狗），
+  // 再异步校验本地内容是否仍是发送时的字节：只有一致才写哈希缓存，不一致只推进同步基准。
   const runtime = getSyncRuntime(plugin);
+  let path: string | undefined;
+  let sent: SentFileUploadSnapshot | undefined;
+  let confirmedHash: string | undefined;
   if (data.path) {
-    runtime.uploadTracker.clearTracking(data.path);
-    runtime.uploadTracker.clearPathMeta(data.path);
-    const contentHash = plugin.pendingUploadHashes.get(data.path);
-    if (contentHash !== undefined) {
-      const file = plugin.app.vault.getFileByPath(normalizePath(data.path));
-      plugin.fileHashManager.setFileHash(data.path, contentHash, file?.stat.mtime || 0, file?.stat.size || 0);
-      plugin.pendingUploadHashes.delete(data.path);
-      plugin.localStorageManager.savePending("pendingUploadHashes", plugin.pendingUploadHashes);
-    }
+    path = data.path;
+    runtime.uploadTracker.clearTracking(path);
+    runtime.uploadTracker.clearPathMeta(path);
+    sent = runtime.uploadTracker.takeSentUpload(path);
+    confirmedHash = sent?.hash ?? plugin.pendingUploadHashes?.get(path);
+    plugin.concurrencyLimiter.releaseSlot(path);
   }
   if (data.pathHash) {
     const vaultName = plugin.app.vault.getName();
@@ -1594,12 +1701,51 @@ export const receiveFileUploadAck = function (
     plugin.localStorageManager.setMetadata("lastFileSyncTime", data.lastTime);
     dump(`FileUploadAck: lastFileSyncTime updated to`, data.lastTime);
   }
-  if (data.path) {
-    plugin.concurrencyLimiter.releaseSlot(data.path);
-  }
-  const pushPageIndex = data.path ? plugin.syncState.pendingFilePushPageIndex.get(data.path) : undefined;
-  if (data.path) plugin.syncState.pendingFilePushPageIndex.delete(data.path);
+  const pushPageIndex = path ? plugin.syncState.pendingFilePushPageIndex.get(path) : undefined;
+  if (path) plugin.syncState.pendingFilePushPageIndex.delete(path);
   plugin.recordSyncCompleted("file", pushPageIndex);
+
+  if (!path || confirmedHash === undefined) return;
+  // The server only confirmed the bytes actually sent; a local edit in flight must not pair the old hash with the new stat.
+  // 服务端确认的内容只是实际发送的字节；上传期间若本地又改了，不能把旧哈希配到新 stat 上。
+  let file: TFile | null = null;
+  try {
+    file = plugin.app.vault.getFileByPath(normalizePath(path));
+  } catch {
+    file = null;
+  }
+  let verified = false;
+  let diskHash: string | null = null;
+  let frozenMtime = 0;
+  let frozenSize = 0;
+  if (file) {
+    // Snapshot stat before hashing so a concurrent edit cannot get the old hash cached under the new stat.
+    // 先固定 stat 再校验哈希：等待期间若附件又被编辑，不能用新 stat 配旧哈希写入缓存。
+    frozenMtime = file.stat.mtime;
+    frozenSize = file.stat.size;
+    try {
+      diskHash = await hashFileAsync(plugin.app, normalizePath(path));
+      verified = true;
+    } catch (e) {
+      dumpError(`[FastSync] FileUploadAck failed to read current attachment: ${path}`, e);
+    }
+  }
+  if (verified && diskHash === confirmedHash) {
+    plugin.fileHashManager.setFileHash(path, confirmedHash, frozenMtime, frozenSize);
+  } else {
+    advanceFileUploadBaseline(plugin, path, confirmedHash);
+    if (!file) dump(`FileUploadAck: local attachment gone, baseline advanced only: ${path}`);
+  }
+  // Clear the pending entry only when the content state is known (file gone or read succeeded)
+  // and it still holds the confirmed hash; a read failure keeps pending like note/config so the
+  // incremental scan cannot skip the path on its mtime filter.
+  // 仅当内容状态已判定（本地已删或读取成功）且 pending 仍是本次确认的哈希时才清除；
+  // 读取失败时保留 pending，与笔记/配置一致，避免增量扫描按 mtime 跳过该路径。
+  const contentStateKnown = !file || verified;
+  if (contentStateKnown && plugin.pendingUploadHashes?.get(path) === confirmedHash) {
+    plugin.pendingUploadHashes.delete(path);
+    plugin.localStorageManager.savePending("pendingUploadHashes", plugin.pendingUploadHashes);
+  }
 };
 
 /**
