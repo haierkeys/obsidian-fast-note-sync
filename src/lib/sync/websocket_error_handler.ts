@@ -130,11 +130,34 @@ export async function handleConflictError(data: StructuredMessageData, plugin: F
   }
 }
 
+type SyncErrorCategory = "note" | "file" | "setting" | "folder";
+
+/**
+ * Resolves which sync category owns an error response carrying a path.
+ * 根据消息动作前缀与各类型待推送页索引表，判定带 path 的错误响应归属的同步类型。
+ */
+function resolveErrorSyncCategory(msgAction: string, path: string, plugin: FastSync): SyncErrorCategory {
+  if (msgAction.startsWith("Note")) return "note";
+  if (msgAction.startsWith("Setting")) return "setting";
+  if (msgAction.startsWith("Folder")) return "folder";
+  if (msgAction.startsWith("File")) return "file";
+
+  if (plugin.syncState?.pendingNotePushPageIndex?.has(path)) return "note";
+  if (plugin.syncState?.pendingConfigPushPageIndex?.has(path)) return "setting";
+  if (plugin.syncState?.pendingFilePushPageIndex?.has(path)) return "file";
+
+  return path.endsWith(".md") ? "note" : "file";
+}
+
 /**
  * Dispatches non-2xx WebSocket responses (empty-note probe release, 530 conflict, 463 upload session, generic errors).
  * 分发非 2xx WebSocket 错误响应（空白笔记探测释放、530 冲突、463 上传会话不存在及通用错误处理）。
  */
-export function handleWebSocketErrorResponse(data: StructuredMessageData, plugin: FastSync): void {
+export function handleWebSocketErrorResponse(
+  data: StructuredMessageData,
+  plugin: FastSync,
+  msgAction: string = "",
+): void {
   // #205：空白笔记探测收到普通错误回复（如 NoteRePush 被拒）：放弃在途登记，下一次扫描可重新查询
   // #205: an empty-note probe got a plain error reply (e.g. NoteRePush rejected): release the
   // in-flight registration so the next scan can probe again
@@ -169,11 +192,20 @@ export function handleWebSocketErrorResponse(data: StructuredMessageData, plugin
     } else if (data.data && typeof data.data.path === "string") {
       const path = data.data.path;
       plugin.concurrencyLimiter.releaseSlot(path);
-      // 消费所属下载页索引并按页归账，避免协商分页模式下通用错误导致页桶永久未完成
-      // Consume owning download page index and attribute completion to that page to avoid stalling negotiated paged syncs on generic errors
-      const pushPageIndex = plugin.syncState.pendingFilePushPageIndex.get(path);
-      plugin.syncState.pendingFilePushPageIndex.delete(path);
-      plugin.recordSyncCompleted("file", pushPageIndex);
+      // 按真实同步类型消费所属下载页索引并归账，避免笔记/配置报错误记到 file 导致原分页永久卡死
+      // Consume owning download page index for the actual sync category to avoid stalling note/config pages
+      const category = resolveErrorSyncCategory(msgAction, path, plugin);
+      const pageMap =
+        category === "note"
+          ? plugin.syncState?.pendingNotePushPageIndex
+          : category === "setting"
+            ? plugin.syncState?.pendingConfigPushPageIndex
+            : category === "file"
+              ? plugin.syncState?.pendingFilePushPageIndex
+              : undefined;
+      const pushPageIndex = pageMap?.get(path);
+      pageMap?.delete(path);
+      plugin.recordSyncCompleted(category, pushPageIndex);
     }
   }
 }

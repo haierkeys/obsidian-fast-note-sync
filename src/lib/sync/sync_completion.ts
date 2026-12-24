@@ -187,6 +187,7 @@ export function cancelSync(plugin: FastSync): void {
   }
 
   plugin.syncState.activeSyncContext = null;
+  plugin.isSyncRequesting = false;
   plugin.syncTypeCompleteCount = 0;
   plugin.resetSyncTasks();
   plugin.syncPageStateMap.clear();
@@ -216,9 +217,16 @@ export function cancelSync(plugin: FastSync): void {
   plugin.pendingUploadHashes.clear();
   plugin.localStorageManager.clearPending("pendingUploadHashes");
 
-  // 预留统一取消生命周期入口（目前各参与者未定义 onCancel，行为保持 100% 等价）
-  // Unified cancel hook for stateful sub-modules (no-op until participants opt in).
-  getSyncRuntime(plugin).onCancel();
+  const runtime = getSyncRuntime(plugin);
+  // 清理在途文件下载会话（释放分片内存与临时目录，不计入失败数）
+  // Clean up in-flight file download sessions (memory & temp dirs, without counting failures)
+  runtime.downloadStorage.cancelAllSessions(plugin);
+  // 触发各会话级有状态子模块取消清理（下载守卫、上传追踪、空白笔记探测、批发送会话）
+  // Trigger unified cancel cleanup across session-scoped stateful sub-modules
+  runtime.onCancel();
+  // 释放并发槽位并取消排队等待者，防止下一轮同步卡死
+  // Clear concurrency slots and cancel queued waiters so the next sync round does not stall
+  plugin.concurrencyLimiter?.clear();
 
   plugin.progressTracker.forceComplete();
   plugin.updateStatusBar($("ui.status.cancelled") || "Sync Cancelled");

@@ -232,7 +232,7 @@ export class WebSocketManager {
     }
 
     if (data.code <= 0 || data.code >= 300) {
-      handleWebSocketErrorResponse(data, this.plugin);
+      handleWebSocketErrorResponse(data, this.plugin, msgAction);
       return;
     }
 

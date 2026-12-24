@@ -33,6 +33,14 @@ export class FileUploadTracker implements SyncLifecycleParticipant {
     this.clearAll();
   }
 
+  /**
+   * 手动取消同步时清理全部上传追踪状态与定时器
+   * Clear all upload tracking state and ACK timers on manual cancelSync.
+   */
+  onCancel(): void {
+    this.clearAll();
+  }
+
   /** 注册路径与上传会话 ID 的双向映射（自动替换同路径旧会话） / Register path <-> sessionId mapping */
   registerSession(path: string, sessionId: string): void {
     const previousSession = this.pathToSessionId.get(path);

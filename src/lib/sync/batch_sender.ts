@@ -120,6 +120,13 @@ export class BatchSendSession {
     this.cleanup();
     this.rejectFn(new Error(`[BatchSync] ${this.action} session aborted: connection closed`));
   }
+
+  /** 手动取消同步：清空全部 timer 并中止会话 / Manual cancel: clear all timers and abort session */
+  public settleFromCancel(): void {
+    if (this.settled) return;
+    this.cleanup();
+    this.rejectFn(new Error(`[BatchSync] ${this.action} session aborted: sync cancelled`));
+  }
 }
 
 /**
@@ -134,6 +141,13 @@ export class BatchSessionRegistry implements SyncLifecycleParticipant {
 
   onDisconnect(): void {
     this.settleAllOnClose();
+  }
+
+  /** 手动取消同步时中止全部在途批发送会话 / Abort all active batch-send sessions on manual cancelSync */
+  onCancel(): void {
+    for (const session of Array.from(this.activeSessions.values())) {
+      session.settleFromCancel();
+    }
   }
 
   register(batchAckEvent: string, session: BatchSendSession): void {

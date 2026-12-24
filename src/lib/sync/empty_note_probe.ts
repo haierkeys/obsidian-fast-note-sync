@@ -42,6 +42,14 @@ export class EmptyNoteProbe implements SyncLifecycleParticipant {
   }
 
   /**
+   * 手动取消同步时清空在途探测与“已确认缺失”标记
+   * Clear in-flight probes and confirmed-absent marks on manual cancelSync.
+   */
+  onCancel(): void {
+    this.clear();
+  }
+
+  /**
    * #205：本地空白笔记（如 Obsidian 自动创建的当日日记）在从未同步过（无同步基线）时，
    * 直接上传会覆盖服务端已有内容。满足三条件（内容为空 / 无基线 / 非冲突路径）时拦截上传，
    * 改发 NoteRePush 探测。返回 true 表示已拦截（调用方不再上传）。

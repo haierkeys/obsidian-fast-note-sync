@@ -27,6 +27,14 @@ export class FileDownloadGuard implements SyncLifecycleParticipant {
   }
 
   /**
+   * 手动取消同步时作废所有已发出的下载请求
+   * Invalidate all in-flight downloads on manual cancelSync.
+   */
+  onCancel(): void {
+    this.invalidate();
+  }
+
+  /**
    * 递增代次并清空所有权映射，使旧连接的下载会话无法再提交落盘
    * Bump epoch and clear owner registrations so stale downloads can never commit.
    */

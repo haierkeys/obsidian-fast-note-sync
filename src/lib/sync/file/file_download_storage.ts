@@ -281,6 +281,24 @@ export class FileDownloadStorage {
   }
 
   /**
+   * 手动取消同步时清理所有在途下载会话（释放内存与临时分片目录，不计入失败统计）
+   * Clear all in-flight download sessions on manual cancel without counting failures.
+   */
+  cancelAllSessions(plugin: FastSync): void {
+    if (!plugin.fileDownloadSessions || plugin.fileDownloadSessions.size === 0) return;
+    for (const [key, session] of Array.from(plugin.fileDownloadSessions.entries())) {
+      this.releaseSessionMemory(session);
+      const sessionId = session.sessionId || session.tempDir?.split("/").pop() || key;
+      if (session.tempDir) {
+        void clearTempChunksDir(plugin, sessionId).catch((e) =>
+          dumpError(`Failed to clear temp chunks on cancel for session ${sessionId}`, e),
+        );
+      }
+    }
+    plugin.fileDownloadSessions.clear();
+  }
+
+  /**
    * 大文件跳过同步的通知去重：同一 (path, size) 组合本会话或历史设置中已提示过则只 dump，不再弹 toast
    * Dedup notice for large-file-skip across this session and persisted settings history.
    */
