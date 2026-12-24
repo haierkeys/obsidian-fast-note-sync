@@ -56,6 +56,7 @@ export interface SyncLog {
 
 interface SyncSummaryStats {
     syncType?: string;
+    stalled?: boolean;
     note?: { upload: number; modify: number; delete: number };
     file?: { upload: number; modify: number; delete: number };
     config?: { upload: number; modify: number; delete: number };
@@ -525,7 +526,10 @@ export class SyncLogManager {
                     if (stats.note) parts.push(`Note(up:${stats.note.upload},recv:${stats.note.modify},del:${stats.note.delete})`);
                     if (stats.file) parts.push(`Attachment(up:${stats.file.upload},recv:${stats.file.modify},del:${stats.file.delete})`);
                     if (stats.config) parts.push(`Config(up:${stats.config.upload},recv:${stats.config.modify},del:${stats.config.delete})`);
-                    msgStr = ` [Msg: Sync completed (${stats.syncType === 'full' ? 'Full' : 'Incremental'}): ${parts.join(', ')}]`;
+                    const kind = stats.syncType === 'full' ? 'Full' : 'Incremental';
+                    msgStr = stats.stalled
+                        ? ` [Msg: Sync stalled, restarted (${kind})]`
+                        : ` [Msg: Sync completed (${kind}): ${parts.join(', ')}]`;
                 } catch {
                     // 解析失败时使用默认逻辑
                     // Fall back to default logic if parsing fails

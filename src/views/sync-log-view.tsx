@@ -61,6 +61,7 @@ const ObsidianIcon = ({ icon, className, style }: { icon: string, className?: st
 interface SyncSummaryStats {
     syncType?: string;
     hasChanges?: boolean;
+    stalled?: boolean;
     note?: { upload: number; modify: number; delete: number };
     file?: { upload: number; modify: number; delete: number };
     config?: { upload: number; modify: number; delete: number };
@@ -81,7 +82,8 @@ const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
         note = { upload: 0, modify: 0, delete: 0 },
         file = { upload: 0, modify: 0, delete: 0 },
         config = { upload: 0, modify: 0, delete: 0 },
-        hasChanges
+        hasChanges,
+        stalled
     } = stats;
 
     // 辅助渲染每一行，如果该类别没有任何变更，则不显示它（符合“只展示有变化的行”）
@@ -127,8 +129,13 @@ const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
     };
 
     const timeStr = safeMoment(log.timestamp).format("HH:mm:ss");
-    const isCancelled = log.status === 'cancelled';
-    const titleText = isCancelled
+    // 停滞重启的小结与取消一样不展示计数 / A stalled-round summary shows no counts, like a cancelled one
+    const isCancelled = log.status === 'cancelled' || stalled === true;
+    const titleText = stalled
+        ? (syncType === 'full'
+            ? $("ui.log.summary.title_stalled_full")
+            : $("ui.log.summary.title_stalled_inc"))
+        : isCancelled
         ? (syncType === 'full' 
             ? ($("ui.log.summary.title_cancelled_full") || "同步已取消 (全量)") 
             : ($("ui.log.summary.title_cancelled_inc") || "同步已取消 (增量)"))

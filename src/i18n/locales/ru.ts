@@ -270,6 +270,7 @@ export default {
   "ui.status.completed": "Синхронизация завершена",
   "ui.status.completed_with_failures": "Синхронизация завершена, не удалось обработать элементов: ${count}",
   "ui.status.timeout_partial": "Время синхронизации истекло; часть файлов не обработана и будет синхронизирована в следующем цикле",
+  "ui.status.stalled_restarting": "Синхронизация зависла в ожидании страниц сервера; начинается новый раунд",
   "ui.status.failed": "Ошибка синхронизации",
   "ui.status.cancelled": "Синхронизация отменена",
   "ui.status.conflict": "Обнаружен конфликт синхронизации, применено принудительное слияние. Требуется ручная обработка: ${path}.",
@@ -330,6 +331,8 @@ export default {
   "ui.log.summary.title_inc": "Синхронизация завершена (инкрементная)",
   "ui.log.summary.title_cancelled_full": "Синхронизация отменена (полная)",
   "ui.log.summary.title_cancelled_inc": "Синхронизация отменена (инкрементная)",
+  "ui.log.summary.title_stalled_full": "Синхронизация зависла и перезапущена (полная)",
+  "ui.log.summary.title_stalled_inc": "Синхронизация зависла и перезапущена (инкрементная)",
   "ui.log.summary.no_changes": "Изменений нет",
 
   // --- ui.log.action ---
