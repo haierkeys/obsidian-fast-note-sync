@@ -8,6 +8,8 @@ import { renderDebugTools } from "./tab_debug";
 /**
  * Renders the General settings tab.
  * 渲染“通用”设置选项卡。
+ * @param ctx Shared settings tab render context / 共享的设置选项卡渲染上下文
+ * @param set Container element to render controls into / 用于渲染控件的容器元素
  */
 export function renderGeneralSettings(ctx: SettingTabRenderContext, set: HTMLElement): void {
   new Setting(set).setName($("setting.sync.startup_delay")).addText((text) =>

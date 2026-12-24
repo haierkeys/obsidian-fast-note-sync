@@ -3,6 +3,10 @@ import { PathSuggest, PathSuggestOptions } from "./path-suggest";
 import { SyncRule } from "../lib/utils/helpers";
 import { $ } from "../i18n/lang";
 
+/**
+ * Inline editor for a list of sync rules with auto-save.
+ * 支持自动保存的同步规则列表内联编辑器。
+ */
 export class RuleEditor {
   private containerEl: HTMLElement;
   private app: App;
@@ -19,6 +23,21 @@ export class RuleEditor {
   private saveTimer: number | null = null;
   private lastSavedJson: string = "";
 
+  /**
+   * Create a rule editor.
+   * 创建规则编辑器。
+   * @param containerEl Container element to render into / 渲染目标容器元素
+   * @param app Obsidian app instance / Obsidian 应用实例
+   * @param title Editor title / 编辑器标题
+   * @param description Markdown description text / Markdown 描述文本
+   * @param rules Initial rule list / 初始规则列表
+   * @param onSave Callback invoked with saved rules / 保存规则时调用的回调
+   * @param showCaseSensitive Whether to show the case-sensitive toggle / 是否显示大小写敏感开关
+   * @param addButtonText Optional add-button text / 可选的添加按钮文本
+   * @param inputPlaceholder Optional input placeholder / 可选的输入框占位符
+   * @param usePathSuggest Whether to enable path suggestions / 是否启用路径补全
+   * @param pathSuggestOptions Path suggestion options / 路径补全选项
+   */
   constructor(
     containerEl: HTMLElement,
     app: App,
@@ -45,17 +64,26 @@ export class RuleEditor {
     this.usePathSuggest = usePathSuggest;
     this.pathSuggestOptions = pathSuggestOptions;
     
-    // 初始化最后一次保存的状态
     // Initialize the last saved state
+    // 初始化最后一次保存的状态
     this.lastSavedJson = JSON.stringify(this.getFilteredRules());
   }
 
+  /**
+   * Get a copy of rules with non-empty patterns.
+   * 获取模式非空的规则副本。
+   * @returns Filtered rule list / 过滤后的规则列表
+   */
   private getFilteredRules(): SyncRule[] {
     return this.rules
       .filter((r: SyncRule) => r.pattern && r.pattern.trim() !== "")
       .map((r: SyncRule) => ({ ...r }));
   }
 
+  /**
+   * Render the rule list and controls.
+   * 渲染规则列表和控件。
+   */
   render() {
     const { containerEl } = this;
     containerEl.empty();
@@ -72,7 +100,8 @@ export class RuleEditor {
       this.rules.forEach((rule: SyncRule, index: number) => {
         const rowEl = listEl.createDiv("fns-rule-row");
 
-        // 输入框 / Input field
+        // Input field
+        // 输入框
         const inputEl = rowEl.createEl("textarea", {
           cls: "fns-rule-input fns-rule-textarea",
           placeholder: this.inputPlaceholder,
@@ -89,7 +118,9 @@ export class RuleEditor {
             el.setCssProps({ height: `${el.scrollHeight}px` });
           } else {
             el.setAttr("wrap", "off");
-            el.setCssProps({ height: "" }); // 清除内联高度，允许类名生效 / Clear inline height to allow CSS class to take effect
+            // Clear inline height to allow CSS class to take effect
+            // 清除内联高度，允许类名生效
+            el.setCssProps({ height: "" });
             el.addClass("fns-rule-textarea-base");
           }
         };
@@ -98,7 +129,9 @@ export class RuleEditor {
           const val = inputEl.value;
           this.rules[index].pattern = val;
           updateHeight(inputEl, true);
-          this.save(false); // 延时保存 / Delayed save
+          // Delayed save
+          // 延时保存
+          this.save(false);
         };
 
         inputEl.addEventListener("input", handleInput);
@@ -115,13 +148,15 @@ export class RuleEditor {
 
         inputEl.addEventListener("blur", () => {
           updateHeight(inputEl, false);
-          // 失去焦点时，如果有变更且计时器在跑，立即执行保存 / Save immediately on blur if there are changes and timer is running
+          // Save immediately on blur if there are changes and timer is running
+          // 失去焦点时，如果有变更且计时器在跑，立即执行保存
           this.save(true);
         });
 
         inputEl.addEventListener("keydown", (e: KeyboardEvent) => {
           if (e.key === "Enter") {
-            // 如果建议菜单没打开，才执行失去焦点逻辑 / Only execute blur logic if the suggestion menu is not open
+            // Only execute blur logic if the suggestion menu is not open
+            // 如果建议菜单没打开，才执行失去焦点逻辑
             const suggestContainer = activeDocument.querySelector(".suggestion-container");
             const isSuggestVisible = suggestContainer && (suggestContainer as HTMLElement).style.display !== "none";
             
@@ -132,18 +167,22 @@ export class RuleEditor {
           }
         });
 
-        // 初始高度调整 / Initial height adjustment
+        // Initial height adjustment
+        // 初始高度调整
         window.setTimeout(() => updateHeight(inputEl, false), 50);
 
         if (this.usePathSuggest) {
           new PathSuggest(this.app, inputEl, (val) => {
             this.rules[index].pattern = val;
             updateHeight(inputEl, true);
-            this.save(true); // 补全选择后立即保存比较好 / Better to save immediately after completion selection
+            // Better to save immediately after completion selection
+            // 补全选择后立即保存比较好
+            this.save(true);
           }, this.pathSuggestOptions);
         }
 
-        // 大小写敏感开关 (Aa) / Case sensitive toggle (Aa)
+        // Case sensitive toggle (Aa)
+        // 大小写敏感开关 (Aa)
         if (this.showCaseSensitive) {
           const caseBtn = rowEl.createEl("button", {
             text: "Aa",
@@ -153,11 +192,14 @@ export class RuleEditor {
           caseBtn.onclick = () => {
             this.rules[index].caseSensitive = !this.rules[index].caseSensitive;
             caseBtn.toggleClass("is-active", this.rules[index].caseSensitive);
-            this.save(true); // 切换开关立即保存 / Save immediately after toggling
+            // Save immediately after toggling
+            // 切换开关立即保存
+            this.save(true);
           };
         }
 
-        // 删除按钮 / Delete button
+        // Delete button
+        // 删除按钮
         const deleteBtn = rowEl.createEl("button", {
           text: $("ui.button.delete") || "Delete",
           cls: "fns-rule-delete",
@@ -165,13 +207,16 @@ export class RuleEditor {
         });
         deleteBtn.onclick = () => {
           this.rules.splice(index, 1);
-          this.save(true); // 删除后立即保存 / Save immediately after deletion
+          // Save immediately after deletion
+          // 删除后立即保存
+          this.save(true);
           this.render();
         };
       });
     }
 
-    // 添加规则按钮 / Add rule button
+    // Add rule button
+    // 添加规则按钮
     const addContainer = containerEl.createDiv("fns-rule-add-container");
     const addBtn = addContainer.createEl("button", {
       text: this.addButtonText,
@@ -182,7 +227,8 @@ export class RuleEditor {
       this.render();
     };
 
-    // 确保打开时不自动聚焦输入框，防止移动端键盘弹出 / Ensure no auto-focus on opening to prevent mobile keyboard from popping up
+    // Ensure no auto-focus on opening to prevent mobile keyboard from popping up
+    // 确保打开时不自动聚焦输入框，防止移动端键盘弹出
     const preventAutoFocus = () => {
       const activeEl = activeDocument.activeElement;
       if ((activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement) && containerEl.contains(activeEl)) {
@@ -191,15 +237,22 @@ export class RuleEditor {
     };
     
     preventAutoFocus();
-    // 延迟执行一次，捕获某些组件初始化后的自动聚焦行为 / Execute once with delay to catch auto-focus behavior after some components initialize
+    // Execute once with delay to catch auto-focus behavior after some components initialize
+    // 延迟执行一次，捕获某些组件初始化后的自动聚焦行为
     window.setTimeout(preventAutoFocus, 50);
     window.setTimeout(preventAutoFocus, 150);
   }
 
+  /**
+   * Save filtered rules immediately or after a debounce delay.
+   * 立即或延时防抖保存过滤后的规则。
+   * @param immediate Whether to save immediately / 是否立即保存
+   */
   private save(immediate: boolean = false) {
     const rulesToSave = this.getFilteredRules();
     const currentJson = JSON.stringify(rulesToSave);
     
+    // Skip saving if there are no substantive changes
     // 如果没有实质性修改，不执行保存
     if (currentJson === this.lastSavedJson) {
       return;
@@ -219,14 +272,24 @@ export class RuleEditor {
     if (immediate) {
       performSave();
     } else {
-      this.saveTimer = window.setTimeout(performSave, 2000); // 延时 2s 保存
+      // Save after a 2s delay
+      // 延时 2s 保存
+      this.saveTimer = window.setTimeout(performSave, 2000);
     }
   }
   
+  /**
+   * Load the internal render component.
+   * 加载内部渲染组件。
+   */
   load() {
     this.component.load();
   }
   
+  /**
+   * Unload the internal render component.
+   * 卸载内部渲染组件。
+   */
   unload() {
     this.component.unload();
   }

@@ -2,14 +2,17 @@ import * as WSAction from "../lib/sync/websocket_action";
 import { proto } from "./v1/sync";
 
 
-/**
+/*
  * This module provides mapping and translation between raw JSON DTOs and Protobuf messages.
  * 本模块提供原始 JSON DTO 与 Protobuf 消息之间的映射与互转。
  */
 
 /**
- * Encodes payload into specific Protobuf binary message depending on the action.
+ * Encodes payload into a specific Protobuf binary message depending on the action.
  * 根据动作类型将载荷编码为特定的 Protobuf 二进制消息。
+ * @param action Outgoing WebSocket action type / 出站 WebSocket 动作类型
+ * @param payload DTO payload object or string to encode / 待编码的 DTO 载荷对象或字符串
+ * @returns Encoded Protobuf binary bytes (or UTF-8 JSON bytes on fallback) / 编码后的 Protobuf 二进制字节（降级时为 UTF-8 JSON 字节）
  */
 function enSendDataPayload(action: WSAction.WSSendAction, payload: unknown): Uint8Array {
     if (payload === null || payload === undefined) {
@@ -135,8 +138,11 @@ function enSendDataPayload(action: WSAction.WSSendAction, payload: unknown): Uin
 }
 
 /**
- * Decodes specific Protobuf binary message depending on the action.
+ * Decodes a specific Protobuf binary message depending on the action.
  * 根据动作类型解码特定的 Protobuf 二进制消息。
+ * @param action Incoming WebSocket action type / 入站 WebSocket 动作类型
+ * @param data Raw binary payload bytes / 原始二进制载荷字节
+ * @returns Decoded DTO object, or null when empty or unparseable / 解码后的 DTO 对象，为空或解析失败时返回 null
  */
 function deReceiveProtobufToDTO(action: WSAction.WSReceiveAction, data: Uint8Array): unknown {
     if (!data || data.length === 0) {
@@ -550,8 +556,15 @@ function deReceiveProtobufToDTO(action: WSAction.WSReceiveAction, data: Uint8Arr
 }
 
 /**
- * Encodes DTO and action into a complete WSMessage Protobuf packet for sending.
+ * Encodes a DTO and action into a complete WSMessage Protobuf packet for sending.
  * 将 DTO 与动作编码为完整的 WSMessage Protobuf 报文以供发送。
+ * @param action Outgoing WebSocket action type / 出站 WebSocket 动作类型
+ * @param payload DTO payload to embed in the packet / 要封装进报文的 DTO 载荷
+ * @returns Serialized WSMessage Protobuf bytes / 序列化后的 WSMessage Protobuf 字节
+ * @example
+ * ```ts
+ * const bytes = enSendDTOToProtobuf("NoteReceiveSync", { vault: "MyVault" });
+ * ```
  */
 export function enSendDTOToProtobuf(action: WSAction.WSSendAction, payload: unknown): Uint8Array {
     const innerBytes = enSendDataPayload(action, payload);
@@ -571,17 +584,23 @@ export interface DeserializedWSResponse {
     details: string;
     vault: string;
     context: string;
-    // WSResponse 信封 pageIndex，线上值为 1-based：0/undefined=非分页消息，n>0=下载第 n-1 页。
-    // 原始值在此透传，1-based→0-based 的转换统一在 websocket_manager.ts 做（见其注释）。
     // WSResponse envelope pageIndex, wire value is 1-based: 0/undefined=non-paginated message,
     // n>0=download page n-1. Passed through raw here; the 1-based->0-based conversion is done in
     // one place, websocket_manager.ts (see its comment).
+    // WSResponse 信封 pageIndex，线上值为 1-based：0/undefined=非分页消息，n>0=下载第 n-1 页。
+    // 原始值在此透传，1-based→0-based 的转换统一在 websocket_manager.ts 做（见其注释）。
     pageIndex: number;
 }
 
 /**
  * Unpacks the outer WSMessage packet and decodes the inner response payload.
  * 解包最外层 WSMessage 报文并解码内层响应数据。
+ * @param data Raw binary WSMessage packet received from the server / 从服务端收到的原始 WSMessage 二进制报文
+ * @returns Deserialized response envelope with decoded DTO payload / 包含已解码 DTO 载荷的反序列化响应信封
+ * @example
+ * ```ts
+ * const response = deReceivePacket(new Uint8Array(event.data));
+ * ```
  */
 export function deReceivePacket(data: Uint8Array): DeserializedWSResponse {
     const wsMsg = proto.v1.WSMessage.decode(data);

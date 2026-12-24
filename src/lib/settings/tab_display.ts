@@ -6,6 +6,8 @@ import { showTestToast, type SettingTabRenderContext } from "./setting_helpers";
 /**
  * Renders the Display UI settings tab.
  * 渲染“显示 UI”设置选项卡。
+ * @param ctx Shared settings tab render context / 共享的设置选项卡渲染上下文
+ * @param set Container element to render controls into / 用于渲染控件的容器元素
  */
 export function renderDisplaySettings(ctx: SettingTabRenderContext, set: HTMLElement): void {
   new Setting(set).setName($("setting.general.show_notice")).setClass("fns-setting-item-checkbox").addToggle((toggle) =>
@@ -19,9 +21,11 @@ export function renderDisplaySettings(ctx: SettingTabRenderContext, set: HTMLEle
   )
   ctx.setDescWithBreaks(set.lastElementChild as HTMLElement, $("setting.general.show_notice_desc"))
 
-  // 仅移动端且通知开启时显示子选项 / Show sub-option only on mobile with notifications enabled
+  // Show sub-option only on mobile with notifications enabled
+  // 仅移动端且通知开启时显示子选项
   if (Platform.isMobile && ctx.plugin.settings.isShowNotice) {
-    // 用闭包保存 TextComponent，供测试按钮读取当前输入值 / Capture TextComponent for test button to read current value
+    // Capture TextComponent so the test button can read the current input value
+    // 用闭包保存 TextComponent，供测试按钮读取当前输入值
     let toastTopText: import("obsidian").TextComponent
     new Setting(set)
       .setName($("setting.general.mobile_toast_top"))
@@ -73,21 +77,24 @@ export function renderDisplaySettings(ctx: SettingTabRenderContext, set: HTMLEle
         ctx.plugin.settings.showUpgradeBadge = value
         await ctx.plugin.saveAndReloadServices()
         ctx.plugin.menuManager?.refreshUpgradeBadge()
-        // 触发设置变更事件以通知 React 视图 / Trigger settings change event to notify React views
+        // Trigger settings change event to notify React views
+        // 触发设置变更事件以通知 React 视图
         ctx.app.workspace.trigger("fns:settings-change")
       }
     }),
   )
   ctx.setDescWithBreaks(set.lastElementChild as HTMLElement, $("setting.general.show_upgrade_badge_desc"))
 
-  // 同步状态指示器 / Sync status indicator
+  // Sync status indicator
+  // 同步状态指示器
   const syncSetting = new Setting(set).setName($("setting.display.show_sync_indicator")).setClass("fns-setting-item-checkbox").addToggle((toggle) =>
     toggle.setValue(ctx.plugin.settings.showSyncIndicator).onChange(async (value) => {
       ctx.plugin.settings.showSyncIndicator = value
       await ctx.plugin.saveSettings()
     }),
   )
-  // 在标签右侧嵌入合成图标的静态预览 / Embed static composite icon preview next to label
+  // Embed static composite icon preview next to label
+  // 在标签右侧嵌入合成图标的静态预览
   const preview = syncSetting.nameEl.createDiv("fns-sync-indicator-preview")
   const previewContainer = preview.createDiv("fns-ribbon-container")
   setIcon(previewContainer, "wifi")

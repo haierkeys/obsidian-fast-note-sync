@@ -35,14 +35,20 @@ export interface SettingTabRenderContext {
 }
 
 /**
- * 预览 toast 位置，文案固定为 "Toast"
- * Preview toast position with fixed text "Toast"
+ * Previews toast position with fixed text "Toast".
+ * 预览 toast 位置，文案固定为 "Toast"。
+ * @param top Top offset in pixels for the preview toast / 预览 toast 距顶部的偏移量（像素）
+ * @example
+ * ```ts
+ * showTestToast(110);
+ * ```
  */
 export function showTestToast(top: number): void {
   const existing = activeDocument.querySelector(".fns-preview-toast")
   if (existing) existing.remove()
   const toast = activeDocument.body.createDiv()
-  // 复用 .fns-mobile-toast 的样式，仅覆盖 top / Reuse .fns-mobile-toast styles, override top only
+  // Reuse .fns-mobile-toast styles, overriding top only
+  // 复用 .fns-mobile-toast 的样式，仅覆盖 top
   toast.className = "fns-mobile-toast fns-preview-toast"
   toast.style.setProperty("--fns-toast-top-preview", `${top}px`)
   toast.textContent = "Toast"
@@ -57,13 +63,22 @@ export function showTestToast(top: number): void {
 /**
  * Renders Markdown setting description with dynamic `${configDir}` replacement.
  * 使用 Markdown 渲染设置项描述，并动态替换 `${configDir}` 占位符。
+ * @param app Obsidian app instance / Obsidian 应用实例
+ * @param component Parent Obsidian component managing the markdown lifecycle / 管理 Markdown 渲染生命周期的父组件
+ * @param el Setting item root element containing `.setting-item-description` / 包含 `.setting-item-description` 的设置项元素
+ * @param desc Markdown description template / Markdown 描述文本模板
+ * @example
+ * ```ts
+ * renderDescWithBreaks(app, component, settingEl, "Config path: `${configDir}/plugins`");
+ * ```
  */
 export function renderDescWithBreaks(app: App, component: Component, el: HTMLElement, desc: string): void {
   const descEl = el.querySelector(".setting-item-description") as HTMLElement
   if (descEl) {
     descEl.empty()
     descEl.addClass("fns-setting-desc-markdown")
-    // 动态替换配置目录占位符 / Dynamically replace config directory placeholder
+    // Dynamically replace config directory placeholder
+    // 动态替换配置目录占位符
     const finalDesc = desc.replace(/\$\{configDir\}/g, app.vault.configDir);
     void MarkdownRenderer.render(app, finalDesc, descEl, "", component)
   }
@@ -72,6 +87,31 @@ export function renderDescWithBreaks(app: App, component: Component, el: HTMLEle
 /**
  * Adds a rule list setting entry (inline expandable editor on mobile, modal on desktop).
  * 添加规则列表设置项（移动端内联展开编辑器，桌面端弹出模态框）。
+ * @param app Obsidian app instance / Obsidian 应用实例
+ * @param component Parent Obsidian component / 父级 Obsidian 组件
+ * @param set Container element for the setting entry / 设置项容器元素
+ * @param name Setting display name / 设置项显示名称
+ * @param desc Markdown setting description / Markdown 设置项描述
+ * @param getRules Getter returning current sync rules / 获取当前同步规则列表的函数
+ * @param onSave Callback persisting updated sync rules / 保存更新后同步规则列表的回调
+ * @param showCaseSensitive Whether to display the case-sensitivity toggle / 是否显示区分大小写开关
+ * @param addButtonText Optional custom text for the add button / 可选的新增按钮文案
+ * @param inputPlaceholder Optional placeholder for the rule input field / 可选的规则输入框占位符
+ * @param editButtonText Optional custom text for the edit button / 可选的编辑按钮文案
+ * @param usePathSuggest Whether to enable vault path auto-completion / 是否启用库内路径自动补全
+ * @param pathSuggestOptions Optional filtering options for path suggestions / 可选的路径补全过滤配置
+ * @example
+ * ```ts
+ * renderRuleSetting(
+ *   app,
+ *   component,
+ *   containerEl,
+ *   "Exclude folders",
+ *   "Skip matching folders during sync.",
+ *   () => rules,
+ *   async (next) => saveRules(next),
+ * );
+ * ```
  */
 export function renderRuleSetting(
   app: App,
@@ -120,10 +160,18 @@ export function renderRuleSetting(
 /**
  * Builds sanitized diagnostic JSON for clipboard copy / GitHub issue reports.
  * 构建已脱敏的调试信息 JSON，用于剪贴板复制与 GitHub Issue 反馈。
+ * @param app Obsidian app instance / Obsidian 应用实例
+ * @param plugin FastSync plugin instance / FastSync 插件实例
+ * @returns Pretty-printed, sanitized diagnostic JSON string / 格式化且脱敏后的诊断 JSON 字符串
+ * @example
+ * ```ts
+ * const diagnosticJson = buildDebugInfo(app, plugin);
+ * await navigator.clipboard.writeText(diagnosticJson);
+ * ```
  */
 export function buildDebugInfo(app: App, plugin: FastSync): string {
-  // 单个 URL 的脱敏：保留协议与端口，host 仅保留首尾字符
   // Mask a single URL: keep protocol and port, replace host middle with ***
+  // 单个 URL 的脱敏：保留协议与端口，host 仅保留首尾字符
   const maskValue = (val: string) => {
     if (!val) return ""
     const parts = val.split("://")
@@ -148,8 +196,8 @@ export function buildDebugInfo(app: App, plugin: FastSync): string {
     return protocol + maskedHost + port
   }
 
-  // 多行 URL 字段逐行脱敏，保留非 URL 行原样
   // Mask multi-line URL fields line-by-line, leaving non-URL lines untouched
+  // 多行 URL 字段逐行脱敏，保留非 URL 行原样
   const maskMultiline = (val: string) => {
     if (!val.includes("\n")) return maskValue(val)
     return val
@@ -158,11 +206,14 @@ export function buildDebugInfo(app: App, plugin: FastSync): string {
       .join("\n")
   }
 
+  // Defense-in-depth: recursively sanitize the debug object beyond explicit masking.
+  // - String fields whose keys match SECRET_KEY_RE are replaced with ***HIDDEN***.
+  // - String fields whose keys match URL_KEY_RE and contain "://" are masked with maskMultiline.
+  // Ensures newly added or legacy PluginSettings fields are automatically scrubbed.
   // 兜底敏感扫描：在显式脱敏之外，递归扫描整个 debug 对象
   // - 键名命中 SECRET_KEY_RE 的字符串字段：整体替换为 ***HIDDEN***
-  // - 键名命中 URL_KEY_RE 且值含 "://" 的字符串字段：用 maskValue 脱敏
+  // - 键名命中 URL_KEY_RE 且值含 "://" 的字符串字段：用 maskMultiline 脱敏
   // 目的：当 PluginSettings 新增字段、或老版本残留字段出现时，即使忘记在显式列表里添加脱敏，也能自动覆盖。
-  // Defense-in-depth: recursive sanitize as a safety net beyond explicit masking.
   const SECRET_KEY_RE = /token|secret|password|passphrase|credential|apikey/i
   const URL_KEY_RE = /api|url|endpoint|gateway|host|origin/i
   const sanitize = (node: unknown): unknown => {
@@ -198,14 +249,15 @@ export function buildDebugInfo(app: App, plugin: FastSync): string {
     };
   } | undefined;
 
-  // debug信息，显式脱敏作为主防线
-  // debugInfo, Explicit masking is the primary line
+  // Primary defense line: explicit masking of sensitive debug fields
+  // 调试信息：显式脱敏作为主防线
   const debugInfo = {
     settings: {
       ...plugin.settings,
       api: maskValue(plugin.settings.api),
       apiToken: plugin.settings.apiToken ? "***HIDDEN***" : "",
-      // 库名与诊断日志口径一致，不随 Debug 信息带出 / Vault name is hidden, same as the diagnostic log
+      // Vault name is hidden, consistent with diagnostic logs
+      // 库名与诊断日志口径一致，不随 Debug 信息带出
       vault: plugin.settings.vault ? "[vault]" : "",
     },
     runtimeInfo: {
@@ -254,7 +306,7 @@ export function buildDebugInfo(app: App, plugin: FastSync): string {
     },
     pluginVersion: plugin.manifest.version,
   }
+  // Secondary defense line: run sanitize scan to avoid leaking any missed sensitive info
   // sanitize 兜底敏感扫描作为次防线，避免遗漏任何敏感信息
-  // sanitize as a secondary line to catch any missed sensitive info
   return JSON.stringify(sanitize(debugInfo), null, 4)
 }

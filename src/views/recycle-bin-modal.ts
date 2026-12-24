@@ -7,17 +7,28 @@ import type FastSync from "../main";
 import { $ } from "../i18n/lang";
 
 
+// Simple interface definition to avoid circular dependencies
 // 简单的接口定义，避免循环依赖
 interface RecycleItem {
     id?: number;
     path: string;
     pathHash?: string;
-    mtime?: number; // 笔记可能是 mtime
-    updatedTimestamp?: number; // 笔记可能是 updatedTimestamp
-    lastTime?: number; // 附件可能是 lastTime
+    // Notes may use mtime
+    // 笔记可能是 mtime
+    mtime?: number;
+    // Notes may use updatedTimestamp
+    // 笔记可能是 updatedTimestamp
+    updatedTimestamp?: number;
+    // Attachments may use lastTime
+    // 附件可能是 lastTime
+    lastTime?: number;
     size?: number;
 }
 
+/**
+ * Modal for browsing, restoring and permanently deleting recycle bin items.
+ * 用于浏览、恢复和永久删除回收站条目的模态框。
+ */
 export class RecycleBinModal extends Modal {
     private plugin: FastSync;
     private api: HttpApiService;
@@ -32,17 +43,32 @@ export class RecycleBinModal extends Modal {
     private selectedPathHashes: Map<string, string> = new Map();
     private abortController: AbortController | null = null;
 
+    /**
+     * Create the recycle bin modal.
+     * 创建回收站模态框。
+     * @param app Obsidian app instance / Obsidian 应用实例
+     * @param plugin Plugin instance / 插件实例
+     */
     constructor(app: App, plugin: FastSync) {
         super(app);
         this.plugin = plugin;
         this.api = new HttpApiService(plugin);
     }
 
+    /**
+     * Load initial data when the modal opens.
+     * 打开模态框时加载初始数据。
+     */
     onOpen() {
+        // Initial data load; rendering happens automatically after loading
         // 初始加载数据，数据加载完会自动渲染
         void this.loadData();
     }
 
+    /**
+     * Abort pending requests and clear content.
+     * 中止未完成的请求并清空内容。
+     */
     onClose() {
         if (this.abortController) {
             this.abortController.abort();
@@ -53,10 +79,15 @@ export class RecycleBinModal extends Modal {
     }
 
 
+    /**
+     * Re-render the whole modal content.
+     * 重新渲染整个模态框内容。
+     */
     private render() {
         const { contentEl } = this;
         contentEl.empty();
         contentEl.addClass("fns-recycle-bin-modal");
+        // Widen the modal
         // 加宽界面
         this.containerEl.addClass("fns-modal-wide");
 
@@ -65,11 +96,17 @@ export class RecycleBinModal extends Modal {
         this.renderTabs(contentEl);
         this.renderActions(contentEl);
 
+        // Ensure the list container always exists
         // 确保列表容器始终存在
         const listContainer = contentEl.createDiv("fns-recycle-list");
         this.renderList(listContainer);
     }
 
+    /**
+     * Render the note/file tab buttons.
+     * 渲染笔记/附件标签按钮。
+     * @param parent Parent container element / 父容器元素
+     */
     private renderTabs(parent: HTMLElement) {
         const tabContainer = parent.createDiv("fns-recycle-tabs");
         tabContainer.addClass("fns-flex", "fns-margin-b-10", "fns-gap-10");
@@ -93,6 +130,11 @@ export class RecycleBinModal extends Modal {
         }
     }
 
+    /**
+     * Render the action bar (select all, bulk actions, clear).
+     * 渲染操作栏（全选、批量操作、清空）。
+     * @param parent Parent container element / 父容器元素
+     */
     private renderActions(parent: HTMLElement) {
         const actionContainer = parent.createDiv("fns-recycle-actions");
         actionContainer.addClass("fns-flex-between", "fns-margin-b-10", "fns-padding-h-5");
@@ -100,6 +142,7 @@ export class RecycleBinModal extends Modal {
         const leftActions = actionContainer.createDiv("fns-actions-left");
         leftActions.addClass("fns-flex", "fns-gap-10");
 
+        // Select-all checkbox
         // 全选复选框
         const selectAllContainer = leftActions.createDiv();
         selectAllContainer.addClass("fns-flex", "fns-items-center", "fns-gap-5");
@@ -167,6 +210,11 @@ export class RecycleBinModal extends Modal {
             });
     }
 
+    /**
+     * Switch the active tab and reload data.
+     * 切换当前标签并重新加载数据。
+     * @param tab Target tab type / 目标标签类型
+     */
     private async switchTab(tab: 'note' | 'file') {
         if (this.activeTab === tab) return;
 
@@ -184,11 +232,17 @@ export class RecycleBinModal extends Modal {
         await this.loadData();
     }
 
+    /**
+     * Render the item list, including offline, loading and empty states.
+     * 渲染条目列表，包括离线、加载中和空状态。
+     * @param listContainer List container element / 列表容器元素
+     */
     private renderList(listContainer: HTMLElement) {
         listContainer.empty();
         listContainer.addClass("fns-list-container");
 
-        // offline check
+        // Offline check
+        // 离线检查
         if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
             const emptyState = listContainer.createDiv({ cls: "fns-empty-state fns-offline-state" });
             emptyState.addClass("fns-text-center", "fns-muted-text");
@@ -230,7 +284,9 @@ export class RecycleBinModal extends Modal {
 
             const emptyIcon = emptyState.createDiv();
             emptyIcon.addClass("fns-margin-b-15", "fns-opacity-6");
-            setIcon(emptyIcon, "archive-x"); // 使用 archive-x 图标
+            // Use the archive-x icon
+            // 使用 archive-x 图标
+            setIcon(emptyIcon, "archive-x");
 
             const emptyText = emptyState.createDiv();
             emptyText.addClass("fns-font-lg");
@@ -243,6 +299,7 @@ export class RecycleBinModal extends Modal {
         });
 
         // Infinite scroll logic
+        // 无限滚动逻辑
         listContainer.addEventListener("scroll", () => {
             if (this.loading || this.items.length >= this.totalRows) return;
             if (listContainer.scrollTop + listContainer.clientHeight >= listContainer.scrollHeight - 50) {
@@ -252,6 +309,7 @@ export class RecycleBinModal extends Modal {
         });
 
         // Load more at bottom
+        // 底部加载更多
         if (this.items.length < this.totalRows) {
             const loadMoreDiv = listContainer.createDiv("fns-load-more");
             loadMoreDiv.addClass("fns-text-center", "fns-padding-20");
@@ -269,6 +327,12 @@ export class RecycleBinModal extends Modal {
         }
     }
 
+    /**
+     * Render a single recycle bin item row.
+     * 渲染单个回收站条目行。
+     * @param container Parent container element / 父容器元素
+     * @param item Recycle bin item / 回收站条目
+     */
     private renderItem(container: HTMLElement, item: RecycleItem) {
         const itemDiv = container.createDiv("fns-recycle-item");
         itemDiv.addClass("fns-flex-between", "fns-padding-8-10", "fns-border-b");
@@ -276,6 +340,7 @@ export class RecycleBinModal extends Modal {
         const leftDiv = itemDiv.createDiv("fns-item-left");
         leftDiv.addClass("fns-flex", "fns-items-center", "fns-gap-8", "fns-overflow-hidden", "fns-flex-1");
 
+        // Checkbox
         // 复选框
         const cb = leftDiv.createEl("input", { type: "checkbox" });
         cb.checked = this.selectedPaths.has(item.path);
@@ -342,6 +407,11 @@ export class RecycleBinModal extends Modal {
             });
     }
 
+    /**
+     * Load recycle bin data for the active tab.
+     * 加载当前标签的回收站数据。
+     * @param append Whether to append to existing items / 是否追加到现有条目
+     */
     private async loadData(append: boolean = false) {
         if (this.abortController) {
             this.abortController.abort();
@@ -390,6 +460,11 @@ export class RecycleBinModal extends Modal {
         }
     }
 
+    /**
+     * Restore a single item from the recycle bin.
+     * 从回收站恢复单个条目。
+     * @param item Item to restore / 待恢复的条目
+     */
     private async restoreItem(item: RecycleItem) {
         let success = false;
         const signal = this.abortController?.signal;
@@ -409,7 +484,13 @@ export class RecycleBinModal extends Modal {
         }
     }
 
+    /**
+     * Permanently delete a single item.
+     * 永久删除单个条目。
+     * @param item Item to delete / 待删除的条目
+     */
     private async deleteItemPermanently(item: RecycleItem) {
+        // Only delete when pathHash exists, to avoid confusion with clearAll behavior
         // 确保有 pathHash 才执行删除，避免与 clearAll 行为混淆
         if (!item.pathHash) {
             showSyncNotice($("ui.history.load_failed"));
@@ -427,6 +508,10 @@ export class RecycleBinModal extends Modal {
         }
     }
 
+    /**
+     * Restore all selected items.
+     * 恢复所有选中的条目。
+     */
     private async bulkRestore() {
         const paths = Array.from(this.selectedPaths);
         const signal = this.abortController?.signal;
@@ -452,6 +537,10 @@ export class RecycleBinModal extends Modal {
         }
     }
 
+    /**
+     * Permanently delete all selected items.
+     * 永久删除所有选中的条目。
+     */
     private async bulkDelete() {
         const allPaths = Array.from(this.selectedPaths);
         const paths = allPaths.filter((p: string) => this.selectedPathHashes.has(p));
@@ -479,6 +568,10 @@ export class RecycleBinModal extends Modal {
         }
     }
 
+    /**
+     * Clear all items of the active tab from the recycle bin.
+     * 清空回收站中当前标签的所有条目。
+     */
     private async clearAll() {
         const signal = this.abortController?.signal;
         const success = await this.api.clearRecycleBin(this.activeTab, undefined, undefined, signal);

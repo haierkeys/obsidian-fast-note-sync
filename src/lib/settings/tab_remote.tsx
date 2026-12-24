@@ -10,6 +10,8 @@ import type { SettingTabRenderContext } from "./setting_helpers";
 /**
  * Renders the Remote configuration settings tab.
  * 渲染“远端配置”设置选项卡。
+ * @param ctx Shared settings tab render context / 共享的设置选项卡渲染上下文
+ * @param set Container element to render controls into / 用于渲染控件的容器元素
  */
 export function renderRemoteSettings(ctx: SettingTabRenderContext, set: HTMLElement): void {
   new Setting(set).setDesc($("setting.remote.setup_desc")).setHeading().setClass("fast-note-sync-settings-tag-desc")
@@ -19,7 +21,8 @@ export function renderRemoteSettings(ctx: SettingTabRenderContext, set: HTMLElem
 
   const root = createRoot(apiSet)
   ctx.roots.push(root)
-  // 预设一个小文本，防止被搜索逻辑判定为“空元素”而隐藏 / Set a placeholder space so search does not treat it as empty
+  // Set a placeholder space so search does not treat it as an empty element and hide it
+  // 预设一个小文本，防止被搜索逻辑判定为“空元素”而隐藏
   apiSet.setText(" ")
   window.setTimeout(() => {
     root.render(<SettingsView plugin={ctx.plugin} />)

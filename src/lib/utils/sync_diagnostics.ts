@@ -3,20 +3,20 @@ import { Platform } from "obsidian";
 import type FastSync from "../../main";
 import { dump } from "../helpers_obsidian_bypass";
 
-/**
- * 同步诊断缓冲（仅内存，不落盘、不上传）。
+/*
  * Sync diagnostics buffer (in-memory only — never persisted or uploaded).
- *
- * 只记录上游现有运行时字段：启动状态快照、最近几轮同步摘要、失败/取消事件。
- * 输出只由白名单事件类型和数字 / 布尔 / 固定枚举字段拼装，不保存也不导出
- * 文件路径、日志自由文本、URL 参数、异常原文或用户配置值。
- * 脱敏调试日志由 redact_log 通道单独负责，两者互不混用。
+ * 同步诊断缓冲（仅内存，不落盘、不上传）。
  *
  * Only existing upstream runtime fields are recorded: a startup snapshot, recent sync-round
  * summaries, and error/cancel events. Output is built exclusively from whitelisted event kinds
  * plus numeric / boolean / fixed-enum fields; paths, free-form log text, URL parameters, raw
  * exception text and user configuration values are neither stored nor exported. Debug-log
- * redaction is handled separately by redact_log.
+ * redaction is handled separately by `redact_log`.
+ *
+ * 只记录上游现有运行时字段：启动状态快照、最近几轮同步摘要、失败/取消事件。
+ * 输出只由白名单事件类型和数字 / 布尔 / 固定枚举字段拼装，不保存也不导出
+ * 文件路径、日志自由文本、URL 参数、异常原文或用户配置值。
+ * 脱敏调试日志由 `redact_log` 通道单独负责，两者互不混用。
  */
 
 export type DiagLevel = "info" | "warn" | "error";
@@ -100,7 +100,13 @@ let entries: DiagEntry[] = [];
 let startupState: StartupSnapshot | null = null;
 let roundSummaries: RoundSummary[] = [];
 
-/** 仅接受非负有限数字，统一转为非负整数；其余一律归零 */
+/**
+ * Accepts only non-negative finite numbers and normalizes them to integers; all other values become `0`.
+ * 仅接受非负有限数字，统一转为非负整数；其余一律归零。
+ *
+ * @param value Raw numeric candidate / 原始数值候选
+ * @returns Non-negative safe integer / 非负安全整数
+ */
 function toCount(value: unknown): number {
     const num = typeof value === "number"
         ? value
@@ -111,25 +117,59 @@ function toCount(value: unknown): number {
     return Math.min(Math.floor(num), Number.MAX_SAFE_INTEGER);
 }
 
-/** 版本号仅允许数字点号与短后缀，避免任意文本进入输出 */
+/**
+ * Allows only dotted numeric versions with short suffixes so arbitrary text never enters diagnostics.
+ * 版本号仅允许数字点号与短后缀，避免任意文本进入输出。
+ *
+ * @param value Raw version string / 原始版本号值
+ * @returns Validated version string or `"n/a"` / 校验后的版本号或 `"n/a"`
+ */
 function toVersion(value: unknown): string {
     return typeof value === "string" && /^[0-9]+(?:\.[0-9]+){0,3}(?:[-+][0-9A-Za-z.-]{1,20})?$/.test(value)
         ? value
         : "n/a";
 }
 
+/**
+ * Normalizes a sync type label to the fixed enum.
+ * 将同步类型标签标准化为固定枚举值。
+ *
+ * @param value Raw sync type / 原始同步类型
+ * @returns Normalized `SyncTypeLabel` / 标准化后的 `SyncTypeLabel`
+ */
 function toSyncType(value: unknown): SyncTypeLabel {
     return value === "full" || value === "incremental" ? value : "other";
 }
 
+/**
+ * Normalizes a log level value to the fixed enum.
+ * 将日志级别标准化为固定枚举值。
+ *
+ * @param value Raw log level setting / 原始日志级别设置
+ * @returns Normalized log level / 标准化后的日志级别
+ */
 function toLogLevel(value: unknown): "off" | "console" | "internal" {
     return value === "console" || value === "internal" ? value : "off";
 }
 
+/**
+ * Converts an unknown value to a strict boolean (`value === true`).
+ * 将未知值严格转换为布尔标志（`value === true`）。
+ *
+ * @param value Raw flag value / 原始标志值
+ * @returns True only when strictly `true` / 仅当严格等于 `true` 时返回 true
+ */
 function toFlag(value: unknown): boolean {
     return value === true;
 }
 
+/**
+ * Extracts sanitized upload/modify/delete counts from an unknown object.
+ * 从未知对象中提取经校验的 upload/modify/delete 计数。
+ *
+ * @param value Raw counts object / 原始计数对象
+ * @returns Sanitized `RoundCounts` / 校验后的 `RoundCounts`
+ */
 function toRoundCounts(value: unknown): RoundCounts {
     const source = value && typeof value === "object" ? value as Record<string, unknown> : {};
     return {
@@ -139,7 +179,14 @@ function toRoundCounts(value: unknown): RoundCounts {
     };
 }
 
-/** 只从 SyncSummary JSON 中取允许的数值 / 布尔 / 枚举字段，其他字段全部丢弃 */
+/**
+ * Extracts only whitelisted numeric, boolean, and enum fields from a `SyncSummary` JSON string.
+ * 只从 `SyncSummary` JSON 中取允许的数值 / 布尔 / 枚举字段，其他字段全部丢弃。
+ *
+ * @param message Raw JSON message payload / 原始 JSON 消息内容
+ * @param status Round completion status / 同步轮次完成状态
+ * @returns Sanitized `RoundSummary` object / 校验后的 `RoundSummary` 对象
+ */
 function parseRoundSummary(message: unknown, status: "success" | "cancelled" | "error"): RoundSummary {
     let parsed: Record<string, unknown> = {};
     if (typeof message === "string") {
@@ -164,6 +211,13 @@ function parseRoundSummary(message: unknown, status: "success" | "cancelled" | "
     };
 }
 
+/**
+ * Maps a raw sync action name to a fixed diagnostic category label.
+ * 将原始同步动作名映射为固定诊断类别标签。
+ *
+ * @param action Raw action name / 原始动作名称
+ * @returns Fixed `LogCategoryLabel` / 固定的 `LogCategoryLabel`
+ */
 function classifyCategory(action: unknown): LogCategoryLabel {
     if (typeof action !== "string") return "other";
     if (action === "SyncSummary") return "summary";
@@ -174,31 +228,45 @@ function classifyCategory(action: unknown): LogCategoryLabel {
     return "other";
 }
 
+/**
+ * Appends a diagnostic entry while evicting the oldest `info` entry first when over capacity.
+ * 追加一条诊断记录；超限时优先淘汰最早的 `info` 条目。
+ *
+ * @param level Entry severity level / 条目严重级别
+ * @param kind Fixed diagnostic event kind / 固定诊断事件类型
+ * @param detail Optional structured detail payload / 可选的结构化详情
+ */
 function append(level: DiagLevel, kind: DiagKind, detail?: DiagDetail): void {
     const entry: DiagEntry = { time: Date.now(), level, kind };
     if (detail !== undefined) entry.detail = detail;
     entries.push(entry);
     if (entries.length > MAX_ENTRIES) {
-        // 超限时先淘汰最早的一条 info，没有 info 才淘汰最早的一条（warn / error 同等对待）
         // Evict the oldest info first; only when none remains, evict the oldest entry
-        // (warn and error are treated equally and outlive info)
+        // (warn and error are treated equally and outlive info).
+        // 超限时先淘汰最早的一条 info，没有 info 才淘汰最早的一条（warn / error 同等对待）。
         const infoIndex = entries.findIndex(item => item.level === "info");
         entries.splice(infoIndex >= 0 ? infoIndex : 0, 1);
     }
 }
 
 /**
+ * Mirrors error/cancelled `SyncLog` entries using fixed category labels only (never raw
+ * action, message, or path); reduces `SyncSummary` to whitelisted numeric/boolean fields.
+ * The diagnostics buffer never writes back to `SyncLog`.
  * SyncLog 中 error / cancelled 条目只转存固定类别（不含 action 原文、message、path）；
  * SyncSummary 只转存白名单数字/开关摘要。诊断缓冲自身不回写 SyncLog。
  *
- * Mirror error / cancelled SyncLog entries using fixed category labels only (never the raw
- * action, message or path); SyncSummary is reduced to whitelisted numeric/boolean fields.
- * The diagnostics buffer never writes back to SyncLog.
+ * @param log SyncLog entry to mirror / 待镜像转存的 SyncLog 条目
+ * @example
+ * ```ts
+ * mirrorSyncLog({ action: "NoteModify", status: "error" })
+ * ```
  */
 export function mirrorSyncLog(log: { action?: unknown; status?: unknown; message?: unknown } | null | undefined): void {
     if (!log) return;
     if (log.action === "SyncSummary") {
-        // 保留停滞看门狗等发出的 error 级 SyncSummary / Preserve error-level SyncSummary entries (e.g. stall restarts)
+        // Preserve error-level SyncSummary entries (e.g. stall watchdog restarts).
+        // 保留停滞看门狗等发出的 error 级 SyncSummary。
         if (log.status !== "success" && log.status !== "cancelled" && log.status !== "error") return;
         const summary = parseRoundSummary(log.message, log.status);
         const level: DiagLevel =
@@ -225,11 +293,17 @@ export function mirrorSyncLog(log: { action?: unknown; status?: unknown; message
 }
 
 /**
- * 启动状态（调用一次，在 reloadServices 之前）。只采集上游已有字段中的数字/开关/版本摘要，
+ * Records a startup state snapshot once before `reloadServices`, collecting only numeric,
+ * flag, and version summaries from existing fields — never vault names, paths, URLs, or config text.
+ * A collection failure records a fixed event kind without raw exception text.
+ * 启动状态快照（调用一次，在 `reloadServices` 之前）。只采集上游已有字段中的数字/开关/版本摘要，
  * 不取库名、路径、地址或配置原文。采集失败也只记固定事件类型，不记录异常原文。
- * Startup snapshot (called once before reloadServices): only numeric/flag/version summaries from
- * existing upstream fields — no vault name, path, address or config text. A collection failure
- * records a fixed event kind without raw exception text.
+ *
+ * @param p FastSync plugin instance / FastSync 插件实例
+ * @example
+ * ```ts
+ * recordStartupState(plugin)
+ * ```
  */
 export function recordStartupState(p: FastSync): void {
     try {
@@ -272,11 +346,18 @@ export function recordStartupState(p: FastSync): void {
 }
 
 /**
+ * Builds plain-text diagnostics containing versions, platform, startup snapshot, last 5 rounds,
+ * and diagnostic entries. Every field comes from whitelisted numbers, flags, or fixed enums —
+ * no paths, free text, URL parameters, or raw exception text.
  * 复制用纯文本：版本、平台、启动状态快照、最近 5 轮摘要、诊断条目。
  * 全部字段来自白名单数字/开关/固定枚举，不含路径、自由文本、URL 参数或异常原文。
- * Plain text for copy: versions, platform, startup snapshot, last 5 rounds and diagnostic entries.
- * Every field comes from whitelisted numbers/flags/fixed enums; no paths, free text, URL
- * parameters or raw exception text.
+ *
+ * @param p FastSync plugin instance / FastSync 插件实例
+ * @returns Formatted plain-text diagnostics report / 格式化后的纯文本诊断报告
+ * @example
+ * ```ts
+ * const report = buildSyncDiagnosticsText(plugin)
+ * ```
  */
 export function buildSyncDiagnosticsText(p: FastSync): string {
     const appVersion = toVersion((p.app as unknown as { version?: unknown })?.version);
@@ -297,7 +378,17 @@ export function buildSyncDiagnosticsText(p: FastSync): string {
     return lines.join("\n");
 }
 
-/** 复制诊断文本；失败返回 false（不弹提示，交给调用方） / Copy; false on failure */
+/**
+ * Copies the formatted diagnostics text to the clipboard without showing a notice.
+ * 复制诊断文本到剪贴板；失败返回 `false`（不弹提示，交给调用方处理）。
+ *
+ * @param p FastSync plugin instance / FastSync 插件实例
+ * @returns Promise resolving to `true` on success or `false` on failure / 复制成功返回 `true`，失败返回 `false`
+ * @example
+ * ```ts
+ * const copied = await copySyncDiagnostics(plugin)
+ * ```
+ */
 export async function copySyncDiagnostics(p: FastSync): Promise<boolean> {
     try {
         await navigator.clipboard.writeText(buildSyncDiagnosticsText(p));

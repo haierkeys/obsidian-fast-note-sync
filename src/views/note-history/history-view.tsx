@@ -15,6 +15,12 @@ interface HistoryViewProps {
     filePath: string;
 }
 
+/**
+ * Note history view: lists history versions with pagination and shows details.
+ * 笔记历史视图：分页列出历史版本并展示详情。
+ * @param props Component props containing plugin and file path / 包含插件与文件路径的组件属性
+ * @returns Rendered history view element / 渲染后的历史视图元素
+ */
 export const HistoryView: React.FC<HistoryViewProps> = ({ plugin, filePath }) => {
     const [historyList, setHistoryList] = React.useState<NoteHistoryItem[]>([]);
     const [selectedHistory, setSelectedHistory] = React.useState<NoteHistoryDetailData | null>(null);

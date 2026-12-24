@@ -2,6 +2,8 @@ import zhTW from "src/i18n/locales/zh-TW";
 import zhCN from "src/i18n/locales/zh-CN";
 import ru from "src/i18n/locales/ru";
 /*
+Disabled optional locale imports (group 1).
+已禁用的可选语言包导入（第 1 组）。
 import ptBR from "src/i18n/locales/pt-br";
 import vi from "src/i18n/locales/vi";
 import uk from "src/i18n/locales/uk";
@@ -13,6 +15,8 @@ import pl from "src/i18n/locales/pl";
 import ko from "src/i18n/locales/ko";
 import ja from "src/i18n/locales/ja";
 /*
+Disabled optional locale imports (group 2).
+已禁用的可选语言包导入（第 2 组）。
 import it from "src/i18n/locales/it";
 import id from "src/i18n/locales/id";
 //import fa from "src/lang/locale/fa";
@@ -21,6 +25,8 @@ import es from "src/i18n/locales/es";
 */
 import en from "src/i18n/locales/en";
 /*
+Disabled optional locale imports (group 3).
+已禁用的可选语言包导入（第 3 组）。
 import de from "src/i18n/locales/de";
 import ar from "src/i18n/locales/ar";
 */
@@ -28,8 +34,8 @@ import { moment } from "obsidian";
 
 
 /**
- * Locale object type.
- * 假设每个 locale 文件都是键 => 字符串（常见情形），使用更严格的类型。
+ * Locale dictionary type mapping translation keys to string values.
+ * 假设每个 locale 文件均为键到字符串的映射，使用更严格的类型定义。
  */
 export type LangMap = Record<string, string>;
 
@@ -45,7 +51,8 @@ export const localeMap: { [k: string]: Partial<typeof en> } = {
     // it,
     ja,
     ko,
-    //  ne,
+    // Disabled locale: ne.
+    // 已禁用语言：ne。
     // pl,
     // pt,
     // "pt-br": ptBR,
@@ -58,13 +65,30 @@ export const localeMap: { [k: string]: Partial<typeof en> } = {
     "zh-tw": zhTW,
 };
 
-// Use a string variable first to avoid computed property name resolution warnings
-// 先用字符串变量缓存，避免静态分析无法解析计算属性名
+// Use a string variable first to avoid computed property name resolution warnings.
+// 先用字符串变量缓存，避免静态分析无法解析计算属性名。
 const _moment = moment as unknown as { locale?: () => string };
+
+/**
+ * Returns the active Obsidian locale code, falling back to "en".
+ * 获取当前 Obsidian 语言区域代码，默认回退到 "en"。
+ * @returns Active locale code string / 当前语言区域代码字符串
+ * @example
+ * ```ts
+ * const current = getLocale(); // e.g. "zh-cn" or "en"
+ * ```
+ */
 export const getLocale = () => typeof _moment.locale === 'function' ? _moment.locale() : "en";
 const locale = (localeMap as Record<string, Partial<typeof en>>)[getLocale()] as Partial<LangMap> | undefined;
 
 
+/**
+ * Safely reads a nested value from an object using dot or bracket path notation.
+ * 使用点号或方括号路径安全地读取对象中的嵌套值。
+ * @param root Source object to traverse / 要遍历的源对象
+ * @param path Dot or bracket notation path / 点号或方括号表示的路径
+ * @returns Resolved property value, or undefined if missing / 解析出的属性值，不存在则返回 undefined
+ */
 function getValueFromPath(root: Record<string, unknown>, path: string): unknown {
     const normalized = path
         .replace(/\[(?:'([^']*)'|"([^"]*)"|([^'\]"[\]]+))\]/g, (_m: string, g1: string | undefined, g2: string | undefined, g3: string | undefined) => {
@@ -90,6 +114,13 @@ function getValueFromPath(root: Record<string, unknown>, path: string): unknown 
 }
 
 
+/**
+ * Replaces `${path}` placeholders in a translation string with values from `params`.
+ * 使用 `params` 中的值替换翻译文本中的 `${path}` 占位符。
+ * @param str Translation template string / 翻译模板字符串
+ * @param params Interpolation parameter map / 插值参数对象
+ * @returns Interpolated string / 插值后的字符串
+ */
 function interpolate(str: string, params: Record<string, unknown>): string {
     if (!str || typeof str !== "string") return String(str ?? "");
     return str.replace(/\$\{([^}]+)\}/g, (_match: string, expression: string) => {
@@ -112,11 +143,23 @@ function interpolate(str: string, params: Record<string, unknown>): string {
 }
 
 
+/**
+ * Looks up a localized string by key and optionally interpolates template variables.
+ * 根据键查找本地化文本，并可选地对模板变量执行插值替换。
+ * @param str Translation key defined in the English locale map / 英文语言包中定义的翻译键
+ * @param params Optional interpolation parameters / 可选的插值参数
+ * @returns Localized and interpolated text, falling back to English or the key itself / 本地化并插值后的文本，缺失时回退到英文或键名本身
+ * @example
+ * ```ts
+ * const label = $("setting.tab.general");
+ * ```
+ */
 export function $(
     str: Extract<keyof typeof en, string>,
     params?: Record<string, unknown>
 ): string {
-    // str 的类型现在必为 string，安全用于索引
+    // `str` is guaranteed to be a string key and safe for indexing.
+    // str 的类型现在必为 string，安全用于索引。
     const key = str;
     const fallback = en[key];
     const result = (locale && (locale[key] as string)) ?? fallback ?? key;
@@ -129,9 +172,13 @@ export function $(
 }
 
 
-//   // CARD_TYPES_SUMMARY: "总卡片数: ${totalCardsCount}",
-//   t("CARD_TYPES_SUMMARY", { totalCardsCount }),
-/**
+// Example locale entry and lookup call:
+// 多语言词条与调用示例：
+// CARD_TYPES_SUMMARY: "Total cards: ${totalCardsCount}",
+// t("CARD_TYPES_SUMMARY", { totalCardsCount }),
+/*
+AI-assisted multi-language translation notes and language code reference table.
+(Translate values from Simplified Chinese while keeping keys unchanged.)
 
 通过AI 进行多语言翻译
 

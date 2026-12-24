@@ -6,6 +6,8 @@ import type { SettingTabRenderContext } from "./setting_helpers";
 /**
  * Renders the Sync Control settings tab.
  * 渲染“同步控制”设置选项卡。
+ * @param ctx Shared settings tab render context / 共享的设置选项卡渲染上下文
+ * @param set Container element to render controls into / 用于渲染控件的容器元素
  */
 export function renderSyncSettings(ctx: SettingTabRenderContext, set: HTMLElement): void {
   new Setting(set).setName($("setting.sync.auto_note")).setClass("fns-setting-item-checkbox").addToggle((toggle) =>

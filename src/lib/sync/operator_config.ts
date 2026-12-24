@@ -8,7 +8,8 @@ import { $ } from "../../i18n/lang";
 
 
 /**
- * 排除监听文件的常量（针对 .obsidian 根目录）
+ * Constants for files excluded from watching (for the .obsidian root directory).
+ * 排除监听文件的常量（针对 .obsidian 根目录）。
  */
 export const CONFIG_ROOT_FILES_EXCLUDE = ["workspace.json", "workspace-mobile.json"]
 export const CONFIG_PLUGIN_EXTS_TO_WATCH = [".json", ".js", ".css"]
@@ -16,16 +17,17 @@ export const CONFIG_THEME_EXTS_TO_WATCH = [".css", ".json"]
 
 
 /**
- * 配置操作函数导出
+ * Config operator function exports.
+ * 配置操作函数导出。
  */
 
 let reloadTimer: number | null = null
 const pendingConfigUpdates: Map<string, string> = new Map()
 
 /**
- * 清理模块级 reloadTimer（插件卸载时调用，避免定时器在插件卸载后仍触发回调）
  * Clean up the module-level reloadTimer (called on plugin unload to prevent the
- * timer callback from firing after the plugin instance has been unloaded)
+ * timer callback from firing after the plugin instance has been unloaded).
+ * 清理模块级 reloadTimer（插件卸载时调用，避免定时器在插件卸载后仍触发回调）。
  */
 export const cleanupConfigReloadTimer = function (): void {
     if (reloadTimer) {
@@ -35,12 +37,21 @@ export const cleanupConfigReloadTimer = function (): void {
     pendingConfigUpdates.clear()
 }
 
+/**
+ * Handle a local config file modification and push it to the server.
+ * 处理本地配置文件修改并推送到服务端。
+ * @param path Config file path / 配置文件路径
+ * @param plugin Plugin instance / 插件实例
+ * @param eventEnter Whether triggered by a file system event / 是否由文件系统事件触发
+ * @param content Optional content (e.g. LocalStorage virtual file) / 可选内容（如 LocalStorage 虚拟文件）
+ */
 export const configModify = async function (path: string, plugin: FastSync, eventEnter: boolean = false, content?: string) {
     if (plugin.settings.configSyncEnabled == false || plugin.settings.readonlySyncEnabled) return
     if (!isPathInConfigSyncDirs(path, plugin)) return
     if (eventEnter && plugin.ignoredConfigFiles.has(path)) return
     if (configIsPathExcluded(path, plugin)) return
 
+    // For file system events (no content), intercept LocalStorage virtual paths
     // 如果是文件系统事件（无 content），拦截 LocalStorage 虚拟路径
     if (!content && path.startsWith(plugin.localStorageManager.syncPathPrefix)) return
 
@@ -52,11 +63,13 @@ export const configModify = async function (path: string, plugin: FastSync, even
     let ctime = 0
 
     if (content !== undefined) {
+        // Use the provided content directly (usually LocalStorage)
         // 直接使用传入的内容（通常是 LocalStorage）
         contentHash = hashContent(content)
         mtime = Date.now()
         ctime = Date.now()
     } else {
+        // Read from the file system
         // 从文件系统读取
         const filePath = normalizePath(path)
         try {
@@ -81,6 +94,9 @@ export const configModify = async function (path: string, plugin: FastSync, even
         return
     }
 
+    // --- Hash check ---
+    // If the current content hash matches the recorded hash, there is no need to send.
+    // This usually happens in file system callbacks after a server update is written locally.
     // --- 新增：哈希校验 ---
     // 如果当前内容哈希与已记录的哈希一致，则说明无需发送
     // 这通常发生在接收到服务端更新并写入本地后，文件系统事件触发的回调中
@@ -89,6 +105,7 @@ export const configModify = async function (path: string, plugin: FastSync, even
 
     if (savedHash === contentHash && (lastSyncMtime !== undefined && lastSyncMtime === mtime)) {
         plugin.removeIgnoredConfigFile(path)
+        // Also update ConfigManager state to avoid misjudgment next time
         // 顺便更新一下 ConfigManager 的状态，防止下次误判
         if (plugin.configManager) {
             plugin.configManager.updateFileState(normalizePath(path), mtime)
@@ -106,8 +123,8 @@ export const configModify = async function (path: string, plugin: FastSync, even
         mtime: mtime,
         ctime: ctime,
     }
-    // 将 hash 暂存到 pending map，等待服务端 SettingModifyAck 后再写入 configHashManager
     // Temporarily store hash in pending map, update configHashManager only after server SettingModifyAck
+    // 将 hash 暂存到 pending map，等待服务端 SettingModifyAck 后再写入 configHashManager
     plugin.pendingConfigDeleteAcks.delete(path)
     plugin.pendingConfigModifies.set(path, contentHash)
     plugin.localStorageManager.savePending('pendingConfigModifies', plugin.pendingConfigModifies)
@@ -120,12 +137,20 @@ export const configModify = async function (path: string, plugin: FastSync, even
     plugin.removeIgnoredConfigFile(path)
 }
 
+/**
+ * Handle a local config file deletion and notify the server.
+ * 处理本地配置文件删除并通知服务端。
+ * @param path Config file path / 配置文件路径
+ * @param plugin Plugin instance / 插件实例
+ * @param eventEnter Whether triggered by a file system event / 是否由文件系统事件触发
+ */
 export const configDelete = async function (path: string, plugin: FastSync, eventEnter: boolean = false) {
     if (plugin.settings.configSyncEnabled == false || plugin.settings.readonlySyncEnabled) return
     if (!isPathInConfigSyncDirs(path, plugin)) return
     if (eventEnter && plugin.ignoredConfigFiles.has(path)) return
     if (configIsPathExcluded(path, plugin)) return
 
+    // --- Delete interception ---
     // --- 新增：删除拦截 ---
     if (plugin.lastSyncPathDeleted.has(path)) {
         dump(`Config delete intercepted: ${path}`)
@@ -143,13 +168,19 @@ export const configDelete = async function (path: string, plugin: FastSync, even
         return
     }
     void plugin.websocket.SendMessage("SettingDelete", data, undefined, () => {
-        // 消息真正写入 TCP 缓冲区后加入 pending set，等待 SettingDeleteAck 再删 hash
         // Add to pending set only after message is actually buffered; remove hash only on SettingDeleteAck
+        // 消息真正写入 TCP 缓冲区后加入 pending set，等待 SettingDeleteAck 再删 hash
         plugin.pendingConfigDeleteAcks.add(path)
     })
     plugin.removeIgnoredConfigFile(path)
 }
 
+/**
+ * Handle a server-pushed config modification and write it locally.
+ * 处理服务端推送的配置修改并写入本地。
+ * @param data Received message / 接收到的消息
+ * @param plugin Plugin instance / 插件实例
+ */
 export const receiveConfigSyncModify = async function (data: ReceiveMessage, plugin: FastSync) {
     if (plugin.settings.configSyncEnabled == false) return
 
@@ -171,6 +202,7 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
 
     plugin.addIgnoredConfigFile(data.path)
     try {
+        // Intercept LocalStorage updates
         // 拦截 LocalStorage 更新
         if (isVirtual) {
             if (await plugin.localStorageManager.handleReceivedUpdate(data.path, data.content)) {
@@ -194,9 +226,9 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
         }
         const filePath = normalizePath(data.path)
 
-        // Fail-safe：写盘前检查本地是否有未推送的编辑，避免服务端推送盲覆盖用户刚做的改动
         // Fail-safe: before overwriting, check for unsynced local edits so a server push
         // doesn't blindly clobber changes the user just made
+        // Fail-safe：写盘前检查本地是否有未推送的编辑，避免服务端推送盲覆盖用户刚做的改动
         const hasPendingLocalEdit = plugin.pendingConfigModifies.has(data.path)
         let hasDivergedSinceLastSync = false
         if (!hasPendingLocalEdit) {
@@ -205,9 +237,9 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
                 const knownSyncMtime = plugin.lastSyncMtime.get(data.path)
                 const localMtimeIsNewer = knownSyncMtime !== undefined && existingStat.mtime > knownSyncMtime
                 if (localMtimeIsNewer) {
-                    // mtime 已比上次同步记录的新，进一步用内容哈希确认本地内容是否真的偏离了已知基准
                     // mtime is newer than what we last synced; confirm with content hash whether
                     // local content actually diverged from the known baseline
+                    // mtime 已比上次同步记录的新，进一步用内容哈希确认本地内容是否真的偏离了已知基准
                     const knownBaseHash = plugin.configHashManager.getPathHash(data.path)
                     let localContentHash = plugin.configHashManager.getValidHash(data.path, existingStat.mtime, existingStat.size)
                     if (localContentHash === null) {
@@ -240,6 +272,7 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
     await configReload(data.path, plugin, false, data.content)
     plugin.removeIgnoredConfigFile(data.path)
 
+    // Update ConfigManager file state to avoid re-triggering configModify
     // 更新 ConfigManager 的文件状态，防止重复触发 configModify
     if (plugin.configManager) {
         const absPath = normalizePath(data.path)
@@ -250,16 +283,18 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
         plugin.localStorageManager.setMetadata("lastConfigSyncTime", data.lastTime)
     }
 
+    // Update the config hash table
     // 更新配置哈希表
     if (plugin.configHashManager && plugin.configHashManager.isReady()) {
         const filePath = normalizePath(data.path);
         const stat = isVirtual ? null : await plugin.app.vault.adapter.stat(filePath);
-        // 如果是虚拟路径，mtime 使用推送过来的，size 使用内容长度
         // For virtual paths, use pushed mtime and content length as size
+        // 如果是虚拟路径，mtime 使用推送过来的，size 使用内容长度
         const size = isVirtual ? (data.content?.length || 0) : (stat?.size || 0);
         const mtime = data.mtime || (stat?.mtime || 0);
         
         plugin.configHashManager.setFileHash(data.path, data.contentHash, mtime, size)
+        // Record mtime
         // 记录 mtime
         plugin.lastSyncMtime.set(data.path, mtime)
     }
@@ -267,6 +302,12 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
     plugin.recordSyncCompleted('setting', data.pageIndex)
 }
 
+/**
+ * Handle a server request to upload a local config file.
+ * 处理服务端要求上传本地配置文件的请求。
+ * @param data Received path message / 接收到的路径消息
+ * @param plugin Plugin instance / 插件实例
+ */
 export const receiveConfigUpload = async function (data: ReceivePathMessage, plugin: FastSync) {
     if (plugin.settings.configSyncEnabled == false) return;
 
@@ -303,7 +344,9 @@ export const receiveConfigUpload = async function (data: ReceivePathMessage, plu
                 contentHash = await hashFileAsync(plugin.app, filePath);
                 const contentBufRead = await plugin.app.vault.adapter.readBinary(filePath);
                 contentStr = new TextDecoder().decode(contentBufRead);
-                contentBuf = contentBufRead; // 保持兼容性逻辑
+                // Keep compatibility logic
+                // 保持兼容性逻辑
+                contentBuf = contentBufRead;
                 mtime = stat.mtime;
                 ctime = getSafeCtime(stat);
             }
@@ -331,14 +374,14 @@ export const receiveConfigUpload = async function (data: ReceivePathMessage, plu
         mtime: mtime,
         ctime: ctime,
     };
-    // 将 hash 暂存到 pending map，等待服务端 SettingModifyAck 后再写入 configHashManager
     // Temporarily store hash in pending map, update configHashManager only after server SettingModifyAck
+    // 将 hash 暂存到 pending map，等待服务端 SettingModifyAck 后再写入 configHashManager
     plugin.pendingConfigModifies.set(data.path, contentHash)
     plugin.localStorageManager.savePending('pendingConfigModifies', plugin.pendingConfigModifies)
-    // NeedPush 驱动的上传-回执往返：SettingModifyAck 本身不带 pageIndex，按 path 记下所属页供 Ack 归账
-    // （见 sync_state.ts pendingConfigPushPageIndex 注释）
     // NeedPush-driven upload/ack round trip: SettingModifyAck carries no pageIndex; record the
     // owning page by path for the Ack to look up (see sync_state.ts pendingConfigPushPageIndex comment)
+    // NeedPush 驱动的上传-回执往返：SettingModifyAck 本身不带 pageIndex，按 path 记下所属页供 Ack 归账
+    // （见 sync_state.ts pendingConfigPushPageIndex 注释）
     if (data.pageIndex !== undefined) {
         plugin.syncState.pendingConfigPushPageIndex.set(data.path, data.pageIndex)
     }
@@ -351,6 +394,12 @@ export const receiveConfigUpload = async function (data: ReceivePathMessage, plu
     }, (data as ReceivePathMessage & { context?: string }).context);
 };
 
+/**
+ * Handle a server-pushed config mtime update.
+ * 处理服务端推送的配置文件 mtime 更新。
+ * @param data Received mtime message / 接收到的 mtime 消息
+ * @param plugin Plugin instance / 插件实例
+ */
 export const receiveConfigSyncMtime = async function (data: ReceiveMtimeMessage, plugin: FastSync) {
     if (plugin.settings.configSyncEnabled == false) return
 
@@ -386,6 +435,7 @@ export const receiveConfigSyncMtime = async function (data: ReceiveMtimeMessage,
     }
     plugin.removeIgnoredConfigFile(data.path)
 
+    // Update sync time
     // 更新同步时间
     if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastConfigSyncTime"))) {
         plugin.localStorageManager.setMetadata("lastConfigSyncTime", data.lastTime)
@@ -394,6 +444,12 @@ export const receiveConfigSyncMtime = async function (data: ReceiveMtimeMessage,
     plugin.recordSyncCompleted('setting', data.pageIndex)
 }
 
+/**
+ * Handle a server-pushed config deletion.
+ * 处理服务端推送的配置删除。
+ * @param data Received delete message / 接收到的删除消息
+ * @param plugin Plugin instance / 插件实例
+ */
 export const receiveConfigSyncDelete = async function (data: { path: string, lastTime?: number, pageIndex?: number }, plugin: FastSync) {
     if (plugin.settings.configSyncEnabled == false) return
 
@@ -414,11 +470,13 @@ export const receiveConfigSyncDelete = async function (data: { path: string, las
     try {
         const fullPath = normalizePath(data.path)
         if (await plugin.app.vault.adapter.exists(fullPath)) {
+            // Record the deleted path
             // 记录删除路径
             plugin.lastSyncPathDeleted.add(data.path)
             try {
                 await adapterRemove(plugin.app.vault.adapter, fullPath)
             } finally {
+                // Clean up after 500ms
                 // 延时 500ms 清理
                 window.setTimeout(() => {
                     plugin.lastSyncPathDeleted.delete(data.path)
@@ -431,23 +489,26 @@ export const receiveConfigSyncDelete = async function (data: { path: string, las
         SyncLogManager.getInstance().addLog('receive', 'ConfigDelete', message, 'error', data.path);
         notifySyncFailureOnce(plugin, data.path, message);
         plugin.configSyncTasks.failed++
-        // 删除失败时保留本地哈希和状态
         // Preserve hash/state when config deletion fails.
+        // 删除失败时保留本地哈希和状态
         if (data.path) plugin.concurrencyLimiter.releaseSlot(data.path)
         plugin.recordSyncCompleted('setting', data.pageIndex)
         return
     }
 
+    // Update ConfigManager file state
     // 更新 ConfigManager 的文件状态
     if (plugin.configManager) {
         plugin.configManager.removeFileState(normalizePath(data.path))
     }
 
+    // Remove from the config hash table
     // 从配置哈希表中删除
     if (plugin.configHashManager && plugin.configHashManager.isReady()) {
         plugin.configHashManager.removeFileHash(data.path)
     }
 
+    // Update sync time
     // 更新同步时间
     if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastConfigSyncTime"))) {
         plugin.localStorageManager.setMetadata("lastConfigSyncTime", data.lastTime)
@@ -457,12 +518,19 @@ export const receiveConfigSyncDelete = async function (data: { path: string, las
     plugin.recordSyncCompleted('setting', data.pageIndex)
 }
 
+/**
+ * Handle the config sync end message and update task statistics.
+ * 处理配置同步结束消息并更新任务统计。
+ * @param data Sync end payload / 同步结束数据
+ * @param plugin Plugin instance / 插件实例
+ */
 export const receiveConfigSyncEnd = async function (data: unknown, plugin: FastSync) {
     if (plugin.settings.configSyncEnabled == false) return
     dump(`Receive config sync end:`, data)
 
     const syncData = data as SyncEndData
-    // 更新任务统计信息，用于进度条计算 (Update task stats for progress bar)
+    // Update task stats for progress bar
+    // 更新任务统计信息，用于进度条计算
     plugin.configSyncTasks.needUpload = syncData.needUploadCount || 0
     plugin.configSyncTasks.needModify = syncData.needModifyCount || 0
     plugin.configSyncTasks.needSyncMtime = syncData.needSyncMtimeCount || 0
@@ -475,6 +543,12 @@ export const receiveConfigSyncEnd = async function (data: unknown, plugin: FastS
     plugin.syncTypeCompleteCount++
 }
 
+/**
+ * Handle the config sync clear message and optionally restart config sync.
+ * 处理配置同步清除消息，并按需重新发起配置同步。
+ * @param data Clear message payload / 清除消息数据
+ * @param plugin Plugin instance / 插件实例
+ */
 export const receiveConfigSyncClear = async function (data: unknown, plugin: FastSync) {
     plugin.localStorageManager.setMetadata("lastConfigSyncTime", 0)
     showSyncNotice($("ui.status.clear_success"))
@@ -488,8 +562,10 @@ export const receiveConfigSyncClear = async function (data: unknown, plugin: Fas
 }
 
 /**
- * 收到 SettingModifyAck，将 pending hash 转移到正式 configHashManager 并更新 lastConfigSyncTime
- * Receive SettingModifyAck, move pending hash to formal configHashManager and update lastConfigSyncTime
+ * Receive SettingModifyAck, move pending hash to formal configHashManager and update lastConfigSyncTime.
+ * 收到 SettingModifyAck，将 pending hash 转移到正式 configHashManager 并更新 lastConfigSyncTime。
+ * @param data Ack payload / 回执数据
+ * @param plugin Plugin instance / 插件实例
  */
 export const receiveConfigModifyAck = async function (data: { lastTime?: number; path?: string }, plugin: FastSync) {
     if (data.path) {
@@ -499,7 +575,9 @@ export const receiveConfigModifyAck = async function (data: { lastTime?: number;
                 const isVirtual = data.path.startsWith(plugin.localStorageManager.syncPathPrefix)
                 let mtime = 0, size = 0
                 if (isVirtual) {
-                    mtime = Date.now() // LocalStorage 虚拟时间
+                    // LocalStorage virtual time
+                    // LocalStorage 虚拟时间
+                    mtime = Date.now()
                     size = plugin.localStorageManager.getItemValue(plugin.localStorageManager.pathToKey(data.path) || "")?.length || 0
                 } else {
                     const stat = await plugin.app.vault.adapter.stat(normalizePath(data.path));
@@ -518,17 +596,19 @@ export const receiveConfigModifyAck = async function (data: { lastTime?: number;
     if (data.path) {
         plugin.concurrencyLimiter.releaseSlot(data.path)
     }
-    // 查表归账所属下载页（NeedPush 驱动）；查不到说明是本地用户自发编辑触发的 Ack，走旧路径
     // Look up the owning download page (NeedPush-driven); a miss means a local user-initiated
     // edit triggered this Ack, falls back to the legacy path
+    // 查表归账所属下载页（NeedPush 驱动）；查不到说明是本地用户自发编辑触发的 Ack，走旧路径
     const pushPageIndex = data.path ? plugin.syncState.pendingConfigPushPageIndex.get(data.path) : undefined;
     if (data.path) plugin.syncState.pendingConfigPushPageIndex.delete(data.path)
     plugin.recordSyncCompleted('setting', pushPageIndex)
 }
 
 /**
- * 收到 SettingDeleteAck，仅当路径仍在 pending set 中时才从 configHashManager 移除并更新 lastConfigSyncTime
- * Receive SettingDeleteAck; only remove from configHashManager if path is still pending and update lastConfigSyncTime
+ * Receive SettingDeleteAck; only remove from configHashManager if path is still pending and update lastConfigSyncTime.
+ * 收到 SettingDeleteAck，仅当路径仍在 pending set 中时才从 configHashManager 移除并更新 lastConfigSyncTime。
+ * @param data Ack payload / 回执数据
+ * @param plugin Plugin instance / 插件实例
  */
 export const receiveConfigDeleteAck = function (data: { lastTime?: number; path?: string }, plugin: FastSync) {
     if (data.path && plugin.pendingConfigDeleteAcks.has(data.path)) {
@@ -546,16 +626,26 @@ export const receiveConfigDeleteAck = function (data: { lastTime?: number; path?
 }
 
 /**
- * 辅助逻辑提取
+ * Helper logic extraction.
+ * 辅助逻辑提取。
  */
 
+/**
+ * Collect all syncable config file paths under the given config directories.
+ * 收集指定配置目录下所有可同步的配置文件路径。
+ * @param configDirs Config directories to scan / 待扫描的配置目录列表
+ * @param plugin Plugin instance / 插件实例
+ * @returns List of config file paths / 配置文件路径列表
+ */
 export const configAllPaths = async function (configDirs: string[], plugin: FastSync): Promise<string[]> {
     const paths: string[] = []
     const adapter = plugin.app.vault.adapter
     const isExcluded = (p: string) => configIsPathExcluded(p, plugin)
 
     /**
-     * 递归扫描通用目录
+     * Recursively scan a generic directory.
+     * 递归扫描通用目录。
+     * @param dirPath Directory path / 目录路径
      */
     const scanDirRecursive = async (dirPath: string) => {
         try {
@@ -576,26 +666,28 @@ export const configAllPaths = async function (configDirs: string[], plugin: Fast
 
     for (const configDir of configDirs) {
         try {
+            // Parse the directory name to determine whether it is a custom directory
             // 解析目录名称，用于判断是否为自定义目录
             const normalizedConfigDir = configDir.replace(/\\/g, "/")
 
+            // Special handling for the config directory (backward compatibility and plugin/theme-specific scanning)
             // 特殊处理配置目录（为了向后兼容和针对插件/主题的特定扫描逻辑）
             if (normalizedConfigDir.endsWith(plugin.app.vault.configDir)) {
                 const rootItems = await adapter.list(normalizePath(configDir))
                 for (const file of rootItems.files) {
                     const fileName = file.split("/").pop() || ""
                     if (fileName.endsWith(".json")) {
-                        // 1. 白名单最高优先级：命中则直接纳入，跳过所有后续排除规则
                         // 1. Whitelist has highest priority: if matched, include unconditionally
+                        // 1. 白名单最高优先级：命中则直接纳入，跳过所有后续排除规则
                         if (isInWhitelist(file, plugin)) {
                             paths.push(file)
                             continue
                         }
-                        // 2. 硬编码排除（如 workspace.json）
                         // 2. Hard exclude (e.g. workspace.json)
+                        // 2. 硬编码排除（如 workspace.json）
                         if (CONFIG_ROOT_FILES_EXCLUDE.includes(fileName)) continue
-                        // 3. 用户自定义排除规则
                         // 3. User-defined exclude rules
+                        // 3. 用户自定义排除规则
                         if (isExcluded(file)) continue
                         paths.push(file)
                     }
@@ -641,6 +733,7 @@ export const configAllPaths = async function (configDirs: string[], plugin: Fast
                     }
                 }
             } else {
+                // Generic recursive scan (custom directories sync all files)
                 // 通用递归扫描 (自定义目录同步所有文件)
                 await scanDirRecursive(configDir)
             }
@@ -651,6 +744,12 @@ export const configAllPaths = async function (configDirs: string[], plugin: Fast
     return paths
 }
 
+/**
+ * Remove empty plugin and theme folders under the config directory.
+ * 清理配置目录下空的插件与主题文件夹。
+ * @param configDir Config directory / 配置目录
+ * @param plugin Plugin instance / 插件实例
+ */
 export const configEmptyFoldersClean = async function (configDir: string, plugin: FastSync) {
     if (plugin.settings.configSyncEnabled == false) return
     const folders = [normalizePath(`${configDir}/plugins`), normalizePath(`${configDir}/themes`)]
@@ -664,25 +763,41 @@ export const configEmptyFoldersClean = async function (configDir: string, plugin
                     await plugin.app.vault.adapter.rmdir(normalizePath(folder), true)
                 }
             }
-        } catch { /* ignore */ }
+        } catch { /* Ignore errors
+        忽略错误 */ }
     }
 }
 
+/**
+ * Queue a config update and debounce reloading Obsidian config, themes and plugins.
+ * 将配置更新加入队列，并防抖重载 Obsidian 配置、主题与插件。
+ * @param path Config file path / 配置文件路径
+ * @param plugin Plugin instance / 插件实例
+ * @param eventEnter Whether triggered by a file system event / 是否由文件系统事件触发
+ * @param data Config file content / 配置文件内容
+ */
 export const configReload = async function (path: string, plugin: FastSync, eventEnter: boolean = false, data: string = "") {
+    // Add the update to the pending list
     // 将更新加入待处理列表
 
     pendingConfigUpdates.set(path, data)
 
+    // Clear the old timer
     // 清除旧计时器
     if (reloadTimer) {
         window.clearTimeout(reloadTimer)
     }
 
+    // Set a new timer with a 1-second delay
     // 设置新计时器，延迟 1 秒
 
+    /**
+     * Check sync status and reload configs once syncing has settled.
+     * 检查同步状态，并在同步稳定后重载配置。
+     */
     const checkAndReload = async () => {
-        // 如果正在同步且配置同步尚未标记结束，或任务尚未全部完成，则继续等待
         // If syncing and config sync not marked as end, or tasks not all completed, continue waiting
+        // 如果正在同步且配置同步尚未标记结束，或任务尚未全部完成，则继续等待
         if (plugin.isSyncing) {
             const tasks = plugin.configSyncTasks;
             const totalTasks = tasks.needModify + tasks.needSyncMtime + tasks.needDelete;
@@ -733,6 +848,7 @@ export const configReload = async function (path: string, plugin: FastSync, even
             if (p === `${configDir}/app.json` || p === `${configDir}/appearance.json`) {
                 try {
                     const config = JSON.parse(d) as Record<string, unknown>;
+                    // Only set when the value actually changed, to reduce refresh frequency
                     // 仅在值确实改变时才设置，减少刷新频率
                     for (const key in config) {
                         if (Object.prototype.hasOwnProperty.call(config, key)) {
@@ -743,9 +859,12 @@ export const configReload = async function (path: string, plugin: FastSync, even
                     }
 
                     if (p === `${configDir}/appearance.json` && app.customCss) {
+                        // Fix property name: community themes use cssTheme
                         // 修正属性名：社区主题使用的是 cssTheme
                         const targetTheme = config.cssTheme as string | undefined;
                         if (targetTheme !== undefined) {
+                            // Core check: before switching themes, verify the theme exists locally,
+                            // to avoid switching before the theme folder finishes downloading and triggering Obsidian's fallback
                             // 核心检查：在切换主题前，先检查本地是否存在该主题文件
                             // 防止因为同步延迟导致主题文件夹还没下载完就切换，触发 Obsidian 的自动回落
                             const themes = (app.customCss as unknown as { themes?: Record<string, unknown> }).themes || {};
@@ -779,14 +898,16 @@ export const configReload = async function (path: string, plugin: FastSync, even
                     for (const id of toD) {
                         if (id != "hot-reload" && id != "fast-note-sync") await app.plugins.disablePlugin(id)
                     }
-                } catch { /* ignore */ }
+                } catch { /* Ignore errors
+                忽略错误 */ }
             } else if (p === `${configDir}/hotkeys.json`) {
                 if (app.hotkeys) await app.hotkeys.load()
             } else if (p.startsWith(`${configDir}/snippets/`) && p.endsWith(".css")) {
                 if (app.customCss) await app.customCss.readSnippets()
             } else if (p.startsWith(`${configDir}/plugins/`)) {
                 const parts = p.split("/")
-                // .obsidian/plugins/id/file -> parts=[".obsidian", "plugins", "id", "file"]
+                // Path layout: .obsidian/plugins/id/file -> parts=[".obsidian", "plugins", "id", "file"]
+                // 路径结构：.obsidian/plugins/id/file -> parts=[".obsidian", "plugins", "id", "file"]
                 if (parts.length >= 4) {
                     const id = parts[2]
                     pluginsToReload.add(id)
@@ -794,9 +915,10 @@ export const configReload = async function (path: string, plugin: FastSync, even
             }
         }
 
+        // Handle plugin reloads uniformly
+        // Process fast-note-sync last to ensure other plugins reload first
         // 统一处理插件重载
         // 将 fast-note-sync 移到最后处理，确保其他插件先重载
-        // Process fast-note-sync last to ensure other plugins reload first
         const sortedPlugins = Array.from(pluginsToReload);
         const selfId = "fast-note-sync";
         if (sortedPlugins.includes(selfId)) {
@@ -811,6 +933,9 @@ export const configReload = async function (path: string, plugin: FastSync, even
             const hasMainJsUpdate = updates.some(([p]) => p === `${configDir}/plugins/${id}/main.js`)
             const hasManifestUpdate = updates.some(([p]) => p === `${configDir}/plugins/${id}/manifest.json`)
 
+            // Special handling for this plugin's own update:
+            // if main.js or manifest.json changed, follow the normal reload flow;
+            // otherwise (e.g. only data.json changed), skip reloading to avoid disrupting the plugin
             // 特殊处理本插件的更新：
             // 如果 main.js 或 manifest.json 更新了，则进行正常的重载流程
             // 否则（例如仅 data.json 更新），跳过重载以免影响插件运行
@@ -819,6 +944,7 @@ export const configReload = async function (path: string, plugin: FastSync, even
                     dump(`[FastNoteSync] Detected critical update for self, triggering reload.`);
                     plugin.websocket.unRegister();
                     // Fall through to reload logic
+                    // 继续执行后续重载逻辑
                 } else {
                     continue;
                 }
@@ -828,10 +954,12 @@ export const configReload = async function (path: string, plugin: FastSync, even
             const shouldBeEnabled = plugin.configManager && plugin.configManager.enabledPlugins.has(id)
 
             if (isCurrentlyEnabled) {
+                // If currently enabled, reload it (disable then enable)
                 // 如果当前已启用，则执行重载逻辑（先停再开）
                 await app.plugins.disablePlugin(id)
                 await app.plugins.enablePlugin(id)
             } else if (communityPluginsUpdated && shouldBeEnabled) {
+                // If currently disabled, enable only when this sync includes the latest community-plugins.json requiring it
                 // 如果当前未启用，仅当本次同步包含了最新的 community-plugins.json 且要求启用时才开启
                 await app.plugins.enablePlugin(id)
             }
@@ -844,8 +972,11 @@ export const configReload = async function (path: string, plugin: FastSync, even
 
 
 /**
- * 提取 Operator 映射
+ * Extracted operator mapping.
+ * 提取 Operator 映射。
  */
+// Legacy operator map (kept for reference):
+// 旧版 Operator 映射（保留备查）：
 // type ConfigOperator = (relativePath: string, plugin: FastSync, eventEnter?: boolean, data?: string) => void
 // const configOperators: Map<string, ConfigOperator> = new Map([
 //     ["ConfigModify", configModify],

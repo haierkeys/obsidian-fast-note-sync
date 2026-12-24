@@ -40,12 +40,12 @@ export interface ReceiveMessage {
     mtime: number;
     lastTime: number;
     context?: string;
-    // 所属下载页（0-based，内部值，由 websocket_manager.ts 从 WSResponse 信封 1-based 转换后并入 payload）；
-    // 旧服务端/非分页项为 undefined，下游按 undefined 走旧的单页全局计数路径（设计稿 §4.3）
     // Owning download page (0-based, internal value, merged into payload by websocket_manager.ts
     // after converting from the WSResponse envelope's 1-based wire value); undefined for old
     // servers / non-paginated items, downstream falls back to the legacy single-page global
-    // counting path on undefined (design §4.3)
+    // counting path on undefined (design §4.3).
+    // 所属下载页（0-based，内部值，由 websocket_manager.ts 从 WSResponse 信封 1-based 转换后并入 payload）；
+    // 旧服务端/非分页项为 undefined，下游按 undefined 走旧的单页全局计数路径（设计稿 §4.3）。
     pageIndex?: number;
 }
 
@@ -63,7 +63,10 @@ export interface ReceiveFileSyncUpdateMessage {
     mtime: number;
     ctime: number;
     lastTime: number;
-    /** 所属下载页（0-based），见 ReceiveMessage.pageIndex 注释 / owning download page, see ReceiveMessage.pageIndex */
+    /**
+     * Owning download page (0-based); see `ReceiveMessage.pageIndex`.
+     * 所属下载页（0-based），见 `ReceiveMessage.pageIndex` 注释。
+     */
     pageIndex?: number;
 }
 
@@ -74,7 +77,10 @@ export interface FileUploadMessage {
     mtime: number;
     sessionId: string;
     chunkSize: number;
-    /** 所属下载页（0-based），见 ReceiveMessage.pageIndex 注释 / owning download page, see ReceiveMessage.pageIndex */
+    /**
+     * Owning download page (0-based); see `ReceiveMessage.pageIndex`.
+     * 所属下载页（0-based），见 `ReceiveMessage.pageIndex` 注释。
+     */
     pageIndex?: number;
 }
 
@@ -90,7 +96,10 @@ export interface FileSyncChunkDownloadMessage {
 }
 
 export interface FileDownloadSession {
-    /** Local state captured when the download was requested; checked before writing. */
+    /**
+     * Local state captured when the download was requested; checked before writing.
+     * 请求下载时捕获的本地状态；在写盘前校验。
+     */
     commitGuard?: {
         owner: object;
         epoch: number;
@@ -109,12 +118,23 @@ export interface FileDownloadSession {
     chunks?: Map<number, ArrayBuffer>;
     tempDir?: string;
     downloadedChunks?: Set<number>;
-    /** 所属下载页（0-based），从 receiveFileSyncUpdate 的 pageIndex 透传，供分片下载会话完成时归账（见 ReceiveMessage.pageIndex 注释） */
+    /**
+     * Owning download page (0-based), passed through from `receiveFileSyncUpdate.pageIndex`
+     * so chunked download sessions settle under the right page (see `ReceiveMessage.pageIndex`).
+     * 所属下载页（0-based），从 `receiveFileSyncUpdate` 的 `pageIndex` 透传，
+     * 供分片下载会话完成时归账（见 `ReceiveMessage.pageIndex` 注释）。
+     */
     pageIndex?: number;
     initialSlotKey?: string;
-    /** Last time a response or chunk arrived for this session; used by the stalled-download watchdog */
+    /**
+     * Last time a response or chunk arrived for this session; used by the stalled-download watchdog.
+     * 该会话最近一次收到响应或分片的时间，供下载停滞看门狗使用。
+     */
     lastActivityAt?: number;
-    /** 是否已收齐分片进入组装写盘阶段，避免写盘耗时过长被看门狗误杀或重复触发完成 / True once all chunks arrived and commit started, preventing watchdog false positives or duplicate completion */
+    /**
+     * True once all chunks arrived and commit started, preventing watchdog false positives or duplicate completion.
+     * 是否已收齐分片进入组装写盘阶段，避免写盘耗时过长被看门狗误杀或重复触发完成。
+     */
     isCompleting?: boolean;
 }
 
@@ -123,14 +143,20 @@ export interface ReceiveMtimeMessage {
     ctime: number;
     mtime: number;
     lastTime?: number;
-    /** 所属下载页（0-based），见 ReceiveMessage.pageIndex 注释 / owning download page, see ReceiveMessage.pageIndex */
+    /**
+     * Owning download page (0-based); see `ReceiveMessage.pageIndex`.
+     * 所属下载页（0-based），见 `ReceiveMessage.pageIndex` 注释。
+     */
     pageIndex?: number;
 }
 
 export interface ReceivePathMessage {
     path: string;
     lastTime?: number;
-    /** 所属下载页（0-based），见 ReceiveMessage.pageIndex 注释 / owning download page, see ReceiveMessage.pageIndex */
+    /**
+     * Owning download page (0-based); see `ReceiveMessage.pageIndex`.
+     * 所属下载页（0-based），见 `ReceiveMessage.pageIndex` 注释。
+     */
     pageIndex?: number;
 }
 
@@ -186,7 +212,10 @@ export interface FolderSyncRenameMessage {
     oldPath: string;
     oldPathHash: string;
     lastTime?: number;
-    /** 所属下载页（0-based），见 ReceiveMessage.pageIndex 注释 / owning download page, see ReceiveMessage.pageIndex */
+    /**
+     * Owning download page (0-based); see `ReceiveMessage.pageIndex`.
+     * 所属下载页（0-based），见 `ReceiveMessage.pageIndex` 注释。
+     */
     pageIndex?: number;
 }
 
@@ -200,6 +229,7 @@ export interface FolderSyncData {
 
 /**
  * Internal Obsidian types for better type safety when accessing unofficial APIs.
+ * 用于访问非公开 API 时提升类型安全性的 Obsidian 内部类型定义。
  */
 export interface AppWithInternal extends App {
     setting?: {

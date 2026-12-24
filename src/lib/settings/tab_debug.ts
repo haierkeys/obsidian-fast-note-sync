@@ -12,8 +12,11 @@ import { InputModal } from "./setting_modals";
 import { buildDebugInfo, type SettingTabRenderContext } from "./setting_helpers";
 
 /**
- * 下载、解压并覆盖安装指定版本的插件，并在完成后安全热重载插件
- * Download, unzip and overwrite install a specific version of the plugin, and safely hot-reload the plugin upon completion
+ * Downloads, unzips, and overwrites the plugin with a specific version, then safely hot-reloads it.
+ * 下载、解压并覆盖安装指定版本的插件，并在完成后安全热重载插件。
+ * @param ctx Shared settings tab render context / 共享的设置选项卡渲染上下文
+ * @param inputVersion Version string entered by the user (e.g., "2.0.12" or "v2.0.12") / 用户输入的版本号字符串（如 "2.0.12" 或 "v2.0.12"）
+ * @param btn Button element disabled during installation / 安装期间禁用的按钮元素
  */
 async function startVersionInstall(ctx: SettingTabRenderContext, inputVersion: string, btn: HTMLButtonElement): Promise<void> {
   dump("[fast-note-sync] startVersionInstall called with input:", inputVersion);
@@ -24,13 +27,15 @@ async function startVersionInstall(ctx: SettingTabRenderContext, inputVersion: s
     return;
   }
 
-  // 1. 剥离可能存在的 'v' 或 'V' 前缀 / Strip possible 'v' or 'V' prefix
+  // 1. Strip possible 'v' or 'V' prefix
+  // 1. 剥离可能存在的 'v' 或 'V' 前缀
   if (latest.startsWith("v") || latest.startsWith("V")) {
     latest = latest.substring(1);
   }
   dump("[fast-note-sync] sanitized version input:", latest);
 
-  // 2. 严格的 x.x.x 格式正则表达式校验 / Strict regex validation for x.x.x format
+  // 2. Strict regex validation for x.x.x format
+  // 2. 严格的 x.x.x 格式正则表达式校验
   const versionRegex = /^\d+\.\d+\.\d+$/;
   if (!versionRegex.test(latest)) {
     showSyncNotice($("setting.debug.version_install_invalid") || "版本号格式错误，必须为 x.x.x 格式（例如: 2.0.12）");
@@ -64,6 +69,7 @@ async function startVersionInstall(ctx: SettingTabRenderContext, inputVersion: s
           if (source === "github") {
             url = `https://github.com/haierkeys/obsidian-fast-note-sync/releases/download/${latest}/${zipFileName}`;
           } else {
+            // CNB release URL format: releases/download/{version}/fast-note-sync-v{version}.zip
             // CNB 链接格式：releases/download/{version}/fast-note-sync-v{version}.zip
             url = `https://cnb.cool/haierkeys/obsidian-fast-note-sync/-/releases/download/${latest}/${zipFileName}`;
           }
@@ -71,7 +77,8 @@ async function startVersionInstall(ctx: SettingTabRenderContext, inputVersion: s
           dump(`[fast-note-sync] preparing download. Source: ${source}, Tag: ${tag}, Zip: ${zipFileName}, Dir: ${pluginDir}, URL: ${url}`);
           showSyncNotice($("ui.version.downloading_file", { file: zipFileName }) || `正在下载 ${zipFileName}...`);
 
-          // 3. 跨域下载 Zip 包 / Download zip with requestUrl to bypass CORS and gain speed
+          // 3. Download zip with requestUrl to bypass CORS and improve reliability
+          // 3. 跨域下载 Zip 包
           dump("[fast-note-sync] initiating requestUrl request to:", url);
           const response = await requestUrl({
             url: url,
@@ -91,7 +98,8 @@ async function startVersionInstall(ctx: SettingTabRenderContext, inputVersion: s
           const unzipped: Record<string, Uint8Array> = unzipSync(new Uint8Array(arrayBuffer));
           dump("[fast-note-sync] unzip completed. Total items in zip:", Object.keys(unzipped).length);
 
-          // 4. 自动检测根目录前缀（寻找 manifest.json 所在位置） / Automatically detect root prefix in zip
+          // 4. Automatically detect root prefix in zip by locating manifest.json
+          // 4. 自动检测根目录前缀（寻找 manifest.json 所在位置）
           let rootPrefix = "";
           const fileNames = Object.keys(unzipped);
           const manifestFile = fileNames.find((f) => f.endsWith("manifest.json"));
@@ -103,7 +111,8 @@ async function startVersionInstall(ctx: SettingTabRenderContext, inputVersion: s
           const files = Object.entries(unzipped).filter(([name]) => !name.endsWith("/") && name.startsWith(rootPrefix));
           dump("[fast-note-sync] total files filtered to extract:", files.length);
 
-          // 5. 递归解压并覆盖写入 / Extract and overwrite recursively
+          // 5. Extract and overwrite files recursively
+          // 5. 递归解压并覆盖写入
           let count = 0;
           for (const [realFilename, content] of files) {
             const relativeFilename = realFilename.substring(rootPrefix.length);
@@ -112,7 +121,8 @@ async function startVersionInstall(ctx: SettingTabRenderContext, inputVersion: s
             const path = `${pluginDir}/${relativeFilename}`;
             dump(`[fast-note-sync] extracting file [${++count}/${files.length}]: ${relativeFilename} -> ${path}`);
 
-            // 确保父目录存在 / Ensure parent directory exists
+            // Ensure parent directory exists
+            // 确保父目录存在
             const pathParts = relativeFilename.split("/");
             if (pathParts.length > 1) {
               let currentPath = pluginDir;
@@ -130,7 +140,8 @@ async function startVersionInstall(ctx: SettingTabRenderContext, inputVersion: s
           }
           dump("[fast-note-sync] all files successfully extracted and written to filesystem.");
 
-          // 6. 热重载插件 / Hot reload plugin
+          // 6. Hot reload plugin
+          // 6. 热重载插件
           showSyncNotice($("setting.debug.version_installing_notice") || "正在安装指定版本插件...");
           dump("[fast-note-sync] initiating plugin hot reload...");
 
@@ -174,6 +185,9 @@ async function startVersionInstall(ctx: SettingTabRenderContext, inputVersion: s
 /**
  * Renders shared debug action buttons (used on both General and Debug tabs).
  * 渲染通用与调试选项卡复用的调试工具按钮组。
+ * @param ctx Shared settings tab render context / 共享的设置选项卡渲染上下文
+ * @param set Container element to render controls into / 用于渲染控件的容器元素
+ * @param isHomePage Whether rendering on the General tab instead of the Debug tab / 是否渲染在通用选项卡而非调试选项卡
  */
 export function renderDebugTools(ctx: SettingTabRenderContext, set: HTMLElement, isHomePage: boolean = false): void {
   const debugItem = set.createDiv("setting-item")
@@ -191,6 +205,7 @@ export function renderDebugTools(ctx: SettingTabRenderContext, set: HTMLElement,
     } catch (e) {
       console.error("[fast-note-sync] copy debug info failed:", e)
       // TODO(i18n): replace with localized key, e.g. $("setting.support.debug_copy_failed")
+      // 待办（i18n）：替换为本地化键值，例如 $("setting.support.debug_copy_failed")
       showSyncNotice("Failed to copy debug info.")
     }
   }
@@ -213,6 +228,7 @@ export function renderDebugTools(ctx: SettingTabRenderContext, set: HTMLElement,
       } catch (e) {
         console.error("[fast-note-sync] copy debug info failed:", e)
         // TODO(i18n): replace with localized key, e.g. $("setting.support.debug_copy_failed")
+        // 待办（i18n）：替换为本地化键值，例如 $("setting.support.debug_copy_failed")
         showSyncNotice("Failed to copy debug info.")
       }
       new ConfirmModal(
@@ -306,7 +322,8 @@ export function renderDebugTools(ctx: SettingTabRenderContext, set: HTMLElement,
         $("setting.debug.reset_all_desc"),
         () => {
           void (async () => {
-            // 先运行远端配置清理逻辑 / Trigger remote config clear first
+            // Trigger remote config clear first
+            // 先运行远端配置清理逻辑
             if (ctx.plugin.settings.configSyncEnabled) {
               ctx.plugin.isWaitClearSync = true
             }
@@ -314,7 +331,8 @@ export function renderDebugTools(ctx: SettingTabRenderContext, set: HTMLElement,
               vault: ctx.plugin.settings.vault,
             }).catch(e => dumpError(e))
 
-            // 备份需要保留的远端核心配置 / Back up core remote connection settings
+            // Back up core remote connection settings
+            // 备份需要保留的远端核心配置
             const backup = {
               api: ctx.plugin.settings.api,
               apiToken: ctx.plugin.settings.apiToken,
@@ -322,21 +340,24 @@ export function renderDebugTools(ctx: SettingTabRenderContext, set: HTMLElement,
               debugRemoteUrls: ctx.plugin.settings.debugRemoteUrls,
               networkLibrary: ctx.plugin.settings.networkLibrary,
             }
-            // 备份客户端名称（元数据） / Back up clientName metadata
+            // Back up clientName metadata
+            // 备份客户端名称（元数据）
             const clientNameBackup = ctx.plugin.localStorageManager.getMetadata("clientName")
 
-            // 重置 settings 为默认值 / Reset settings to defaults
+            // Reset settings to defaults
+            // 重置 settings 为默认值
             ctx.plugin.settings = Object.assign({}, DEFAULT_SETTINGS)
 
-            // 恢复备份的远端设置 / Restore backed up remote settings
+            // Restore backed up remote settings
+            // 恢复备份的远端设置
             ctx.plugin.settings.api = backup.api
             ctx.plugin.settings.apiToken = backup.apiToken
             ctx.plugin.settings.vault = backup.vault
             ctx.plugin.settings.debugRemoteUrls = backup.debugRemoteUrls
             ctx.plugin.settings.networkLibrary = backup.networkLibrary
 
+            // Reinitialize dynamic default values that depend on vault paths
             // 重新初始化某些依赖库路径的动态默认值
-            // Reinitialize dynamic default values for certain dependency library paths
             const defaultExcludes = [
               `${getPluginDir(ctx.plugin)}/data.json`,
               `${getPluginDir(ctx.plugin)}/configHashMap.json`,
@@ -346,21 +367,25 @@ export function renderDebugTools(ctx: SettingTabRenderContext, set: HTMLElement,
             ]
             ctx.plugin.settings.syncExcludeFolders = JSON.stringify(defaultExcludes.map((pattern) => ({ pattern, caseSensitive: false })))
 
-            // 确保客户端名称不被重置 / Preserve clientName metadata
+            // Preserve clientName metadata
+            // 确保客户端名称不被重置
             if (clientNameBackup) {
               ctx.plugin.localStorageManager.setMetadata("clientName", clientNameBackup)
             }
 
-            // 深度清理：同步时间记录 + 哈希表 / Clear sync timestamps and rebuild hash tables
+            // Clear sync timestamps and rebuild hash tables
+            // 深度清理：同步时间记录 + 哈希表
             await resetSettingSyncTime(ctx.plugin)
             await rebuildAllHashes(ctx.plugin)
 
-            // 保存设置 / Save settings and reload services
+            // Save settings and reload services
+            // 保存设置
             await ctx.plugin.saveAndReloadServices()
 
             showSyncNotice($("setting.debug.reset_all_success"))
 
-            // 重新渲染设置页面以展示变化 / Refresh settings page to show changes
+            // Refresh settings page to show changes
+            // 重新渲染设置页面以展示变化
             ctx.refresh()
           })();
         },
@@ -388,6 +413,8 @@ export function renderDebugTools(ctx: SettingTabRenderContext, set: HTMLElement,
 /**
  * Renders the Debug settings tab.
  * 渲染“调试”设置选项卡。
+ * @param ctx Shared settings tab render context / 共享的设置选项卡渲染上下文
+ * @param set Container element to render controls into / 用于渲染控件的容器元素
  */
 export function renderDebugSettings(ctx: SettingTabRenderContext, set: HTMLElement): void {
   new Setting(set).setName($("setting.support.log")).addDropdown((dropdown) =>
@@ -399,7 +426,9 @@ export function renderDebugSettings(ctx: SettingTabRenderContext, set: HTMLEleme
       .onChange(async (value: "off" | "console" | "internal") => {
         ctx.plugin.settings.logEnabled = value
         await ctx.plugin.saveAndReloadServices()
-        ctx.refresh() // 重新渲染以更新按钮显示状态 / Re-render to update button visibility
+        // Re-render to update button visibility
+        // 重新渲染以更新按钮显示状态
+        ctx.refresh()
       }),
   )
   ctx.setDescWithBreaks(set.lastElementChild as HTMLElement, $("setting.support.log_desc"))

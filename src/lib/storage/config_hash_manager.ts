@@ -7,7 +7,8 @@ import type FastSync from "../../main";
 
 
 /**
- * 哈希缓存结构
+ * Hash cache structure.
+ * 哈希缓存结构。
  */
 interface HashCache {
     hash: string;
@@ -16,32 +17,46 @@ interface HashCache {
 }
 
 /**
- * 配置哈希管理器
- * 负责管理配置文件路径与哈希值的映射关系,存储在 localStorage 中
+ * Config hash manager.
+ * Manages the mapping between config file paths and their hashes, persisted in localStorage.
+ * 配置哈希管理器。
+ * 负责管理配置文件路径与哈希值的映射关系，存储在 localStorage 中。
  */
 export class ConfigHashManager {
     private plugin: FastSync;
     private hashMap: Map<string, HashCache> = new Map();
     private storageKey: string;
     private isInitialized: boolean = false;
+    // Dirty flag + debounced flush: high-frequency single writes (download/Ack paths) no longer
+    // synchronously JSON.stringify the entire map per item, preventing main-thread blocking and blank screens.
     // 脏标记 + 防抖落盘：高频单条写入（下载/Ack 路径）不再逐条同步整表 JSON.stringify，
-    // 避免高频写 localStorage 阻塞主线程导致界面白屏
+    // 避免高频写 localStorage 阻塞主线程导致界面白屏。
     private isDirty: boolean = false;
     private debouncedFlush: () => void;
-    // 文件镜像：localStorage 被移动端系统清除后的兜底恢复
+    // File mirror: fallback recovery after mobile OS clears localStorage.
+    // 文件镜像：localStorage 被移动端系统清除后的兜底恢复。
     private mirror: LocalStateFileMirror;
 
+    /**
+     * Create a ConfigHashManager instance.
+     * 创建 ConfigHashManager 实例。
+     * @param plugin Plugin instance / 插件实例
+     */
     constructor(plugin: FastSync) {
         this.plugin = plugin;
+        // Stable storage key independent of vault name: mobile iCloud may rename the vault folder,
+        // which would invalidate vault-name-bound legacy keys (same fix as getInternalKey in
+        // local_storage_manager.ts). Legacy key migration is handled in loadFromStorage.
         // 与 vault 名无关的稳定存储键：iCloud 手机端会把库文件夹改名，绑定 vault 名的旧 key 会失效
-        // (与 local_storage_manager.ts getInternalKey 的修复同理)，历史键迁移见 loadFromStorage
+        // (与 local_storage_manager.ts getInternalKey 的修复同理)，历史键迁移见 loadFromStorage。
         this.storageKey = `fns-configHashMap`;
         this.debouncedFlush = debounce(() => this.flush(), 500);
         this.mirror = new LocalStateFileMirror(plugin, "configHashMap.json");
     }
 
     /**
-     * 标记为脏并安排一次防抖落盘（用于高频单条写入路径）
+     * Mark as dirty and schedule a debounced flush (used on high-frequency single-write paths).
+     * 标记为脏并安排一次防抖落盘（用于高频单条写入路径）。
      */
     private scheduleSave(): void {
         this.isDirty = true;
@@ -49,26 +64,33 @@ export class ConfigHashManager {
     }
 
     /**
-     * 立即将脏数据落盘（用于同步结束、插件卸载等需要保证持久化的时机）
+     * Flush dirty data immediately (used when persistence must be guaranteed, e.g. sync end or plugin unload).
+     * 立即将脏数据落盘（用于同步结束、插件卸载等需要保证持久化的时机）。
      */
     flush(): void {
         if (this.isDirty) {
             this.isDirty = false;
             this.saveToStorage();
         }
-        // 最后冲镜像：既包含 saveToStorage 刚安排的一份，也包含与 isDirty 无关的防抖中镜像写
+        // Flush the mirror last: covers both the write just scheduled by saveToStorage
+        // and any in-flight debounced mirror write unrelated to isDirty.
+        // 最后冲镜像：既包含 saveToStorage 刚安排的一份，也包含与 isDirty 无关的防抖中镜像写。
         this.mirror.flush();
     }
 
     /**
-     * 初始化哈希表
+     * Initialize the hash map.
+     * Only performs a full config file traversal when localStorage is absent; on a miss it tries
+     * restoring from the file mirror first, and rebuilds only if the mirror is also missing.
+     * 初始化哈希表。
      * 只在 localStorage 不存在时执行完整的配置文件遍历；localStorage 未命中时先尝试文件镜像恢复，
-     * 镜像也没有才真正重建
+     * 镜像也没有才真正重建。
      */
     async initialize(): Promise<void> {
         dump("ConfigHashManager: starting init");
 
-        // 尝试从 localStorage 加载
+        // Try loading from localStorage.
+        // 尝试从 localStorage 加载。
         const loaded = this.loadFromStorage();
 
         if (loaded) {
@@ -77,7 +99,8 @@ export class ConfigHashManager {
             return;
         }
 
-        // localStorage 未命中：尝试从文件镜像恢复，不弹通知、不重建
+        // localStorage miss: try restoring from the file mirror without notices or rebuild.
+        // localStorage 未命中：尝试从文件镜像恢复，不弹通知、不重建。
         const mirrored = await this.mirror.read();
         if (mirrored && this.parseAndLoad(mirrored)) {
             dump("ConfigHashManager: restored hash map from file mirror");
@@ -92,22 +115,30 @@ export class ConfigHashManager {
     }
 
     /**
-     * 检查是否已初始化
+     * Check whether the manager has finished initializing.
+     * 检查是否已初始化。
+     * @returns True if initialized / 已初始化返回 true
      */
     isReady(): boolean {
         return this.isInitialized;
     }
 
+    /**
+     * Scan all config files and LocalStorage entries to build the hash map.
+     * 扫描所有配置文件和 LocalStorage 项以构建哈希表。
+     */
     private async buildConfigHashMap(): Promise<void> {
         const notice = showSyncNotice($("ui.notice.config_hash_init_start"), 0);
 
         try {
-            // 获取所有配置文件路径
+            // Collect all config file paths.
+            // 获取所有配置文件路径。
             const configDir = this.plugin.app.vault.configDir;
             const customDirs = getConfigSyncCustomDirs(this.plugin);
             const configPaths = await configAllPaths([configDir, ...customDirs], this.plugin);
 
-            // 添加 LocalStorage 虚拟路径
+            // Include LocalStorage virtual paths.
+            // 添加 LocalStorage 虚拟路径。
             const localStorageConfigs = await this.plugin.localStorageManager.getStorageConfigs();
             const allPaths = [...configPaths, ...localStorageConfigs.map(c => c.path)];
 
@@ -117,7 +148,9 @@ export class ConfigHashManager {
             dump(`ConfigHashManager: scanning ${totalConfigs} configs`);
 
             // --- PERF: bounded concurrency for cold-build read+hash ---
-            // 冷建路径原先完全串行 read+hash，参照 operator.ts 扫描阶段的 6 路有限并发改造
+            // Cold-build path was previously strictly serial read+hash; switched to 6-way bounded
+            // concurrency following the scan phase in operator.ts.
+            // 冷建路径原先完全串行 read+hash，参照 operator.ts 扫描阶段的 6 路有限并发改造。
             const MAX_CONCURRENT_HASH = 6;
             const hashInFlight = new Set<Promise<void>>();
             const scheduleHashTask = async (task: () => Promise<void>) => {
@@ -130,7 +163,8 @@ export class ConfigHashManager {
             };
 
             for (const path of allPaths) {
-                // 跳过已排除的配置
+                // Skip excluded configs.
+                // 跳过已排除的配置。
                 if (configIsPathExcluded(path, this.plugin)) {
                     processedConfigs++;
                     continue;
@@ -139,7 +173,8 @@ export class ConfigHashManager {
                 await scheduleHashTask(async () => {
                     let contentHash: string;
 
-                    // 检查是否为 LocalStorage 虚拟路径
+                    // Check whether this is a LocalStorage virtual path.
+                    // 检查是否为 LocalStorage 虚拟路径。
                     if (path.startsWith(this.plugin.localStorageManager.syncPathPrefix)) {
                         const key = this.plugin.localStorageManager.pathToKey(path);
                         if (key) {
@@ -147,12 +182,17 @@ export class ConfigHashManager {
                             if (value) {
                                 contentHash = await hashContentAsync(value);
                                 this.hashMap.set(path, { hash: contentHash, mtime: 0, size: 0 });
-                                value = null; // 显式释放引用 (Explicitly release reference)
+                                // Explicitly release reference.
+                                // 显式释放引用。
+                                value = null;
                             }
                         }
                     } else {
-                        // 从文件系统读取配置文件
-                        // 注意：configAllPaths 返回的已经是相对于 Vault 的路径，无需再拼接 configDir
+                        // Read the config file from the filesystem.
+                        // Note: paths returned by configAllPaths are already relative to the vault,
+                        // so there is no need to prepend configDir.
+                        // 从文件系统读取配置文件。
+                        // 注意：configAllPaths 返回的已经是相对于 Vault 的路径，无需再拼接 configDir。
                         const filePath = normalizePath(path);
                         try {
                             const stat = await this.plugin.app.vault.adapter.stat(filePath);
@@ -168,20 +208,24 @@ export class ConfigHashManager {
 
                 processedConfigs++;
 
-                // 每处理 50 个配置更新一次进度
+                // Update progress every 50 processed configs.
+                // 每处理 50 个配置更新一次进度。
                 if (processedConfigs % 50 === 0) {
                     notice.setMessage($("ui.notice.config_hash_init_progress", { done: processedConfigs, total: totalConfigs }));
-                    // 让出主线程,避免阻塞 UI
+                    // Yield to the main thread to avoid blocking the UI.
+                    // 让出主线程，避免阻塞 UI。
                     await new Promise(resolve => window.setTimeout(resolve, 0));
                 }
             }
 
-            // 等待所有并发哈希任务收尾，确保后续落盘基于完整结果
+            // Wait for all concurrent hash tasks to finish so persistence sees complete results.
+            // 等待所有并发哈希任务收尾，确保后续落盘基于完整结果。
             if (hashInFlight.size > 0) {
                 await Promise.all(Array.from(hashInFlight));
             }
 
-            // 保存到 localStorage
+            // Persist to localStorage.
+            // 保存到 localStorage。
             this.saveToStorage();
 
             notice.setMessage($("ui.notice.config_hash_init_done", { total: totalConfigs }));
@@ -198,11 +242,17 @@ export class ConfigHashManager {
     }
 
     /**
-     * 获取有效的哈希值
+     * Get the cached hash if mtime and size still match.
+     * 获取有效的哈希值。
+     * @param path Config path / 配置路径
+     * @param mtime File modification time in ms / 文件修改时间戳（毫秒）
+     * @param size File size in bytes / 文件大小（字节）
+     * @returns Cached hash if valid, otherwise null / 有效则返回缓存哈希，否则返回 null
      */
     getValidHash(path: string, mtime: number, size: number): string | null {
         const cache = this.hashMap.get(path);
-        // 如果 mtime 和 size 为 0，通常是虚拟路径或旧数据，强制重新校验
+        // When mtime and size are 0 (usually virtual paths or legacy entries), force revalidation.
+        // 如果 mtime 和 size 为 0，通常是虚拟路径或旧数据，强制重新校验。
         if (cache && cache.mtime === mtime && cache.size === size && mtime !== 0) {
             return cache.hash;
         }
@@ -210,27 +260,43 @@ export class ConfigHashManager {
     }
 
     /**
-     * 获取指定路径的哈希值
+     * Get the stored hash for the given config path.
+     * 获取指定路径的哈希值。
+     * @param path Config path / 配置路径
+     * @returns Stored hash or null if absent / 存储的哈希值，不存在时返回 null
      */
     getPathHash(path: string): string | null {
         return this.hashMap.get(path)?.hash || null;
     }
 
     /**
-     * 获取哈希表中存储的所有配置路径
+     * Get all config paths currently stored in the hash map.
+     * 获取哈希表中存储的所有配置路径。
+     * @returns Array of config paths / 配置路径数组
      */
     getAllPaths(): string[] {
         return Array.from(this.hashMap.keys());
     }
 
     /**
-     * 添加或更新单个配置的哈希
+     * Add or update the hash entry for a single config.
+     * 添加或更新单个配置的哈希。
+     * @param path Config path / 配置路径
+     * @param hash Content hash / 内容哈希
+     * @param mtime File modification time in ms / 文件修改时间戳（毫秒）
+     * @param size File size in bytes / 文件大小（字节）
      */
     setFileHash(path: string, hash: string, mtime: number = 0, size: number = 0): void {
         this.hashMap.set(path, { hash, mtime, size });
         this.scheduleSave();
     }
 
+    /**
+     * Batch-set hash entries and persist once when any entry changes.
+     * 批量设置哈希条目并在有变更时持久化一次。
+     * @param entries Iterable of [path, hash] pairs / [路径, 哈希] 键值对集合
+     * @param getStat Optional callback returning file stat metadata / 可选的文件状态查询回调
+     */
     async setFileHashes(entries: Iterable<[string, string]>, getStat?: (path: string) => Promise<{ mtime?: number; size?: number } | null | undefined> | { mtime?: number; size?: number } | null | undefined): Promise<void> {
         let changed = false;
         for (const [path, hash] of entries) {
@@ -242,7 +308,9 @@ export class ConfigHashManager {
     }
 
     /**
-     * 批量从扫描的哈希表中设置并持久化一次
+     * Bulk-set hashes from a scanned hash map and persist once.
+     * 批量从扫描的哈希表中设置并持久化一次。
+     * @param scanned Map of scanned path hash caches / 扫描得到的路径哈希缓存映射
      */
     bulkSetFromScanned(scanned: Map<string, { hash: string; mtime: number; size: number }>): void {
         if (scanned.size === 0) return;
@@ -259,7 +327,9 @@ export class ConfigHashManager {
 
 
     /**
-     * 删除指定路径的哈希
+     * Remove the hash entry for a single config path.
+     * 删除指定路径的哈希。
+     * @param path Config path / 配置路径
      */
     removeFileHash(path: string): void {
         const deleted = this.hashMap.delete(path);
@@ -268,6 +338,11 @@ export class ConfigHashManager {
         }
     }
 
+    /**
+     * Remove hash entries for multiple config paths.
+     * 批量删除指定路径的哈希。
+     * @param paths Iterable of config paths to remove / 要删除的配置路径集合
+     */
     removeFileHashes(paths: Iterable<string>): void {
         let changed = false;
         for (const path of paths) {
@@ -277,20 +352,31 @@ export class ConfigHashManager {
     }
 
     /**
-     * 从 localStorage 加载哈希映射
+     * Load the hash map from localStorage, migrating legacy key formats if needed.
+     * 从 localStorage 加载哈希映射，必要时迁移历史键格式。
+     * @returns True if loaded successfully / 加载成功返回 true
      */
     private loadFromStorage(): boolean {
         try {
             let data = this.plugin.app.loadLocalStorage(this.storageKey) as string | null;
 
-            // 迁移逻辑：如果新键无数据，按由新到旧依次回溯历史键格式
+            // Migration: if the new key is empty, fall back through legacy key formats from newest to oldest.
+            // 迁移逻辑：如果新键无数据，按由新到旧依次回溯历史键格式。
             if (!data) {
                 const vaultName = this.plugin.app.vault.getName();
                 const legacyKeys = [
-                    `fns-${vaultName}-configHashMap`,                     // 上一版：绑定本地库名的稳定前缀
-                    `fast-note-sync-${vaultName}-configHashMap`,          // 更早版
-                    `fast-note-sync-${vaultName}-config-hash-map`,        // 更更早版
-                    `fast-note-sync-config-hash-map-${vaultName}`,        // 最原始格式
+                    // Previous version: stable prefix bound to the local vault name.
+                    // 上一版：绑定本地库名的稳定前缀。
+                    `fns-${vaultName}-configHashMap`,
+                    // Earlier version.
+                    // 更早版。
+                    `fast-note-sync-${vaultName}-configHashMap`,
+                    // Even earlier version.
+                    // 更更早版。
+                    `fast-note-sync-${vaultName}-config-hash-map`,
+                    // Original format.
+                    // 最原始格式。
+                    `fast-note-sync-config-hash-map-${vaultName}`,
                 ];
                 for (const legacyKey of legacyKeys) {
                     data = this.plugin.app.loadLocalStorage(legacyKey) as string | null;
@@ -313,7 +399,10 @@ export class ConfigHashManager {
     }
 
     /**
-     * 解析哈希表数据并装入 this.hashMap，兼容旧版仅存哈希字符串的格式
+     * Parse serialized hash map data and load it into this.hashMap, supporting legacy hash-only string entries.
+     * 解析哈希表数据并装入 this.hashMap，兼容旧版仅存哈希字符串的格式。
+     * @param data Serialized JSON string / 序列化的 JSON 字符串
+     * @returns True if parsed and loaded successfully / 解析并加载成功返回 true
      */
     private parseAndLoad(data: string): boolean {
         try {
@@ -341,7 +430,8 @@ export class ConfigHashManager {
     }
 
     /**
-     * 保存哈希映射到 localStorage，同时镜像写入文件 (兜底移动端 localStorage 被清除)
+     * Save the hash map to localStorage and mirror it to a file as a fallback against mobile eviction.
+     * 保存哈希映射到 localStorage，同时镜像写入文件（兜底移动端 localStorage 被清除）。
      */
     private saveToStorage(): void {
         let data: string;
@@ -361,13 +451,16 @@ export class ConfigHashManager {
             showSyncNotice($("ui.notice.config_hash_save_failed", { msg: errorMsg }));
         }
 
-        // 即使 localStorage 写入失败 (如配额)，镜像写入也照常进行
+        // Still schedule the file mirror write even if localStorage fails (e.g. quota exceeded).
+        // 即使 localStorage 写入失败（如配额），镜像写入也照常进行。
         this.mirror.scheduleWrite(data);
     }
 
     /**
-     * 手动重建哈希表
-     * 用于命令面板
+     * Manually rebuild the hash map.
+     * Used by the command palette.
+     * 手动重建哈希表。
+     * 用于命令面板。
      */
     async rebuildHashMap(): Promise<void> {
         dump("ConfigHashManager: manual config hash map rebuild");
@@ -376,7 +469,8 @@ export class ConfigHashManager {
     }
 
     /**
-     * 清理哈希表内容
+     * Clear all entries from the hash map and persist.
+     * 清理哈希表内容。
      */
     clearAll(): void {
         this.hashMap.clear();
@@ -384,8 +478,10 @@ export class ConfigHashManager {
     }
 
     /**
-     * 清理已排除配置的哈希
-     * 当配置排除设置变更时调用
+     * Remove hashes for excluded configs.
+     * Called when config exclusion settings change.
+     * 清理已排除配置的哈希。
+     * 当配置排除设置变更时调用。
      */
     cleanupExcludedHashes(): void {
         let deletedCount = 0;
@@ -403,7 +499,9 @@ export class ConfigHashManager {
     }
 
     /**
-     * 获取统计信息
+     * Get hash map statistics.
+     * 获取统计信息。
+     * @returns Object containing total config count and storage key / 包含配置总数和存储键的对象
      */
     getStats(): { totalConfigs: number; storageKey: string } {
         return {

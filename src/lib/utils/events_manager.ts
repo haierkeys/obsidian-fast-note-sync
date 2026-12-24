@@ -10,20 +10,36 @@ import type FastSync from "../../main";
 import { $ } from "../../i18n/lang";
 
 
+/**
+ * Coordinates Obsidian vault, workspace, and window lifecycle events for automatic sync.
+ * 协调 Obsidian Vault、工作区与窗口生命周期事件以驱动自动同步。
+ */
 export class EventManager {
   private plugin: FastSync
   private rawEventTimers: Map<string, number> = new Map()
-  //保存待处理的重命名文件的路径，用于跳过同时触发的 modify 事件
+  // Paths with pending rename events, used to skip concurrently fired modify events.
+  // 保存待处理的重命名文件的路径，用于跳过同时触发的 modify 事件。
   private pendingRenamePaths: Set<string> = new Set()
   private blurTimer: number | null = null
   private resumeTimer: number | null = null
 
+  /**
+   * Creates an event manager bound to the plugin instance.
+   * 创建绑定到插件实例的事件管理器。
+   *
+   * @param plugin FastSync plugin instance / FastSync 插件实例
+   */
   constructor(plugin: FastSync) {
     this.plugin = plugin
   }
 
+  /**
+   * Registers vault, workspace, and window event listeners along with unload cleanup.
+   * 注册 Vault、工作区与窗口事件监听器以及卸载时的清理逻辑。
+   */
   public registerEvents() {
-    // 添加哈希表就绪检查
+    // Check whether the file hash manager is ready before registering listeners.
+    // 添加哈希表就绪检查。
     if (!this.plugin.fileHashManager || !this.plugin.fileHashManager.isReady()) {
       dump("EventManager: file hash manager not ready, skipping event registration")
       return
@@ -31,7 +47,8 @@ export class EventManager {
 
     const { app } = this.plugin
 
-    // --- Vault Events ---
+    // Vault events
+    // Vault 事件
     this.plugin.registerEvent(app.vault.on("create", this.watchModify))
     this.plugin.registerEvent(app.vault.on("modify", this.watchModify))
     this.plugin.registerEvent(app.vault.on("delete", this.watchDelete))
@@ -39,20 +56,25 @@ export class EventManager {
     //@ts-ignore Internal RAW API
     this.plugin.registerEvent(app.vault.on("raw", this.watchRaw))
 
-    // --- Workspace Events ---
+    // Workspace events
+    // 工作区事件
     this.plugin.registerEvent(app.workspace.on("file-menu", this.watchFileMenu))
 
-    // --- Window Events ---
+    // Window events
+    // 窗口事件
     window.addEventListener("focus", this.onWindowFocus)
     window.addEventListener("blur", this.onWindowBlur)
     window.addEventListener("visibilitychange", this.onVisibilityChange)
     window.addEventListener("online", this.onOnline)
     window.addEventListener("offline", this.onOffline)
 
-    // 注册插件卸载时的清理逻辑
+    // Register cleanup logic executed when the plugin unloads.
+    // 注册插件卸载时的清理逻辑。
     this.plugin.register(() => {
       dump("EventManager: cleaning up")
-      this.stop() // 清除所有待处理任务定时器 (Clear all pending task timers)
+      // Clear all pending task timers.
+      // 清除所有待处理任务定时器。
+      this.stop()
       window.removeEventListener("focus", this.onWindowFocus)
       window.removeEventListener("blur", this.onWindowBlur)
       window.removeEventListener("visibilitychange", this.onVisibilityChange)
@@ -62,8 +84,13 @@ export class EventManager {
   }
 
   /**
-   * 停止所有定时器并清除任务状态
-   * Stop all timers and clear task status
+   * Stops all pending timers and clears queued rename state.
+   * 停止所有定时器并清除任务状态。
+   *
+   * @example
+   * ```ts
+   * eventManager.stop()
+   * ```
    */
   public stop() {
     this.rawEventTimers.forEach((timer) => window.clearTimeout(timer))
@@ -80,10 +107,12 @@ export class EventManager {
   }
 
   /**
-   * 回到前台后的重连：focus 与 visibilitychange 通常会连着各触发一次，
-   * 这里做 1s 去抖并只在连接确实断开时才重连，避免一次切前台触发两轮同步。
    * Foreground resume reconnect: focus and visibilitychange usually both fire, so debounce
    * for 1s and only reconnect when the socket is actually down — one resume, one sync.
+   * 回到前台后的重连：focus 与 visibilitychange 通常会连着各触发一次，
+   * 这里做 1s 去抖并只在连接确实断开时才重连，避免一次切前台触发两轮同步。
+   *
+   * @param source Event source triggering the resume check / 触发恢复检查的事件来源
    */
   private scheduleResumeReconnect(source: string) {
     if (this.resumeTimer) window.clearTimeout(this.resumeTimer)
@@ -120,8 +149,8 @@ export class EventManager {
         dump("Obsidian Mobile Focus (Timer cancelled)")
       }
       dump("Obsidian Mobile Plugin Focus")
-      // 回到前台重置退避计数器并重连（与 visibilitychange 合并去抖）
-      // Reset backoff counter and reconnect on foreground (debounced with visibilitychange)
+      // Reset backoff counter and reconnect on foreground (debounced with visibilitychange).
+      // 回到前台重置退避计数器并重连（与 visibilitychange 合并去抖）。
       this.scheduleResumeReconnect("focus")
     }
   }
@@ -148,23 +177,25 @@ export class EventManager {
         this.plugin.websocket?.unRegister()
       }
     } else {
-      // 恢复可见时重置退避计数器并重连（与 focus 合并去抖）
-      // Reset backoff counter and reconnect when visible again (debounced with focus)
+      // Reset backoff counter and reconnect when visible again (debounced with focus).
+      // 恢复可见时重置退避计数器并重连（与 focus 合并去抖）。
       this.scheduleResumeReconnect("visibilitychange")
-      // 恢复前台时刷新分享状态（覆盖短暂后台期间其他设备变更分享的场景）
-      // Refresh share state on foreground resume (covers share changes by other devices during brief background)
+      // Refresh share state on foreground resume (covers share changes by other devices during brief background).
+      // 恢复前台时刷新分享状态（覆盖短暂后台期间其他设备变更分享的场景）。
       void this.plugin.shareIndicatorManager?.syncWithServer()
     }
   }
 
   private watchModify = (file: TAbstractFile, ctx?: unknown) => {
-    // 检查 WebSocket 认证状态
+    // Verify WebSocket authentication status.
+    // 检查 WebSocket 认证状态。
     if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
       return
     }
     if (this.plugin.settings.manualSyncEnabled || this.plugin.settings.readonlySyncEnabled) return
 
-    // 重命名会同时触发 rename 和 modify 事件，但只需要发送 rename 消息即可完成处理，因此跳过 modify 事件
+    // Renames fire both rename and modify events; only the rename message is needed, so skip modify.
+    // 重命名会同时触发 rename 和 modify 事件，但只需要发送 rename 消息即可完成处理，因此跳过 modify 事件。
     if (this.pendingRenamePaths.has(file.path)) {
       dump(`Modify skipped due to pending rename: ${file.path}`)
       return
@@ -184,7 +215,8 @@ export class EventManager {
   }
 
   private watchDelete = (file: TAbstractFile, ctx?: unknown) => {
-    // 检查 WebSocket 认证状态
+    // Verify WebSocket authentication status.
+    // 检查 WebSocket 认证状态。
     if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
       return
     }
@@ -204,32 +236,35 @@ export class EventManager {
   }
 
   private watchRename = (file: TAbstractFile, oldFile: string, ctx?: unknown) => {
-    // 检查 WebSocket 认证状态
+    // Verify WebSocket authentication status.
+    // 检查 WebSocket 认证状态。
     if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
       return
     }
     if (this.plugin.settings.manualSyncEnabled || this.plugin.settings.readonlySyncEnabled) return
 
-    // 清除旧路径上可能存在的 modify/delete 定时器
-    // 因为旧路径已经被重命名，这些操作已无意义
+    // Clear any pending modify/delete timer on the old path since it has already been renamed.
+    // 清除旧路径上可能存在的 modify/delete 定时器，因为旧路径已经被重命名，这些操作已无意义。
     this.clearTimer(oldFile)
 
-    // 将新路径加入待处理的重命名任务，用于跳过同时触发的 modify 事件
+    // Track the new path as pending rename to suppress concurrently fired modify events.
+    // 将新路径加入待处理的重命名任务，用于跳过同时触发的 modify 事件。
     this.pendingRenamePaths.add(file.path)
 
-    // 直接使用延迟执行，不走 runWithDelay 的加锁逻辑
-    // 因为 noteRename/fileRename 内部已经有锁机制，避免嵌套锁导致死锁
+    // Delay directly without runWithDelay's lock wrapper because noteRename/fileRename manage locks internally.
+    // 直接使用延迟执行，不走 runWithDelay 的加锁逻辑，因为 noteRename/fileRename 内部已经有锁机制，避免嵌套锁导致死锁。
     let delay = this.plugin.settings.syncUpdateDelay || 0
 
     const executeRename = async () => {
       try {
         if (file instanceof TFile) {
-          //对比新文件名和旧文件名后缀是否一致，如果不一致，则认为是文件类型变更，需要发送文件删除和文件创建消息
+          // Compare old and new extensions; treat a change as delete + create.
+          // 对比新文件名和旧文件名后缀是否一致，如果不一致，则认为是文件类型变更，需要发送文件删除和文件创建消息。
           const oldExt = oldFile.match(/\.([^.]+)$/)?.[1] ?? ""
           let isDiffFileType = file.extension !== oldExt
           if (isDiffFileType) {
-            // 修复：rename 完成后旧路径的 TFile 已不存在，直接使用路径字符串避免空指针崩溃
-            // Fix: TFile of old path no longer exists after rename completes, use path string to avoid null pointer crash
+            // Fix: the old path's TFile no longer exists after rename completes; use the path string to avoid null dereferences.
+            // 修复：rename 完成后旧路径的 TFile 已不存在，直接使用路径字符串避免空指针崩溃。
             this.runWithDelay(
               oldFile,
               () => {
@@ -242,7 +277,8 @@ export class EventManager {
             this.runWithDelay(
               file.path,
               () => {
-                //如果新文件是markdown文件，则发送笔记创建消息，否则发送文件创建消息
+                // Send note create for Markdown files, or binary file create otherwise.
+                // 如果新文件是 markdown 文件，则发送笔记创建消息，否则发送文件创建消息。
                 if (file.path.endsWith(".md")) void noteModify(file, this.plugin, true)
                 else void fileModify(file, this.plugin, true)
               },
@@ -259,7 +295,8 @@ export class EventManager {
           await folderRename(file, oldFile, this.plugin, true)
         }
       } finally {
-        // 重命名任务完成后，移除待处理标志
+        // Remove the pending rename flag once processing finishes.
+        // 重命名任务完成后，移除待处理标志。
         this.pendingRenamePaths.delete(file.path)
       }
     }
@@ -278,12 +315,14 @@ export class EventManager {
   private watchRaw = (path: string, ctx?: unknown) => {
     if (!path) return
 
-    // 检查 WebSocket 认证状态
+    // Verify WebSocket authentication status.
+    // 检查 WebSocket 认证状态。
     if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
       return
     }
     if (this.plugin.settings.manualSyncEnabled || this.plugin.settings.readonlySyncEnabled) return
-    // 路径安全性校验
+    // Validate that the path belongs to a configured sync directory.
+    // 路径安全性校验。
     if (!isPathInConfigSyncDirs(path, this.plugin)) return
 
     this.runWithDelay(
@@ -298,8 +337,10 @@ export class EventManager {
   }
 
   /**
-   * 清除指定 key 的定时器
-   * @param key 定时器的 key（文件路径）
+   * Clears the pending timer associated with the given key.
+   * 清除指定 key 的定时器。
+   *
+   * @param key Timer key (file path) / 定时器的 key（文件路径）
    */
   private clearTimer(key: string) {
     if (this.rawEventTimers.has(key)) {
@@ -309,13 +350,16 @@ export class EventManager {
   }
 
   /**
-   * 延迟执行同步任务，引入 Atomics 保证原子性
-   * @param key 任务唯一标识（通常是文件路径）
-   * @param task 待执行的任务（支持 async）
-   * @param delayset 额外延迟时间
+   * Schedules a delayed sync task protected by `lockManager` with retries.
+   * 延迟执行同步任务，并通过锁管理器加锁与重试保证并发安全。
+   *
+   * @param key Unique task identifier (typically a file path) / 任务唯一标识（通常是文件路径）
+   * @param task Task callback to execute (sync or async) / 待执行的任务（支持 async）
+   * @param delayset Extra delay in milliseconds / 额外延迟时间（毫秒）
    */
   private runWithDelay(key: string, task: () => void | Promise<void>, delayset: number = 0) {
-    // 如果已有相同 key 的定时器，先清除
+    // Cancel any existing timer for the same key before scheduling a new one.
+    // 如果已有相同 key 的定时器，先清除。
     if (this.rawEventTimers.has(key)) {
       window.clearTimeout(this.rawEventTimers.get(key))
       this.rawEventTimers.delete(key)
@@ -325,8 +369,8 @@ export class EventManager {
     delay = delay + delayset
 
     if (delay <= 0) {
-      // 立即执行也需要加锁，以防与其他异步任务冲突
-      // 如果获取锁失败，尝试重试 3 次，每次 50ms
+      // Acquire the lock even for immediate execution to avoid races; retry 3 times at 50ms intervals.
+      // 立即执行也需要加锁，以防与其他异步任务冲突；如果获取锁失败，尝试重试 3 次，每次 50ms。
       void this.plugin.lockManager.withLock(
         key,
         async () => {
@@ -341,8 +385,8 @@ export class EventManager {
       void (async () => {
         this.rawEventTimers.delete(key)
 
-        // 执行任务时加锁，并带重试逻辑
-        // 这里的重试是为了应对可能正好有远程同步在写该文件的情况
+        // Acquire the lock with retries to handle concurrent remote sync writes to the same file.
+        // 执行任务时加锁并带重试逻辑，以应对可能正好有远程同步在写该文件的情况。
         await this.plugin.lockManager.withLock(
           key,
           async () => {

@@ -4,7 +4,8 @@ import type FastSync from "../../main";
 
 
 /**
- * 哈希缓存结构
+ * Hash cache structure.
+ * 哈希缓存结构。
  */
 interface HashCache {
   hash: string;
@@ -13,28 +14,43 @@ interface HashCache {
 }
 
 /**
- * 文件哈希管理器
- * 负责管理文件路径与哈希值的映射关系,存储在 localStorage 中
+ * File hash manager.
+ * Manages the mapping between file paths and content hashes, persisted in localStorage.
+ * 文件哈希管理器。
+ * 负责管理文件路径与哈希值的映射关系，存储在 localStorage 中。
  */
 export class FileHashManager {
   private plugin: FastSync;
   private hashMap: Map<string, HashCache> = new Map();
-  private syncHashMap: Map<string, string> = new Map(); // path -> baseHash
+  // Mapping from file path to acknowledged base hash.
+  // 文件路径到已确认基准哈希的映射。
+  private syncHashMap: Map<string, string> = new Map();
   private storageKey: string;
   private syncStorageKey: string;
   private isInitialized: boolean = false;
+  // Dirty flag + debounced flush: high-frequency single writes (download/Ack paths) no longer
+  // synchronously JSON.stringify the entire map per item, preventing main-thread blocking and blank screens.
   // 脏标记 + 防抖落盘：高频单条写入（下载/Ack 路径）不再逐条同步整表 JSON.stringify，
-  // 避免高频写 localStorage 阻塞主线程导致界面白屏
+  // 避免高频写 localStorage 阻塞主线程导致界面白屏。
   private isDirty: boolean = false;
   private debouncedFlush: () => void;
-  // 文件镜像：localStorage 被移动端系统清除后的兜底恢复
+  // File mirror: fallback recovery after mobile OS clears localStorage.
+  // 文件镜像：localStorage 被移动端系统清除后的兜底恢复。
   private mirror: LocalStateFileMirror;
   private syncMirror: LocalStateFileMirror;
 
+  /**
+   * Create a FileHashManager instance.
+   * 创建 FileHashManager 实例。
+   * @param plugin Plugin instance / 插件实例
+   */
   constructor(plugin: FastSync) {
     this.plugin = plugin;
+    // Stable storage key independent of vault name: mobile iCloud may rename the vault folder,
+    // which would invalidate vault-name-bound legacy keys (same fix as getInternalKey in
+    // local_storage_manager.ts). Legacy key migration is handled in loadFromStorage.
     // 与 vault 名无关的稳定存储键：iCloud 手机端会把库文件夹改名，绑定 vault 名的旧 key 会失效
-    // (与 local_storage_manager.ts getInternalKey 的修复同理)，历史键迁移见 loadFromStorage
+    // (与 local_storage_manager.ts getInternalKey 的修复同理)，历史键迁移见 loadFromStorage。
     this.storageKey = `fns-fileHashMap`;
     this.syncStorageKey = `fns-syncHashMap`;
     this.debouncedFlush = debounce(() => this.flush(), 500);
@@ -43,7 +59,8 @@ export class FileHashManager {
   }
 
   /**
-   * 标记为脏并安排一次防抖落盘（用于高频单条写入路径）
+   * Mark as dirty and schedule a debounced flush (used on high-frequency single-write paths).
+   * 标记为脏并安排一次防抖落盘（用于高频单条写入路径）。
    */
   private scheduleSave(): void {
     this.isDirty = true;
@@ -51,37 +68,46 @@ export class FileHashManager {
   }
 
   /**
-   * 立即将脏数据落盘（用于同步结束、插件卸载等需要保证持久化的时机）
+   * Flush dirty data immediately (used when persistence must be guaranteed, e.g. sync end or plugin unload).
+   * 立即将脏数据落盘（用于同步结束、插件卸载等需要保证持久化的时机）。
    */
   flush(): void {
     if (this.isDirty) {
       this.isDirty = false;
       this.saveToStorage();
     }
-    // 最后冲镜像：既包含 saveToStorage 刚安排的一份，也包含与 isDirty 无关的防抖中镜像写
+    // Flush the mirrors last: covers both writes just scheduled by saveToStorage
+    // and any in-flight debounced mirror writes unrelated to isDirty.
+    // 最后冲镜像：既包含 saveToStorage 刚安排的一份，也包含与 isDirty 无关的防抖中镜像写。
     this.mirror.flush();
     this.syncMirror.flush();
   }
 
   /**
-   * 初始化哈希表
+   * Initialize the hash maps.
+   * Only performs a full file traversal when localStorage is absent; on a miss it tries
+   * restoring from the file mirror first, and rebuilds only if the mirror is also missing
+   * (avoids full rebuild and notice spam on every launch after mobile localStorage eviction).
+   * 初始化哈希表。
    * 只在 localStorage 不存在时执行完整的文件遍历；localStorage 未命中时先尝试文件镜像恢复，
-   * 镜像也没有才真正重建 (移动端 localStorage 被系统清除时避免每次启动全量重建 + 弹通知)
+   * 镜像也没有才真正重建（移动端 localStorage 被系统清除时避免每次启动全量重建 + 弹通知）。
    */
   async initialize(): Promise<void> {
     dump("FileHashManager: starting init");
 
-    // 1. 先恢复云端确认同步基准表 (syncHashMap)。
-    // Restore the acknowledged baseline first: restoring the computed cache below may call
-    // saveToStorage(), which also persists syncHashMap. Saving before this step overwrote the
-    // saved baseline (localStorage and syncHashMap.json) with the constructor-empty map, so a
-    // restart after iOS evicted localStorage lost every acknowledgement.
+    // 1. Restore the acknowledged sync baseline (syncHashMap) first: restoring the computed cache
+    // below may call saveToStorage(), which also persists syncHashMap. Saving before this step
+    // overwrote the saved baseline (localStorage and syncHashMap.json) with the constructor-empty
+    // map, so a restart after iOS evicted localStorage lost every acknowledgement.
+    // 1. 先恢复云端确认同步基准表 (syncHashMap)。后续恢复本地计算缓存时可能触发 saveToStorage()，
+    // 该方法也会持久化 syncHashMap；若在此之前保存，会用构造函数里的空 Map 覆盖已保存的基准表。
     let hasRestoredSync = this.loadSyncFromStorage();
     if (hasRestoredSync) {
       dump(`FileHashManager: loaded sync baseline from localStorage (${this.syncHashMap.size} files)`);
     }
     if (!hasRestoredSync || this.syncHashMap.size === 0) {
       // An empty localStorage baseline must not win over a populated mirror.
+      // 空的 localStorage 基准表不得覆盖有数据的文件镜像。
       const mirroredSync = await this.syncMirror.read();
       if (mirroredSync && this.parseAndLoadSync(mirroredSync) && this.syncHashMap.size > 0) {
         dump(`FileHashManager: restored sync baseline from file mirror (${this.syncHashMap.size} files)`);
@@ -90,7 +116,8 @@ export class FileHashManager {
       }
     }
 
-    // 2. 恢复本地最新计算哈希缓存表 (hashMap)
+    // 2. Restore the local computed hash cache (hashMap).
+    // 2. 恢复本地最新计算哈希缓存表 (hashMap)。
     const loaded = this.loadFromStorage();
     let hasRestoredMap = false;
 
@@ -111,13 +138,15 @@ export class FileHashManager {
       await this.buildFileHashMap();
     }
 
-    // 3. 数据平滑迁移：全新用户或旧版插件升级用户 (syncHashMap 尚未创建但 hashMap 已有历史数据)
+    // 3. Smooth data migration: new users or upgrades from older plugin versions where syncHashMap
+    // does not exist yet while hashMap already contains historical data.
+    // 3. 数据平滑迁移：全新用户或旧版插件升级用户（syncHashMap 尚未创建但 hashMap 已有历史数据）。
     if (!hasRestoredSync) {
       dump("FileHashManager: sync baseline is empty, migrating from local hash cache...");
       for (const [path, cache] of this.hashMap.entries()) {
-        // #205：0 字节空文件没有可信同步基线，迁移时跳过，避免伪造基线绕过空白笔记探测
         // #205: zero-byte empty files have no trusted sync baseline; skip them in migration
-        // so a fabricated baseline never bypasses the empty-note probe
+        // so a fabricated baseline never bypasses the empty-note probe.
+        // #205：0 字节空文件没有可信同步基线，迁移时跳过，避免伪造基线绕过空白笔记探测。
         if (cache.size === 0) continue;
         this.syncHashMap.set(path, cache.hash);
       }
@@ -127,6 +156,11 @@ export class FileHashManager {
     this.isInitialized = true;
   }
 
+  /**
+   * Load the acknowledged sync baseline map from localStorage.
+   * 从 localStorage 加载云端确认同步基准表。
+   * @returns True if loaded successfully / 加载成功返回 true
+   */
   private loadSyncFromStorage(): boolean {
     try {
       const data = this.plugin.app.loadLocalStorage(this.syncStorageKey) as string | null;
@@ -138,6 +172,12 @@ export class FileHashManager {
     }
   }
 
+  /**
+   * Parse serialized sync baseline data and load it into this.syncHashMap.
+   * 解析同步基准表数据并装入 this.syncHashMap。
+   * @param data Serialized JSON string / 序列化的 JSON 字符串
+   * @returns True if parsed successfully / 解析成功返回 true
+   */
   private parseAndLoadSync(data: string): boolean {
     try {
       const parsed = JSON.parse(data) as Record<string, string>;
@@ -150,12 +190,18 @@ export class FileHashManager {
   }
 
   /**
-   * 检查是否已初始化
+   * Check whether the manager has finished initializing.
+   * 检查是否已初始化。
+   * @returns True if initialized / 已初始化返回 true
    */
   isReady(): boolean {
     return this.isInitialized;
   }
 
+  /**
+   * Scan all vault files to build the local hash cache.
+   * 扫描所有库文件以构建本地哈希缓存表。
+   */
   private async buildFileHashMap(): Promise<void> {
     const notice = showSyncNotice($("ui.notice.file_hash_init_start"), 0);
 
@@ -168,7 +214,9 @@ export class FileHashManager {
       dump(`FileHashManager: scanning ${totalFiles} files`);
 
       // --- PERF: bounded concurrency for cold-build read+hash ---
-      // 冷建路径原先完全串行 read+hash，参照 operator.ts 扫描阶段的 6 路有限并发改造
+      // Cold-build path was previously strictly serial read+hash; switched to 6-way bounded
+      // concurrency following the scan phase in operator.ts.
+      // 冷建路径原先完全串行 read+hash，参照 operator.ts 扫描阶段的 6 路有限并发改造。
       const MAX_CONCURRENT_HASH = 6;
       const hashInFlight = new Set<Promise<void>>();
       const scheduleHashTask = async (task: () => Promise<void>) => {
@@ -181,7 +229,8 @@ export class FileHashManager {
       };
 
       for (const file of files) {
-        // 跳过已排除的文件
+        // Skip excluded files.
+        // 跳过已排除的文件。
         if (isPathExcluded(file.path, this.plugin)) {
           processedFiles++;
           continue;
@@ -197,12 +246,16 @@ export class FileHashManager {
           try {
             let contentHash: string;
 
-            // 根据文件类型选择不同的哈希计算方式
+            // Choose hash calculation method based on file type.
+            // 根据文件类型选择不同的哈希计算方式。
             if (file.extension === "md") {
-              // md 文件使用文本内容计算哈希
+              // Hash Markdown files by text content.
+              // md 文件使用文本内容计算哈希。
               let content: string | null = await this.plugin.app.vault.read(file);
               contentHash = await hashContentAsync(content);
-              content = null; // 显式释放引用 (Explicitly release reference)
+              // Explicitly release reference.
+              // 显式释放引用。
+              content = null;
             } else {
               contentHash = await hashFileAsync(this.plugin.app, file.path);
               logMemorySnapshot(`after hash ${file.path}`);
@@ -214,7 +267,8 @@ export class FileHashManager {
               size: file.stat.size
             });
           } catch (error) {
-            // 单个文件哈希计算失败不应中断整个构建过程
+            // A single file hash failure should not abort the entire build.
+            // 单个文件哈希计算失败不应中断整个构建过程。
             const msg = error instanceof Error ? error.message : String(error);
             dump(`FileHashManager: hash failed, skipping file: ${file.path}`, error);
             console.warn(`[FastNoteSync] skipping file ${file.path}: ${msg}`);
@@ -223,21 +277,24 @@ export class FileHashManager {
 
         processedFiles++;
 
-        // 每处理 50 个文件更新一次进度 (Update progress every 50 files)
+        // Update progress every 50 files.
+        // 每处理 50 个文件更新一次进度。
         if (processedFiles % 50 === 0) {
           notice.setMessage($("ui.notice.file_hash_init_progress", { done: processedFiles, total: totalFiles }));
-          // 让出主线程,避免阻塞 UI
+          // Yield to the main thread to avoid blocking the UI.
+          // 让出主线程，避免阻塞 UI。
           await new Promise(resolve => window.setTimeout(resolve, 0));
         }
       }
 
-      // 等待所有并发哈希任务收尾，确保后续落盘基于完整结果
+      // Wait for all concurrent hash tasks to finish so persistence sees complete results.
+      // 等待所有并发哈希任务收尾，确保后续落盘基于完整结果。
       if (hashInFlight.size > 0) {
         await Promise.all(Array.from(hashInFlight));
       }
 
-      // 仅保存到本地哈希缓存表，避免在 initialize() 加载 syncHashMap 之前覆盖写入空基准表
-      // Save only the local hash cache so we do not overwrite syncHashMap before initialize() loads it
+      // Save only the local hash cache so we do not overwrite syncHashMap before initialize() loads it.
+      // 仅保存到本地哈希缓存表，避免在 initialize() 加载 syncHashMap 之前覆盖写入空基准表。
       this.saveHashMapToStorage();
 
       notice.setMessage($("ui.notice.file_hash_init_done", { total: totalFiles }));
@@ -254,8 +311,14 @@ export class FileHashManager {
   }
 
   /**
-   * 获取有效的哈希值
-   * 如果缓存存在且 mtime/size 匹配，则返回缓存的哈希，否则返回 null
+   * Get the valid cached hash.
+   * Returns the cached hash if present and both mtime and size match; otherwise returns null.
+   * 获取有效的哈希值。
+   * 如果缓存存在且 mtime/size 匹配，则返回缓存的哈希，否则返回 null。
+   * @param path File path / 文件路径
+   * @param mtime File modification time in ms / 文件修改时间戳（毫秒）
+   * @param size File size in bytes / 文件大小（字节）
+   * @returns Cached hash if valid, otherwise null / 有效则返回缓存哈希，否则返回 null
    */
   getValidHash(path: string, mtime: number, size: number): string | null {
     const cache = this.hashMap.get(path);
@@ -266,21 +329,31 @@ export class FileHashManager {
   }
 
   /**
-   * 获取指定路径的同步基准哈希值 (提供给同步作为 baseHash 的唯一来源)
+   * Get the acknowledged sync baseline hash for the given path (single source for sync baseHash).
+   * 获取指定路径的同步基准哈希值（提供给同步作为 baseHash 的唯一来源）。
+   * @param path File path / 文件路径
+   * @returns Baseline hash or null if absent / 基准哈希值，不存在时返回 null
    */
   getPathHash(path: string): string | null {
     return this.syncHashMap.get(path) || null;
   }
 
   /**
-   * 获取已成功同步的所有文件路径 (用于检测离线删除与拉取缺失文件)
+   * Get all successfully synced file paths (used for offline deletion detection and fetching missing files).
+   * 获取已成功同步的所有文件路径（用于检测离线删除与拉取缺失文件）。
+   * @returns Array of synced file paths / 已同步文件路径数组
    */
   getAllPaths(): string[] {
     return Array.from(this.syncHashMap.keys());
   }
 
   /**
-   * 添加或更新单个文件的对齐基准哈希值 (在 Ack 确认或收到推送时调用)
+   * Add or update the aligned baseline hash for a single file (called on Ack confirmation or received push).
+   * 添加或更新单个文件的对齐基准哈希值（在 Ack 确认或收到推送时调用）。
+   * @param path File path / 文件路径
+   * @param hash Content hash / 内容哈希
+   * @param mtime File modification time in ms / 文件修改时间戳（毫秒）
+   * @param size File size in bytes / 文件大小（字节）
    */
   setFileHash(path: string, hash: string, mtime: number = 0, size: number = 0): void {
     this.hashMap.set(path, { hash, mtime, size });
@@ -289,8 +362,12 @@ export class FileHashManager {
   }
 
   /**
-   * SyncEnd 兜底补偿写入 (仅更新本地缓存, 绝不更新同步基准表)
-   * SyncEnd fallback cannot prove server confirmed the write; only Ack path may update syncHashMap
+   * SyncEnd fallback write (updates only local cache, never the sync baseline).
+   * SyncEnd fallback cannot prove server confirmed the write; only Ack path may update syncHashMap.
+   * SyncEnd 兜底补偿写入（仅更新本地缓存，绝不更新同步基准表）。
+   * SyncEnd 无法证明服务端已确认写入，仅 Ack 路径可更新 syncHashMap。
+   * @param entries Iterable of [path, hash] pairs / [路径, 哈希] 键值对集合
+   * @param getStat Optional callback returning file stat metadata / 可选的文件状态查询回调
    */
   setFileHashes(entries: Iterable<[string, string]>, getStat?: (path: string) => { mtime?: number; size?: number } | null | undefined): void {
     let changed = false;
@@ -303,7 +380,9 @@ export class FileHashManager {
   }
 
   /**
-   * 删除指定路径的哈希
+   * Remove both cached and baseline hashes for the specified path.
+   * 删除指定路径的哈希。
+   * @param path File path / 文件路径
    */
   removeFileHash(path: string): void {
     const deleted1 = this.hashMap.delete(path);
@@ -313,6 +392,11 @@ export class FileHashManager {
     }
   }
 
+  /**
+   * Remove cached and baseline hashes for multiple paths.
+   * 批量删除指定路径的哈希。
+   * @param paths Iterable of file paths to remove / 要删除的文件路径集合
+   */
   removeFileHashes(paths: Iterable<string>): void {
     let changed = false;
     for (const path of paths) {
@@ -323,20 +407,31 @@ export class FileHashManager {
   }
 
   /**
-   * 从 localStorage 加载哈希映射
+   * Load the local hash cache from localStorage, migrating legacy key formats if needed.
+   * 从 localStorage 加载哈希映射，必要时迁移历史键格式。
+   * @returns True if loaded successfully / 加载成功返回 true
    */
   private loadFromStorage(): boolean {
     try {
       let data = this.plugin.app.loadLocalStorage(this.storageKey) as string | null;
 
-      // 迁移逻辑：如果新键无数据，按由新到旧依次回溯历史键格式
+      // Migration: if the new key is empty, fall back through legacy key formats from newest to oldest.
+      // 迁移逻辑：如果新键无数据，按由新到旧依次回溯历史键格式。
       if (!data) {
         const vaultName = this.plugin.app.vault.getName();
         const legacyKeys = [
-          `fns-${vaultName}-fileHashMap`,                      // 上一版：绑定本地库名的稳定前缀
-          `fast-note-sync-${vaultName}-fileHashMap`,           // 更早版
-          `fast-note-sync-${vaultName}-file-hash-map`,         // 更更早版
-          `fast-note-sync-file-hash-map-${vaultName}`,         // 最原始格式
+          // Previous version: stable prefix bound to the local vault name.
+          // 上一版：绑定本地库名的稳定前缀。
+          `fns-${vaultName}-fileHashMap`,
+          // Earlier version.
+          // 更早版。
+          `fast-note-sync-${vaultName}-fileHashMap`,
+          // Even earlier version.
+          // 更更早版。
+          `fast-note-sync-${vaultName}-file-hash-map`,
+          // Original format.
+          // 最原始格式。
+          `fast-note-sync-file-hash-map-${vaultName}`,
         ];
         for (const legacyKey of legacyKeys) {
           data = this.plugin.app.loadLocalStorage(legacyKey) as string | null;
@@ -359,22 +454,24 @@ export class FileHashManager {
   }
 
   /**
-   * 解析哈希表数据并装入 this.hashMap，兼容旧版仅存哈希字符串的格式
-   * Parse hash map data and load it into this.hashMap, compatible with the old hash-only string format
+   * Parse hash map data and load it into this.hashMap, compatible with the old hash-only string format.
+   * 解析哈希表数据并装入 this.hashMap，兼容旧版仅存哈希字符串的格式。
+   * @param data Serialized JSON string / 序列化的 JSON 字符串
+   * @returns True if parsed and loaded successfully / 解析并加载成功返回 true
    */
   private parseAndLoad(data: string): boolean {
     try {
       const parsed = JSON.parse(data) as Record<string, unknown>;
-      // 数据迁移逻辑：如果值是字符串，说明是旧版数据，需要重新构建或设为默认值
-      // Data migration: if value is string, it's old version data; need to migrate or default
+      // Data migration: if value is string, it is old-version data; need to migrate or default.
+      // 数据迁移逻辑：如果值是字符串，说明是旧版数据，需要重新构建或设为默认值。
       const migratedMap = new Map<string, HashCache>();
       let needsSave = false;
 
       for (const [path, value] of Object.entries(parsed)) {
         if (typeof value === "string") {
+          // Old data: hash only. Set mtime/size to 0 so next sync triggers recalculation and updates to new format.
           // 旧版数据：只有哈希。由于缺失 mtime/size，我们将它们设为 0，
           // 这样下次同步时会重新触发计算并更新为新格式。
-          // Old data: hash only. Set mtime/size to 0 so next sync triggers recalculation and updates to new format.
           migratedMap.set(path, { hash: value, mtime: 0, size: 0 });
           needsSave = true;
         } else {
@@ -393,8 +490,8 @@ export class FileHashManager {
   }
 
   /**
-   * 仅将本地哈希缓存表 (hashMap) 保存到 localStorage 并镜像写入文件，不触碰同步基准表 (syncHashMap)
-   * Persist only the local hash cache (hashMap) to localStorage and its file mirror without touching syncHashMap
+   * Persist only the local hash cache (hashMap) to localStorage and its file mirror without touching syncHashMap.
+   * 仅将本地哈希缓存表 (hashMap) 保存到 localStorage 并镜像写入文件，不触碰同步基准表 (syncHashMap)。
    */
   private saveHashMapToStorage(): void {
     let data: string;
@@ -414,19 +511,27 @@ export class FileHashManager {
       showSyncNotice($("ui.notice.file_hash_save_failed", { msg }));
     }
 
-    // 即使 localStorage 写入失败 (如配额)，镜像写入也照常进行
+    // Still schedule the file mirror write even if localStorage fails (e.g. quota exceeded).
+    // 即使 localStorage 写入失败（如配额），镜像写入也照常进行。
     this.mirror.scheduleWrite(data);
   }
 
   /**
-   * 保存哈希映射到 localStorage，同时镜像写入文件 (兜底移动端 localStorage 被清除)
+   * Save both the local hash cache and the sync baseline map to localStorage and file mirrors
+   * (fallback against mobile localStorage eviction).
+   * 保存哈希映射到 localStorage，同时镜像写入文件（兜底移动端 localStorage 被清除）。
    */
   private saveToStorage(): void {
     this.saveHashMapToStorage();
-    // 同步保存基准哈希表
+    // Also persist the sync baseline hash map.
+    // 同步保存基准哈希表。
     this.saveSyncToStorage();
   }
 
+  /**
+   * Persist the acknowledged sync baseline map (syncHashMap) to localStorage and its file mirror.
+   * 将云端确认同步基准表 (syncHashMap) 保存到 localStorage 并镜像写入文件。
+   */
   private saveSyncToStorage(): void {
     let data: string;
     try {
@@ -447,18 +552,17 @@ export class FileHashManager {
   }
 
   /**
-   * 手动重建哈希表
-   * 用于命令面板
-   */
-  /**
-   * 手动重建哈希表
-   * 用于命令面板
+   * Manually rebuild the hash map.
+   * Used by the command palette.
+   * 手动重建哈希表。
+   * 用于命令面板。
    */
   async rebuildHashMap(): Promise<void> {
     dump("FileHashManager: manual hash map rebuild");
     this.clearAll();
     await this.buildFileHashMap();
-    // 重新扫描完成后，将本地最新计算的哈希复制写入同步基准，作为当前最新的同步对齐基准
+    // After rescanning, copy newly computed local hashes into the sync baseline as the current alignment baseline.
+    // 重新扫描完成后，将本地最新计算的哈希复制写入同步基准，作为当前最新的同步对齐基准。
     for (const [path, cache] of this.hashMap.entries()) {
       this.syncHashMap.set(path, cache.hash);
     }
@@ -466,7 +570,8 @@ export class FileHashManager {
   }
 
   /**
-   * 清理所有哈希表内容
+   * Clear all entries from both the local cache and the sync baseline map.
+   * 清理所有哈希表内容。
    */
   clearAll(): void {
     this.hashMap.clear();
@@ -478,9 +583,11 @@ export class FileHashManager {
    * Bulk-set hashes from a scanned hash map and persist once.
    * Used to eagerly commit computed hashes during scan, breaking the
    * Catch-22 where hashes are never persisted because SyncEnd is never received.
-   */
-  /**
-   * 批量更新扫描得出的哈希值 (仅写入本地缓存以优化性能，绝不更新同步基准表)
+   * Only writes to the local cache for performance and never updates the sync baseline map.
+   * 批量更新扫描得出的哈希值并持久化一次。
+   * 用于在扫描阶段提前提交计算出的哈希，打破因未收到 SyncEnd 而永远无法落盘的循环依赖。
+   * 仅写入本地缓存以优化性能，绝不更新同步基准表。
+   * @param scanned Map of scanned file hash caches / 扫描得到的文件哈希缓存映射
    */
   bulkSetFromScanned(scanned: Map<string, { hash: string; mtime: number; size: number }>): void {
     if (scanned.size === 0) return;
@@ -493,15 +600,17 @@ export class FileHashManager {
       }
     }
     if (changed) {
-      // 仅触发本地缓存表的 localStorage 和文件镜像保存
-      // Persist only the local hash cache and its file mirror
+      // Persist only the local hash cache and its file mirror.
+      // 仅触发本地缓存表的 localStorage 和文件镜像保存。
       this.saveHashMapToStorage();
     }
   }
 
   /**
-   * 清清理已排除文件的哈希
-   * 当同步排除设置变更时调用
+   * Clean up hashes for excluded files.
+   * Called when sync exclusion settings change.
+   * 清理已排除文件的哈希。
+   * 当同步排除设置变更时调用。
    */
   cleanupExcludedHashes(): void {
     let deletedCount = 0;
@@ -520,7 +629,9 @@ export class FileHashManager {
   }
 
   /**
-   * 获取统计信息
+   * Get hash map statistics.
+   * 获取统计信息。
+   * @returns Object containing total file count and storage key / 包含文件总数和存储键的对象
    */
   getStats(): { totalFiles: number; storageKey: string } {
     return {

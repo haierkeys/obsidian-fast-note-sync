@@ -2,11 +2,24 @@ import { App, Modal, Setting } from "obsidian";
 import { DebugLogManager } from "../lib/utils/debug_log_manager";
 import { $ } from "../i18n/lang";
 
+/**
+ * Modal that displays, copies and clears debug logs.
+ * 展示、复制和清空调试日志的弹窗。
+ */
 export class DebugLogModal extends Modal {
+    /**
+     * Create the debug log modal.
+     * 创建调试日志弹窗。
+     * @param app Obsidian app instance / Obsidian 应用实例
+     */
     constructor(app: App) {
         super(app);
     }
 
+    /**
+     * Render the log list and action buttons when the modal opens.
+     * 弹窗打开时渲染日志列表和操作按钮。
+     */
     onOpen() {
         const { contentEl, titleEl, modalEl } = this;
         modalEl.addClass("fns-debug-log-modal");
@@ -27,6 +40,7 @@ export class DebugLogModal extends Modal {
                 item.setText(log);
             });
             // Scroll to bottom
+            // 滚动到底部
             container.scrollTop = container.scrollHeight;
         };
 
@@ -53,6 +67,10 @@ export class DebugLogModal extends Modal {
             );
     }
 
+    /**
+     * Clear modal content when closed.
+     * 弹窗关闭时清空内容。
+     */
     onClose() {
         const { contentEl } = this;
         contentEl.empty();

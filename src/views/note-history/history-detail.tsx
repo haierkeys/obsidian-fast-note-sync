@@ -12,10 +12,18 @@ interface HistoryDetailProps {
     path: string;
 }
 
+/**
+ * Render the detail of a note history version (original content or diff lines).
+ * 渲染笔记历史版本详情（原始内容或差异行）。
+ * @param props Component props: content, diffs, display flags and path / 组件属性：内容、差异、显示开关与路径
+ * @returns Rendered history detail element / 渲染后的历史详情元素
+ */
 export const HistoryDetail: React.FC<HistoryDetailProps> = ({ content, diffs, showOnlyDiff, showOriginal, path }) => {
+    // Process diff data and convert it into lines
     // 处理差异数据，将其转换为行
     const renderLines = () => {
         if (showOriginal) {
+            // Show content only, without diffs
             // 只显示内容，不显示差异
             const contentLines = content.split('\n');
             return contentLines.map((line, index) => (

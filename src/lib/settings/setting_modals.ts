@@ -3,13 +3,22 @@ import { showSyncNotice } from "../utils/helpers";
 import { $ } from "../../i18n/lang";
 
 /**
- * 优雅的原生输入模态框，用于指定版本安装等输入场景
- * Elegant native input modal for version installation and other text input scenarios
+ * Native input modal for version installation and other text input scenarios.
+ * 原生输入模态框，用于指定版本安装等文本输入场景。
  */
 export class InputModal extends Modal {
   private onSubmit: (value: string) => void;
   private inputEl: HTMLInputElement;
 
+  /**
+   * Creates an InputModal instance.
+   * 创建 InputModal 实例。
+   * @param app Obsidian app instance / Obsidian 应用实例
+   * @param titleStr Modal title text / 模态框标题文本
+   * @param descStr Modal description text / 模态框描述文本
+   * @param placeholderStr Placeholder text for the input field / 输入框占位符文本
+   * @param onSubmit Callback invoked with the trimmed input value / 提交去空格后输入值的回调函数
+   */
   constructor(
     app: App,
     private titleStr: string,
@@ -21,6 +30,10 @@ export class InputModal extends Modal {
     this.onSubmit = onSubmit;
   }
 
+  /**
+   * Renders the modal title, description, input field, and action buttons when opened.
+   * 模态框打开时渲染标题、描述、输入框与操作按钮。
+   */
   onOpen() {
     const { contentEl, titleEl } = this;
     titleEl.setText(this.titleStr);
@@ -38,7 +51,8 @@ export class InputModal extends Modal {
     this.inputEl.addClass("fns-modal-input");
     this.inputEl.focus();
 
-    // 绑定 Enter 键触发提交 / Bind Enter key to submit
+    // Bind Enter key to submit
+    // 绑定 Enter 键触发提交
     this.inputEl.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
@@ -61,6 +75,10 @@ export class InputModal extends Modal {
     cancelBtn.onclick = () => this.close();
   }
 
+  /**
+   * Validates the input value, closes the modal, and invokes the submit callback.
+   * 校验输入值、关闭模态框并调用提交回调。
+   */
   private submit() {
     const val = this.inputEl.value.trim();
     this.close();
@@ -71,20 +89,31 @@ export class InputModal extends Modal {
     }
   }
 
+  /**
+   * Clears the modal content when closed.
+   * 模态框关闭时清空内容容器。
+   */
   onClose() {
     this.contentEl.empty();
   }
 }
 
 /**
- * 优雅的原生库名输入模态框，用于点击库名输入框时弹出进行修改
- * Native modal for editing the remote vault name with confirmation warning
+ * Native modal for editing the remote vault name with a confirmation warning.
+ * 原生库名输入模态框，用于点击库名输入框时弹出修改并提示确认风险。
  */
 export class VaultNameModal extends Modal {
   private onSubmit: (value: string) => Promise<void> | void;
   private currentValue: string;
   private inputEl: HTMLInputElement;
 
+  /**
+   * Creates a VaultNameModal instance.
+   * 创建 VaultNameModal 实例。
+   * @param app Obsidian app instance / Obsidian 应用实例
+   * @param currentValue Current remote vault name / 当前远端笔记库名称
+   * @param onSubmit Callback invoked when a new vault name is confirmed / 确认新库名后调用的回调函数
+   */
   constructor(
     app: App,
     currentValue: string,
@@ -95,6 +124,10 @@ export class VaultNameModal extends Modal {
     this.onSubmit = onSubmit;
   }
 
+  /**
+   * Renders the vault name confirmation modal and selects existing text on open.
+   * 模态框打开时渲染库名确认表单并自动全选当前文本。
+   */
   onOpen() {
     const { contentEl, titleEl } = this;
     titleEl.setText($("setting.remote.vault_name_confirm_title") || "确认修改远端笔记库名");
@@ -113,7 +146,8 @@ export class VaultNameModal extends Modal {
     this.inputEl.value = this.currentValue;
     this.inputEl.focus();
 
-    // 选中全部文本 / Select all text
+    // Select all text
+    // 选中全部文本
     this.inputEl.select();
 
     this.inputEl.addEventListener("keydown", (e) => {
@@ -138,6 +172,10 @@ export class VaultNameModal extends Modal {
     cancelBtn.onclick = () => this.close();
   }
 
+  /**
+   * Validates the new vault name, closes the modal, and invokes onSubmit if changed.
+   * 校验新库名、关闭模态框，并在值发生变化时调用 onSubmit。
+   */
   private async submit() {
     const val = this.inputEl.value.trim();
     if (!val) {
@@ -150,6 +188,10 @@ export class VaultNameModal extends Modal {
     }
   }
 
+  /**
+   * Clears the modal content when closed.
+   * 模态框关闭时清空内容容器。
+   */
   onClose() {
     this.contentEl.empty();
   }
