@@ -6,6 +6,7 @@ import {
   checkAndUploadAttachments,
 } from "./operator_file";
 import { getSyncRuntime } from "./sync_runtime";
+import { cleanupNoteUploadGuards } from "./operator_note";
 import { $ } from "../../i18n/lang";
 import type FastSync from "../../main";
 
@@ -227,6 +228,9 @@ export function cancelSync(plugin: FastSync): void {
   plugin.localStorageManager.clearPending("pendingConfigModifies");
   plugin.pendingNoteModifies.clear();
   plugin.localStorageManager.clearPending("pendingNoteModifies");
+  // #325: sync cancelled; stop waiting for Acks and clear note upload snapshots/timers.
+  // #325：取消同步后不再等待 Ack，清掉笔记上传快照队列与补传 timer。
+  cleanupNoteUploadGuards(plugin);
   plugin.pendingUploadHashes.clear();
   plugin.localStorageManager.clearPending("pendingUploadHashes");
 

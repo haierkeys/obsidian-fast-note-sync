@@ -362,6 +362,20 @@ export class FileHashManager {
   }
 
   /**
+   * Advance only the confirmed sync baseline and drop the local cache entry for this path
+   * (used when the local file was edited again while an upload was in flight).
+   * 仅推进已确认同步基准，丢弃该路径本地缓存（用于 Ack 时本地已再编辑）。
+   * @param path File path / 文件路径
+   * @param hash Content hash / 内容哈希
+   */
+  setBaselineHash(path: string, hash: string): void {
+    const cacheDeleted = this.hashMap.delete(path);
+    const changed = this.syncHashMap.get(path) !== hash;
+    if (changed) this.syncHashMap.set(path, hash);
+    if (changed || cacheDeleted) this.scheduleSave();
+  }
+
+  /**
    * SyncEnd fallback write (updates only local cache, never the sync baseline).
    * SyncEnd fallback cannot prove server confirmed the write; only Ack path may update syncHashMap.
    * SyncEnd 兜底补偿写入（仅更新本地缓存，绝不更新同步基准表）。

@@ -97,7 +97,8 @@ function fixture(kind, { content = "written offline", readonly = false } = {}) {
     // One sync round as the plugin sees it: the scan reported the file (handleRequestSend records
     // scanned notes as pending), SyncEnd arrives first, then the delete detail for the tombstone
     async tombstoneRound() {
-      plugin[k.pending].set(k.path, "scanned-hash");
+      // Note uploads are Ack-verified against actual content, so the scanned hash must be the real content hash
+      plugin[k.pending].set(k.path, kind === "note" ? `h:${content}` : "scanned-hash");
       await receiveOperators.get(k.end)({ lastTime: 900, needDeleteCount: 1, context: "ctx" }, plugin);
       assert.equal(plugin[k.pending].size, 0, `${kind}: SyncEnd cleared the pending uploads before the details`);
       await this.remoteDelete();
