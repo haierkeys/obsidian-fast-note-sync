@@ -2,7 +2,7 @@ import { blockAliasedRemoteMutation } from "./remote_path_guard";
 import { TFolder, normalizePath } from "obsidian";
 
 import { SyncEndData, FolderSyncRenameMessage } from "../utils/types";
-import { hashContent, dump, dumpError, isFolderSyncPathExcluded, waitForFolderEmpty, checkAndNotifyCaseConflict } from "../utils/helpers";
+import { hashContent, dump, dumpError, isFolderSyncPathExcluded, waitForFolderEmpty, checkAndNotifyCaseConflict, notifySyncFailureOnce } from "../utils/helpers";
 import { SyncLogManager } from "./sync_log_manager";
 import type FastSync from "../../main";
 
@@ -172,11 +172,10 @@ export const receiveFolderSyncModify = async function (data: { path: string, mti
                     try {
                         await plugin.app.vault.createFolder(normalizedPath)
                     } catch (e) {
-                        if (!checkAndNotifyCaseConflict(e, data.path, plugin, 'FolderModify')) {
-                            // 文件夹可能因并发创建已存在（Linux 上会抛 "Folder already exists"），忽略此错误
-                            // Folder may already exist due to concurrent creation (Linux throws "Folder already exists"), ignore
-                            dump(`Folder create ignored (may already exist): ${normalizedPath}`, e)
-                        }
+                        // 并发竞争时只有一个调用成功，仅当目录已存在时忽略错误；否则抛给外层统一记账与通知
+                        // In a concurrent race only one call succeeds; ignore only when the folder already exists, otherwise rethrow for unified logging and notice
+                        if (!plugin.app.vault.getAbstractFileByPath(normalizedPath)) throw e
+                        dump(`Folder create ignored (already exists): ${normalizedPath}`, e)
                     }
                 }
                 plugin.folderSnapshotManager.setFolderMtime(normalizedPath, data.mtime || Date.now())
@@ -189,7 +188,9 @@ export const receiveFolderSyncModify = async function (data: { path: string, mti
     } catch (e) {
         dumpError(`[FastSync] Failed to receiveFolderSyncModify: ${normalizedPath}`, e);
         if (!checkAndNotifyCaseConflict(e, data.path, plugin, 'FolderModify')) {
-            SyncLogManager.getInstance().addLog('receive', 'FolderModify', e instanceof Error ? e.message : String(e), 'error', data.path);
+            const message = e instanceof Error ? e.message : String(e);
+            SyncLogManager.getInstance().addLog('receive', 'FolderModify', message, 'error', data.path);
+            notifySyncFailureOnce(plugin, data.path, message);
         }
         plugin.folderSyncTasks.failed++
     } finally {
@@ -264,7 +265,9 @@ export const receiveFolderSyncDelete = async function (data: { path: string, las
         }, { maxRetries: 10, retryInterval: 200 });
     } catch (e) {
         dumpError(`[FastSync] Failed to receiveFolderSyncDelete: ${normalizedPath}`, e);
-        SyncLogManager.getInstance().addLog('receive', 'FolderDelete', e instanceof Error ? e.message : String(e), 'error', data.path);
+        const message = e instanceof Error ? e.message : String(e);
+        SyncLogManager.getInstance().addLog('receive', 'FolderDelete', message, 'error', data.path);
+        notifySyncFailureOnce(plugin, data.path, message);
         plugin.folderSyncTasks.failed++
     } finally {
         // 实时更新同步时间戳，与 note 端保持一致
@@ -325,9 +328,10 @@ export const receiveFolderSyncRename = async function (data: FolderSyncRenameMes
                     try {
                         await plugin.app.vault.createFolder(normalizedNewPath)
                     } catch (e) {
-                        if (!checkAndNotifyCaseConflict(e, data.path, plugin, 'FolderRename')) {
-                            dump(`Folder create ignored (may already exist): ${normalizedNewPath}`, e)
-                        }
+                        // 并发竞争时只有一个调用成功，仅当目录已存在时忽略错误；否则抛给外层统一记账与通知
+                        // In a concurrent race only one call succeeds; ignore only when the folder already exists, otherwise rethrow for unified logging and notice
+                        if (!plugin.app.vault.getAbstractFileByPath(normalizedNewPath)) throw e
+                        dump(`Folder create ignored (already exists): ${normalizedNewPath}`, e)
                     }
                     plugin.folderSnapshotManager.setFolderMtime(normalizedNewPath, data.mtime || Date.now())
                 }
@@ -336,7 +340,9 @@ export const receiveFolderSyncRename = async function (data: FolderSyncRenameMes
     } catch (e) {
         dumpError(`[FastSync] Failed to receiveFolderSyncRename: ${normalizedOldPath} -> ${normalizedNewPath}`, e);
         if (!checkAndNotifyCaseConflict(e, data.path, plugin, 'FolderRename')) {
-            SyncLogManager.getInstance().addLog('receive', 'FolderRename', e instanceof Error ? e.message : String(e), 'error', data.path);
+            const message = e instanceof Error ? e.message : String(e);
+            SyncLogManager.getInstance().addLog('receive', 'FolderRename', message, 'error', data.path);
+            notifySyncFailureOnce(plugin, data.path, message);
         }
         plugin.folderSyncTasks.failed++
     } finally {

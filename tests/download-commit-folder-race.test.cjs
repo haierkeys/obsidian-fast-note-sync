@@ -9,7 +9,7 @@ const transpiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKin
 const noop=()=>{};
 class TFile{constructor(p,bytes){this.path=p;this.bytes=bytes;this.stat={size:bytes.length,ctime:1,mtime:100};}}
 const m={exports:{}};
-const helpers={dump:noop,dumpError:noop,isLargeBinarySyncRisk:()=>false,isPathExcluded:()=>false,checkAndNotifyCaseConflict:()=>false,hashArrayBuffer:async()=>'h',getPluginDir:()=>'.plugin',logMemorySnapshot:noop};
+const helpers={dump:noop,dumpError:noop,isLargeBinarySyncRisk:()=>false,isPathExcluded:()=>false,checkAndNotifyCaseConflict:()=>false,notifySyncFailureOnce:noop,hashArrayBuffer:async()=>'h',getPluginDir:()=>'.plugin',logMemorySnapshot:noop};
 vm.runInNewContext(transpiled,{module:m,exports:m.exports,console,Uint8Array,ArrayBuffer,Map,Set,Date,JSON,window:{setTimeout:()=>1,clearTimeout:noop},require:id=>{
  if(id==='obsidian')return{TFile,normalizePath:p=>p,Platform:{isMobile:false}};
  if(id==='../utils/helpers')return helpers;

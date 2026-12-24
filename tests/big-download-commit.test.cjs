@@ -40,6 +40,7 @@ const helpers = {
   describeBinarySyncLimit: () => "",
   isPathExcluded: (p) => p.startsWith("excluded/"),
   checkAndNotifyCaseConflict: () => false,
+  notifySyncFailureOnce: noop,
   hashArrayBuffer: async (buf) => "h" + buf.byteLength,
   hashFileAsync: async (app, filePath) =>
     "h" + (app.vault.getFileByPath(filePath)?.data.byteLength ?? 0),

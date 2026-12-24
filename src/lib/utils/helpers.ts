@@ -1253,3 +1253,28 @@ export const checkAndNotifyCaseConflict = function (
   }
   return false;
 }
+
+// 同一插件会话中每条失败路径只通知一次；重试仍逐次保留同步错误日志。
+// Notify each failed path once per plugin session; retries still record every error in the sync log.
+const notifiedSyncFailures = new WeakMap<FastSync, Set<string>>();
+
+/**
+ * 在同一插件会话内按路径去重弹出同步失败通知（显示原始远端路径与实际错误信息）
+ * Show a sync failure notice once per path within the current plugin session (with the original remote path and error message).
+ *
+ * @param plugin 插件实例 / The plugin instance
+ * @param path 原始远端路径 / The original remote path
+ * @param error 捕获到的错误或错误消息 / The caught error or error message
+ */
+export const notifySyncFailureOnce = function (plugin: FastSync, path: string, error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error);
+  let notifiedPaths = notifiedSyncFailures.get(plugin);
+  if (!notifiedPaths) {
+    notifiedPaths = new Set();
+    notifiedSyncFailures.set(plugin, notifiedPaths);
+  }
+  if (!notifiedPaths.has(path)) {
+    notifiedPaths.add(path);
+    showSyncNotice(`${$('ui.status.failed')}: ${path}\n${message}`, 15000);
+  }
+}

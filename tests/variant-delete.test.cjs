@@ -42,6 +42,7 @@ const helpers = {
   dumpError: noop,
   isPathExcluded: () => false,
   hashContent: (p) => "ph:" + p,
+  notifySyncFailureOnce: noop,
   vaultDelete: async (v, f) => v.delete(f),
 };
 

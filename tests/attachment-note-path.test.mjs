@@ -13,7 +13,7 @@ class TFolder { constructor(path) { this.path = path; this.children = []; } }
 const logs = [];
 let deleted = [];
 const helpers = { dump: noop, dumpError: noop, isPathExcluded: () => false,
-  checkAndNotifyCaseConflict: () => false, isLargeBinarySyncRisk: () => false,
+  checkAndNotifyCaseConflict: () => false, notifySyncFailureOnce: noop, isLargeBinarySyncRisk: () => false,
   describeBinarySyncLimit: () => '50 MB', sleep: async () => {}, logMemorySnapshot: noop,
   vaultDelete: async (_vault, f) => deleted.push(['delete', f.path]) };
 const code = ts.transpileModule(fs.readFileSync('src/lib/sync/operator_file.ts', 'utf8'), {

@@ -1,6 +1,6 @@
 import { normalizePath, App } from "obsidian";
 
-import { hashContent, dump, dumpError, configIsPathExcluded, getSafeCtime, isPathInConfigSyncDirs, showSyncNotice, isInWhitelist, hashFileAsync, checkAndNotifyCaseConflict, adapterRemove } from "../utils/helpers";
+import { hashContent, dump, dumpError, configIsPathExcluded, getSafeCtime, isPathInConfigSyncDirs, showSyncNotice, isInWhitelist, hashFileAsync, checkAndNotifyCaseConflict, notifySyncFailureOnce, adapterRemove } from "../utils/helpers";
 import { SyncLogManager } from "./sync_log_manager";
 import { ReceiveMessage, ReceiveMtimeMessage, ReceivePathMessage, SyncEndData } from "../utils/types";
 import type FastSync from "../../main";
@@ -230,7 +230,9 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
     } catch (e) {
         dumpError("[writeConfigFile] error:", e)
         if (!checkAndNotifyCaseConflict(e, data.path, plugin, 'ConfigModify')) {
-            SyncLogManager.getInstance().addLog('receive', 'ConfigModify', e instanceof Error ? e.message : String(e), 'error', data.path);
+            const message = e instanceof Error ? e.message : String(e);
+            SyncLogManager.getInstance().addLog('receive', 'ConfigModify', message, 'error', data.path);
+            notifySyncFailureOnce(plugin, data.path, message);
         }
         plugin.configSyncTasks.failed++
     }
@@ -376,7 +378,9 @@ export const receiveConfigSyncMtime = async function (data: ReceiveMtimeMessage,
     } catch (e) {
         dumpError("[updateConfigFileTime] error:", e)
         if (!checkAndNotifyCaseConflict(e, data.path, plugin, 'ConfigMtime')) {
-            SyncLogManager.getInstance().addLog('receive', 'ConfigMtime', e instanceof Error ? e.message : String(e), 'error', data.path);
+            const message = e instanceof Error ? e.message : String(e);
+            SyncLogManager.getInstance().addLog('receive', 'ConfigMtime', message, 'error', data.path);
+            notifySyncFailureOnce(plugin, data.path, message);
         }
         plugin.configSyncTasks.failed++
     }
@@ -423,7 +427,9 @@ export const receiveConfigSyncDelete = async function (data: { path: string, las
         }
     } catch (e) {
         dumpError("[receiveConfigSyncDelete] error:", e)
-        SyncLogManager.getInstance().addLog('receive', 'ConfigDelete', e instanceof Error ? e.message : String(e), 'error', data.path);
+        const message = e instanceof Error ? e.message : String(e);
+        SyncLogManager.getInstance().addLog('receive', 'ConfigDelete', message, 'error', data.path);
+        notifySyncFailureOnce(plugin, data.path, message);
         plugin.configSyncTasks.failed++
         // 删除失败时保留本地哈希和状态
         // Preserve hash/state when config deletion fails.

@@ -6,7 +6,7 @@ import ts from 'typescript';
 const noop = () => {};
 const helpers = { dump: noop, dumpError: noop, isPathExcluded: () => false,
   hashContent: x => x, hashContentAsync: async x => x, getPluginDir: () => '.plugin',
-  checkAndNotifyCaseConflict: () => false };
+  checkAndNotifyCaseConflict: () => false, notifySyncFailureOnce: noop };
 const logs = { addLog: noop, addOrUpdateLog: noop, logReceivedMessage: noop };
 const module = { exports: {} };
 const code = ts.transpileModule(fs.readFileSync('src/lib/sync/operator_file.ts', 'utf8'), {

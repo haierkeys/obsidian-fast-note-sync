@@ -2,7 +2,7 @@ import { blockAliasedRemoteMutation } from "./remote_path_guard";
 import { TFile, TAbstractFile, normalizePath, Platform } from "obsidian";
 
 import { ReceiveFileSyncUpdateMessage, FileUploadMessage, FileSyncChunkDownloadMessage, FileDownloadSession, ReceiveMtimeMessage, ReceivePathMessage, SyncEndData } from "../utils/types";
-import { hashContent, hashArrayBuffer, getPluginDir, dump, dumpError, sleep, isPathExcluded, getSafeCtime, isLargeBinarySyncRisk, describeBinarySyncLimit, showSyncNotice, checkAndNotifyCaseConflict, logMemorySnapshot, hashFileAsync, vaultDelete } from "../utils/helpers";
+import { hashContent, hashArrayBuffer, getPluginDir, dump, dumpError, sleep, isPathExcluded, getSafeCtime, isLargeBinarySyncRisk, describeBinarySyncLimit, showSyncNotice, checkAndNotifyCaseConflict, notifySyncFailureOnce, logMemorySnapshot, hashFileAsync, vaultDelete } from "../utils/helpers";
 import { FileCloudPreview } from "../storage/file_cloud_preview";
 import { SyncLogManager } from "./sync_log_manager";
 import { HttpApiService } from "../api/http_api_service";
@@ -417,6 +417,7 @@ const failFileDownloadSession = async (plugin: FastSync, session: FileDownloadSe
     progress: session.totalChunks === 0 ? 0 : Math.floor((completedCount / session.totalChunks) * 100),
     message
   });
+  notifySyncFailureOnce(plugin, session.path, message);
   await cleanupFileDownloadSession(plugin, session, true)
   if (releaseSlot) {
     plugin.concurrencyLimiter.releaseSlot(session.initialSlotKey || `download_${session.path}`)
@@ -1351,7 +1352,9 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
     }
   }, { maxRetries: 5, retryInterval: 100 }).catch(e => {
     dumpError(`[FastSync] Failed to receiveFileSyncDelete: ${normalizedPath}`, e);
-    SyncLogManager.getInstance().addLog('receive', 'FileDelete', e instanceof Error ? e.message : String(e), 'error', data.path);
+    const message = e instanceof Error ? e.message : String(e);
+    SyncLogManager.getInstance().addLog('receive', 'FileDelete', message, 'error', data.path);
+    notifySyncFailureOnce(plugin, data.path, message);
     plugin.fileSyncTasks.failed++
   });
 
@@ -1420,7 +1423,9 @@ export const receiveFileSyncMtime = async function (data: ReceiveMtimeMessage, p
   }, { maxRetries: 5, retryInterval: 100 }).catch(e => {
     dumpError(`[FastSync] Failed to receiveFileSyncMtime: ${normalizedPath}`, e);
     if (!checkAndNotifyCaseConflict(e, data.path, plugin, 'FileMtime')) {
-      SyncLogManager.getInstance().addLog('receive', 'FileMtime', e instanceof Error ? e.message : String(e), 'error', data.path);
+      const message = e instanceof Error ? e.message : String(e);
+      SyncLogManager.getInstance().addLog('receive', 'FileMtime', message, 'error', data.path);
+      notifySyncFailureOnce(plugin, data.path, message);
     }
     plugin.fileSyncTasks.failed++
   });
@@ -1831,7 +1836,9 @@ export const receiveFileSyncRename = async function (data: { oldPath: string; pa
   }, { maxRetries: 10, retryInterval: 100 }).catch(e => {
     dumpError(`[FastSync] Failed to receiveFileSyncRename: ${normalizedOldPath} -> ${normalizedNewPath}`, e);
     if (!checkAndNotifyCaseConflict(e, data.path, plugin, 'FileRename')) {
-      SyncLogManager.getInstance().addLog('receive', 'FileRename', e instanceof Error ? e.message : String(e), 'error', data.path);
+      const message = e instanceof Error ? e.message : String(e);
+      SyncLogManager.getInstance().addLog('receive', 'FileRename', message, 'error', data.path);
+      notifySyncFailureOnce(plugin, data.path, message);
     }
     plugin.fileSyncTasks.failed++
   });
@@ -2021,6 +2028,7 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
     // otherwise keep it so the path is downloaded again after the sync round.
     if (commit.marked && !plugin.app.vault.getFileByPath(normalizedPath)) clearDownloadCommit(plugin, normalizedPath)
     if (!checkAndNotifyCaseConflict(e, session.path, plugin, 'FileDownload')) {
+      const message = `Failed to complete download: ${formatDownloadError(e)}`;
       SyncLogManager.getInstance().addOrUpdateLog({
         id: session.sessionId,
         type: 'receive',
@@ -2028,8 +2036,9 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
         path: session.path,
         status: 'error',
         progress: session.totalChunks === 0 ? 0 : Math.floor((getCompletedDownloadChunks(session) / session.totalChunks) * 100),
-        message: `Failed to complete download: ${formatDownloadError(e)}`
+        message
       });
+      notifySyncFailureOnce(plugin, session.path, message);
     }
     await cleanupFileDownloadSession(plugin, session, true)
   } finally {
