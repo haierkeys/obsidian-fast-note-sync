@@ -14,6 +14,7 @@ import { ShareManageModal } from "./views/share-manage-modal";
 import { AppWithInternal } from "./lib/utils/types";
 import { RuleEditor } from "./views/rule-editor";
 import { $ } from "./i18n/lang";
+import { copySyncDiagnostics } from "./lib/utils/sync_diagnostics";
 import FastSync from "./main";
 import { updateVaultName } from "./lib/settings/vault_name";
 
@@ -631,6 +632,8 @@ export class SettingTab extends PluginSettingTab {
         ...this.plugin.settings,
         api: maskValue(this.plugin.settings.api),
         apiToken: this.plugin.settings.apiToken ? "***HIDDEN***" : "",
+        // 库名与诊断日志口径一致，不随 Debug 信息带出 / Vault name is hidden, same as the diagnostic log
+        vault: this.plugin.settings.vault ? "[vault]" : "",
       },
       runtimeInfo: {
         runApi: maskValue(this.plugin.runApi),
@@ -701,6 +704,14 @@ export class SettingTab extends PluginSettingTab {
         // TODO(i18n): replace with localized key, e.g. $("setting.support.debug_copy_failed")
         showSyncNotice("Failed to copy debug info.")
       }
+    }
+
+    const diagButton = debugDiv.createEl("button")
+    diagButton.setText($("setting.support.copy_diagnostics"))
+    diagButton.setAttribute("title", $("setting.support.copy_diagnostics_desc"))
+    diagButton.onclick = async () => {
+      const ok = await copySyncDiagnostics(this.plugin)
+      showSyncNotice(ok ? $("ui.history.copied") : $("setting.support.copy_diagnostics_failed"))
     }
 
     if (isHomePage) {

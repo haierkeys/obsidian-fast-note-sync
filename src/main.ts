@@ -16,6 +16,8 @@ import { FileHashManager } from "./lib/storage/file_hash_manager";
 import { DebugLogManager } from "./lib/utils/debug_log_manager";
 import { SyncLogManager } from "./lib/sync/sync_log_manager";
 import { DebugLogModal } from "./views/debug-log-modal";
+import { setDiagnosticRedactionContext } from "./lib/utils/redact_log";
+import { recordStartupState, copySyncDiagnostics } from "./lib/utils/sync_diagnostics";
 import { VersionManager } from "./lib/utils/version_manager";
 import { ConfigManager } from "./lib/sync/config_manager";
 import { EventManager } from "./lib/utils/events_manager";
@@ -391,6 +393,28 @@ export default class FastSync extends Plugin {
 
     await this.loadSettings()
 
+    // 诊断日志脱敏上下文：每次脱敏时现取，用户中途改设置也能按新值遮住。
+    // 库路径桌面端从 adapter 取；移动端没有 getBasePath，留空跳过。
+    // Diagnostic-log redaction context, read on every redaction so mid-session setting
+    // changes are honoured. The vault base path is unavailable on mobile and stays empty.
+    setDiagnosticRedactionContext(() => {
+      let vaultPath = "";
+      try {
+        const adapter = this.app.vault.adapter as unknown as { getBasePath?: () => string };
+        vaultPath = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : "";
+      } catch {
+        vaultPath = "";
+      }
+      const debugRemoteUrls = typeof this.settings?.debugRemoteUrls === "string"
+        ? this.settings.debugRemoteUrls.split(/\r?\n/)
+        : [];
+      return {
+        vaultPath,
+        vaultName: this.settings?.vault || this.app.vault.getName(),
+        serverHosts: [this.settings?.api || "", this.runApi || "", this.runWsApi || "", ...debugRemoteUrls],
+      };
+    });
+
     // Initialize VersionManager after settings are loaded to avoid reading undefined 'settings.vault'
     // 在加载设置后初始化 VersionManager，避免在 settings 未加载时访问 settings.vault
     this.versionManager = new VersionManager(this)
@@ -511,6 +535,18 @@ export default class FastSync extends Plugin {
         name: $("ui.log.debug_title"),
         callback: () => {
           new DebugLogModal(this.app).open();
+        },
+      });
+
+      // 复制同步诊断（启动状态 / 最近 5 轮摘要 / 失败记录，仅内存缓冲、本地复制）
+      // Copy sync diagnostics (startup state / last 5 rounds / failure records; in-memory, local copy)
+      this.addCommand({
+        id: "copy-sync-diagnostics",
+        name: $("setting.support.copy_diagnostics"),
+        callback: () => {
+          void copySyncDiagnostics(this).then(ok => {
+            showSyncNotice(ok ? $("ui.history.copied") : $("setting.support.copy_diagnostics_failed"))
+          })
         },
       });
 
@@ -648,10 +684,16 @@ export default class FastSync extends Plugin {
         this.localStorageManager.setConflictedPaths(storedConflictedPaths)
         console.warn("[FastNoteSync] pruned stale conflict records:", staleConflictedPaths)
       }
+
+      // 诊断缓冲：在恢复并清理失效冲突记录之后记录本次启动状态（不依赖调试日志开关，仅上游现有字段）
+      // Diagnostics: record the startup state after restoring/pruning conflicts (independent of the debug log toggle, existing fields only)
+      recordStartupState(this)
     })
   }
 
   onunload() {
+    // 清除脱敏上下文，避免卸载后继续持有插件引用
+    setDiagnosticRedactionContext(null)
     // 取消当前正在进行的同步，重置运行时状态
     cancelSync(this)
     abortAllFileOperations()
