@@ -1,0 +1,285 @@
+/* InputModal, SSO import modal & button loader styles / InputModal、SSO 导入弹窗与按钮加载器样式 */
+
+/* InputModal 样式 / InputModal styles */
+.fns-modal-input {
+  width: 100%;
+  margin-top: 10px;
+  margin-bottom: 20px;
+}
+
+.fns-modal-button-container {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* ─── SSO 配置导入弹窗 / SSO import modal ──────────────────────────── */
+
+.fns-sso-modal {
+  .modal-content {
+    padding: 10px 20px 20px;
+  }
+}
+
+.fns-share-header-group .fns-share-title-icon.fns-sso-title-icon--warning {
+  color: var(--color-red);
+  background-color: color-mix(in srgb, var(--color-red) 8%, var(--background-primary));
+  border-color: color-mix(in srgb, var(--color-red) 25%, var(--background-modifier-border));
+}
+
+.fns-share-header-group .fns-share-title-icon.fns-sso-title-icon--safe {
+  color: var(--interactive-accent);
+  background-color: color-mix(in srgb, var(--interactive-accent) 8%, var(--background-primary));
+  border-color: color-mix(in srgb, var(--interactive-accent) 25%, var(--background-modifier-border));
+}
+
+.fns-file-badge.fns-sso-badge--warning {
+  color: var(--color-red);
+  background-color: color-mix(in srgb, var(--color-red) 8%, var(--background-secondary));
+  border-color: color-mix(in srgb, var(--color-red) 20%, var(--background-modifier-border-faint));
+
+  .fns-file-icon {
+    color: var(--color-red);
+  }
+}
+
+.fns-sso-risk {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 4px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background-color: color-mix(in srgb, var(--color-orange) 6%, var(--background-primary));
+  border: 1px solid color-mix(in srgb, var(--color-orange) 20%, transparent);
+  border-left: 4px solid var(--color-orange);
+
+  .fns-sso-risk-icon {
+    flex-shrink: 0;
+    color: var(--color-orange);
+    margin-top: 2px;
+
+    svg {
+      width: 16px;
+      height: 16px;
+    }
+  }
+
+  .fns-sso-risk-text {
+    font-size: 0.82rem;
+    color: var(--text-muted);
+    line-height: 1.5;
+
+    strong {
+      color: var(--color-orange);
+      font-weight: 600;
+    }
+  }
+}
+
+.fns-sso-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-top: 16px;
+  margin-top: 8px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.fns-sso-btn {
+  padding: 8px 20px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  border-radius: 8px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+
+  &.fns-sso-btn-cancel {
+    background-color: var(--background-primary);
+    border: 1px solid var(--background-modifier-border);
+    color: var(--text-muted);
+
+    &:hover {
+      background-color: var(--background-modifier-hover);
+      color: var(--text-normal);
+      border-color: var(--background-modifier-border-hover);
+      transform: translateY(-1px);
+    }
+
+    &:active {
+      transform: translateY(0);
+    }
+  }
+
+  &.fns-sso-btn-confirm--warning {
+    background-color: var(--color-red);
+    color: #ffffff;
+    border-color: transparent;
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--color-red) 25%, transparent);
+
+    &:hover {
+      background-color: color-mix(in srgb, var(--color-red) 90%, #ffffff);
+      transform: translateY(-1px);
+      box-shadow: 0 6px 16px color-mix(in srgb, var(--color-red) 35%, transparent);
+    }
+
+    &:active {
+      transform: translateY(0);
+    }
+  }
+
+  &.fns-sso-btn-confirm--safe {
+    background-color: var(--interactive-accent);
+    color: var(--text-on-accent);
+    border-color: transparent;
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--interactive-accent) 25%, transparent);
+
+    &:hover {
+      background-color: var(--interactive-accent-hover);
+      transform: translateY(-1px);
+      box-shadow: 0 6px 16px color-mix(in srgb, var(--interactive-accent) 35%, transparent);
+    }
+
+    &:active {
+      transform: translateY(0);
+    }
+  }
+}
+
+.fns-setting-static-value {
+  color: var(--text-muted);
+  font-family: var(--font-monospace);
+  font-size: 0.9em;
+  user-select: all;
+  padding: 4px 8px;
+  background-color: var(--background-secondary-alt);
+  border-radius: 4px;
+  border: 1px solid var(--background-modifier-border-faint);
+  display: inline-block;
+  word-break: break-all;
+}
+
+.fns-sso-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0;
+  table-layout: fixed;
+
+  tr {
+    border-bottom: 1px solid var(--background-modifier-border-faint);
+
+    &:last-child {
+      border-bottom: none;
+    }
+  }
+
+  td {
+    padding: 12px 16px;
+    vertical-align: middle;
+  }
+
+  .fns-sso-table-label {
+    width: 30%;
+    font-weight: 500;
+    color: var(--text-normal);
+    border-right: 1px solid var(--background-modifier-border-faint);
+  }
+
+  .fns-sso-label-wrapper {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+
+    .fns-header-icon {
+      color: var(--text-muted);
+      display: inline-flex;
+      align-items: center;
+
+      svg {
+        width: 16px;
+        height: 16px;
+      }
+    }
+  }
+
+  .fns-sso-table-value {
+    width: 70%;
+    color: var(--text-muted);
+    font-family: var(--font-monospace);
+    font-size: 0.95em;
+    padding-left: 20px;
+    word-break: break-all;
+    text-align: right;
+  }
+
+  .fns-sso-static-text {
+    word-break: break-all;
+    white-space: normal;
+  }
+
+  .fns-sso-token-container {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+
+    .fns-sso-static-text {
+      flex: 1;
+      min-width: 0;
+      text-align: right;
+    }
+  }
+
+  .fns-sso-token-masked {
+    letter-spacing: 2px;
+    font-family: inherit;
+    white-space: nowrap;
+  }
+
+  .fns-sso-eye-wrapper {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .fns-sso-eye-btn {
+    padding: 4px;
+    height: auto;
+    width: auto;
+    box-shadow: none;
+    background: transparent;
+    border: none;
+    opacity: 0.6;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+
+    &:hover {
+      opacity: 1;
+      background: var(--background-modifier-hover);
+    }
+  }
+}
+
+/* 按钮内部加载动画图标 / Button spinner loading indicator */
+.fns-btn-loader {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 6px;
+  vertical-align: middle;
+
+  svg {
+    width: 14px;
+    height: 14px;
+    animation: rotate 1.2s linear infinite;
+    stroke-width: 2.5;
+  }
+}
+
+.fns-clickable {
+  cursor: pointer;
+}

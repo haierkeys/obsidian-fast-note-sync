@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import vm from "node:vm";
-import ts from "typescript";
+import { createTsLoader } from "./helpers/load_ts.mjs";
 
 // #205: the server's NoteRePush replies (NoteSyncModify / NoteSyncDelete) carry no context
 // (ws_note.go NoteRePush responds directly via ToResponse). While a sync round is active,
@@ -16,35 +13,15 @@ import ts from "typescript";
 // 这些结论，空白笔记修复将不生效。本测试直接验证真实 handleStructuredMessage 的过滤：
 // 在途空白笔记探测的结论放行、其它 context 不匹配消息照常丢弃、普通错误回复释放在途
 // 登记、onClose 清空探测。
-const root = path.resolve(import.meta.dirname, "..");
 const noop = () => undefined;
 
-const transpile = (relPath) => {
-  const absPath = path.join(root, relPath);
-  return ts.transpileModule(fs.readFileSync(absPath, "utf8"), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
-    fileName: absPath,
-  }).outputText;
-};
-
-function loadModule(relPath, requireStub, extraGlobals = {}) {
-  const module = { exports: {} };
-  const filename = path.join(root, relPath);
-  vm.runInNewContext(transpile(relPath), {
-    require: requireStub,
-    module,
-    exports: module.exports,
-    console,
-    setTimeout,
-    clearTimeout,
+const baseLoader = createTsLoader({
+  globals: {
     window: { setTimeout, clearTimeout, setInterval: () => 1, clearInterval: noop },
-    TextDecoder,
-    ...extraGlobals,
-  }, { filename });
-  return module.exports;
-}
+  },
+});
 
-const WSAction = loadModule("src/lib/sync/websocket_action.ts", () => ({}));
+const WSAction = baseLoader.load("src/lib/sync/websocket_action.ts");
 
 // Shared probe-registry state backing the operator_note stubs.
 const pendingProbePaths = new Set();
@@ -75,96 +52,81 @@ class WebSocketClientStub {
   Send() {}
 }
 
-const websocketRequireStub = (id) => {
-  switch (id) {
-    case "obsidian":
-      return {
-        moment: Object.assign(() => ({ format: () => "" }), { locale: () => "zh-cn" }),
-        Platform: {},
-        normalizePath: (p) => p,
-      };
-    case "./operator_file":
-      return {
-        handleFileChunkDownload: noop,
-        BINARY_PREFIX_FILE_SYNC: "fs",
-        clearUploadQueue: noop,
-        receiveFileUploadSessionNotFound: noop,
-        invalidateFileDownloads: noop,
-      };
-    case "../utils/helpers":
-      return {
-        dump: noop,
-        addRandomParam: (v) => v,
-        showSyncNotice: noop,
-        getPluginDir: () => "",
-        hashContent: (v) => String(v),
-        safeStringify: (v) => {
-          try {
-            return JSON.stringify(v);
-          } catch {
-            return String(v);
-          }
-        },
-      };
-    case "../../pb/protobuf_mapper":
-      return { enSendDTOToProtobuf: () => undefined, deReceivePacket: () => undefined };
-    case "./operator":
-      return {
-        receiveOperators,
-        startupSync: () => { calls.startupSync++; },
-        startupFullSync: () => { calls.startupFullSync++; },
-        settleAllBatchSendSessionsOnClose: noop,
-      };
-    case "./empty_note_probe":
-      return {
-        clearEmptyNoteProbes: (plugin) => {
+const { WebSocketManager } = createTsLoader({
+  globals: {
+    window: { setTimeout, clearTimeout, setInterval: () => 1, clearInterval: noop },
+  },
+  mocks: {
+    obsidian: {
+      moment: Object.assign(() => ({ format: () => "" }), { locale: () => "zh-cn" }),
+      Platform: {},
+      normalizePath: (p) => p,
+    },
+    "./operator_file": {
+      handleFileChunkDownload: noop,
+      BINARY_PREFIX_FILE_SYNC: "fs",
+      clearUploadQueue: noop,
+      receiveFileUploadSessionNotFound: noop,
+      invalidateFileDownloads: noop,
+    },
+    "../utils/helpers": {
+      dump: noop,
+      addRandomParam: (v) => v,
+      showSyncNotice: noop,
+      getPluginDir: () => "",
+      hashContent: (v) => String(v),
+      safeStringify: (v) => {
+        try {
+          return JSON.stringify(v);
+        } catch {
+          return String(v);
+        }
+      },
+    },
+    "../../pb/protobuf_mapper": { enSendDTOToProtobuf: () => undefined, deReceivePacket: () => undefined },
+    "./operator": {
+      receiveOperators,
+      startupSync: () => { calls.startupSync++; },
+      startupFullSync: () => { calls.startupFullSync++; },
+      settleAllBatchSendSessionsOnClose: noop,
+    },
+    "./empty_note_probe": {
+      clearEmptyNoteProbes: (plugin) => {
+        calls.clear.push(plugin);
+        pendingProbePaths.clear();
+      },
+      releaseEmptyNoteProbe: (plugin, p) => {
+        calls.release.push({ plugin, path: p });
+        pendingProbePaths.delete(p);
+      },
+      isEmptyNoteProbePending: (_plugin, p) => pendingProbePaths.has(p),
+    },
+    "./sync_runtime": {
+      getSyncRuntime: (plugin) => ({
+        onDisconnect: () => {
           calls.clear.push(plugin);
           pendingProbePaths.clear();
         },
-        releaseEmptyNoteProbe: (plugin, p) => {
-          calls.release.push({ plugin, path: p });
-          pendingProbePaths.delete(p);
-        },
-        isEmptyNoteProbePending: (_plugin, p) => pendingProbePaths.has(p),
-      };
-    case "./sync_runtime":
-      return {
-        getSyncRuntime: (plugin) => ({
-          onDisconnect: () => {
-            calls.clear.push(plugin);
-            pendingProbePaths.clear();
-          },
+      }),
+    },
+    "./conflict_manager": { safeWriteConflictBackups: noop, markConflictPath: noop },
+    "./operator_note": {},
+    "./sync_log_manager": {
+      SyncLogManager: {
+        getInstance: () => ({
+          logReceivedMessage: noop,
+          logSentMessage: noop,
+          addLog: noop,
+          addOrUpdateLog: noop,
         }),
-      };
-    case "./conflict_manager":
-      return { safeWriteConflictBackups: noop, markConflictPath: noop };
-    case "./operator_note":
-      return {};
-    case "./sync_log_manager":
-      return {
-        SyncLogManager: {
-          getInstance: () => ({
-            logReceivedMessage: noop,
-            logSentMessage: noop,
-            addLog: noop,
-            addOrUpdateLog: noop,
-          }),
-        },
-      };
-    case "./websocket_action":
-      return WSAction;
-    case "./websocket_client":
-      return { WebSocketClient: WebSocketClientStub };
-    case "../utils/types":
-      return { CLIENT_TYPE: "obsidian" };
-    case "../../i18n/lang":
-      return { $: (key) => key };
-    default:
-      throw new Error(`Unexpected require in websocket_manager: ${id}`);
-  }
-};
-
-const { WebSocketManager } = loadModule("src/lib/sync/websocket_manager.ts", websocketRequireStub);
+      },
+    },
+    "./websocket_action": WSAction,
+    "./websocket_client": { WebSocketClient: WebSocketClientStub },
+    "../utils/types": { CLIENT_TYPE: "obsidian" },
+    "../../i18n/lang": { $: (key) => key },
+  },
+}).load("src/lib/sync/websocket_manager.ts");
 
 function mkPlugin() {
   return {

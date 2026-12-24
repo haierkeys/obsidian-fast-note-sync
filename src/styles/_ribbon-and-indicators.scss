@@ -1,0 +1,138 @@
+/* Ribbon & sync indicator styles / Ribbon 图标与同步指示器样式 */
+
+.fast-note-sync-ribbon-icon {
+  animation: rotate 2s linear infinite;
+
+  /* 旋转动画：2秒一圈，线性，无限循环 1 */
+}
+
+.fns-ribbon-container {
+  position: relative;
+
+  // 兼容 iconic 插件的终极方案：
+  // iconic 拖动时会直接 append 新的 SVG 而不删旧的，导致出现 2 个 SVG。
+  // 利用 :first-of-type:not(:last-of-type) 规则：
+  // - 只有 1 个 SVG 时（正常情况），它是 first 也是 last，不会被隐藏。
+  // - 有 2 个 SVG 时（iconic 介入），隐藏第 1 个（FNS 的），保留最后 1 个（iconic 的自定义图标）。
+  // 这样既解决了双图标问题，又让用户能正常看到他们在 iconic 里设置的自定义图标！
+  svg.svg:first-of-type:not(:last-of-type) {
+    display: none;
+  }
+}
+
+.fns-ribbon-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 10px;
+  height: 10px;
+  background-color: var(--text-error);
+  border-radius: 50%;
+  border: 1.5px solid var(--background-primary);
+  pointer-events: none;
+  z-index: 10;
+}
+
+.is-tablet .fns-ribbon-container .fns-ribbon-badge {
+  top: 12px;
+  right: 6px;
+  height: 11px;
+  width: 11px;
+}
+
+.fns-menu-badge {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background-color: var(--text-error);
+  border-radius: 50%;
+  vertical-align: top;
+  margin-left: -2px;
+  margin-top: 1px;
+  flex-shrink: 0;
+}
+
+@keyframes rotate {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 同步中：wifi 图标上叠加旋转 refresh-cw 图标 / Syncing: spinning refresh-cw icon overlay */
+.fns-sync-spinner {
+  position: absolute;
+  top: calc(50% + 3px);
+  left: calc(50% + 6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+
+  svg {
+    width: 8px;
+    height: 8px;
+    stroke-width: 3;
+    animation: rotate 1.2s linear infinite;
+    color: inherit;
+  }
+}
+
+/* 菜单项内的执行指示旋转图标 / Spinning indicator inside menu items */
+.fns-menu-sync-spinner {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  vertical-align: middle;
+
+  svg {
+    width: 12px;
+    height: 12px;
+    stroke-width: 2.5;
+    animation: rotate 1.2s linear infinite;
+    color: var(--interactive-accent);
+  }
+}
+
+/* 同步互斥时的禁用菜单项 / Disabled menu item during mutually exclusive sync */
+.menu-item.fns-menu-item-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: auto; /* 保留点击事件以便进行 Notice 提示 / Keep click events for Notice prompt */
+}
+
+/* 设置页同步指示器预览 / Settings page sync indicator preview */
+.fns-sync-indicator-preview {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  vertical-align: middle;
+  height: 1.1em;
+
+  .fns-ribbon-container {
+    width: 14px;
+    height: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    svg {
+      width: 14px;
+      height: 14px;
+    }
+  }
+
+  .fns-sync-spinner {
+    top: calc(50% + 2px);
+    left: calc(50% + 4px);
+
+    svg {
+      animation: none;
+      width: 5.6px;
+      height: 5.6px;
+    }
+  }
+}

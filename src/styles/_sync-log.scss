@@ -1,0 +1,613 @@
+/* Sync log view & debug log modal styles / 同步日志视图与调试日志弹窗样式 */
+
+.fns-sync-log-container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 10px;
+  background-color: var(--background-primary);
+
+  .fns-sync-log-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--background-modifier-border);
+    margin-bottom: 8px;
+
+    .fns-sync-log-clear-btn {
+      font-size: var(--font-ui-small);
+      padding: 4px;
+      width: 28px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 28px;
+
+      &.is-active {
+        color: var(--interactive-accent);
+        background-color: var(--background-modifier-hover);
+      }
+    }
+  }
+
+  .fns-sync-log-filter-panel {
+    background-color: var(--background-secondary);
+    border-radius: 8px;
+    padding: 12px;
+    margin-bottom: 12px;
+    border: 1px solid var(--background-modifier-border);
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    animation: fns-fade-in 0.2s ease;
+
+    .filter-group {
+      .filter-label {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--text-faint);
+        text-transform: uppercase;
+        margin-bottom: 8px;
+        letter-spacing: 0.5px;
+      }
+
+      .filter-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+
+        .filter-chip {
+          padding: 6px 12px;
+          background-color: var(--background-primary);
+          border: 1px solid var(--background-modifier-border);
+          border-radius: 20px;
+          font-size: 13px;
+          color: var(--text-muted);
+          cursor: pointer;
+          transition: all 0.2s ease;
+          display: flex;
+          align-items: center;
+          user-select: none;
+          touch-action: manipulation;
+          min-height: 32px;
+
+          &:active {
+            transform: scale(0.95);
+          }
+
+          &.is-active {
+            background-color: var(--interactive-accent);
+            color: white;
+            border-color: var(--interactive-accent);
+            box-shadow: 0 2px 8px rgb(var(--interactive-accent-rgb), 0.3);
+
+            span[class^="fns-dot-"] {
+                border-color: white;
+            }
+          }
+
+          span[class^="fns-dot-"] {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            border: 1px solid var(--background-modifier-border);
+            flex-shrink: 0;
+
+            &.fns-dot-note { background-color: #08b94e; }
+            &.fns-dot-attachment { background-color: #7C4DFF; }
+            &.fns-dot-folder { background-color: #1E88E5; }
+            &.fns-dot-config { background-color: #FF8A33; }
+            &.fns-dot-other { background-color: #6367FF; }
+            &.fns-dot-send { background-color: #FF8C00; }
+            &.fns-dot-receive { background-color: #007BFF; }
+          }
+        }
+      }
+    }
+
+    .filter-footer {
+        display: flex;
+        justify-content: space-between;
+        margin-top: 4px;
+        padding-top: 12px;
+        border-top: 1px solid var(--background-modifier-border-faint);
+
+        button {
+            padding: 6px 16px;
+            font-size: 13px;
+            border-radius: 6px;
+            cursor: pointer;
+            min-height: 36px;
+        }
+
+        .filter-reset-btn {
+            background: none;
+            border: 1px solid var(--background-modifier-border);
+            color: var(--text-muted);
+        }
+
+        .filter-close-btn {
+            background-color: var(--background-modifier-hover);
+            border: none;
+            color: var(--text-normal);
+        }
+    }
+  }
+
+  @keyframes fns-fade-in {
+    from { opacity: 0; transform: translateY(-5px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .fns-sync-log-list {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .fns-sync-log-empty {
+    text-align: center;
+    padding: 20px;
+    color: var(--text-faint);
+  }
+
+  .fns-sync-log-item {
+    padding: 8px;
+    margin-bottom: 4px;
+    border-radius: 4px;
+    background-color: var(--background-secondary);
+    border-left: 4px solid transparent;
+    border-right: 4px solid transparent;
+
+    .fns-sync-log-item-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      width: 100%;
+
+      .fns-sync-log-time {
+        color: var(--text-faint);
+        white-space: nowrap;
+      }
+
+      .fns-sync-log-action {
+        font-weight: bold;
+        flex: 1;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .fns-sync-log-type-tag {
+        font-size: 10px;
+        padding: 1px 6px;
+        border-radius: 10px;
+        background-color: var(--background-modifier-border);
+        color: var(--text-muted);
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        font-weight: 500;
+
+        &::before {
+          font-family: var(--font-monospace);
+          font-size: 12px;
+        }
+      }
+
+      .fns-sync-log-header-right {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-left: auto;
+
+        .fns-sync-log-progress-percentage {
+          font-size: 10px;
+          color: #3b82f6; // Blue
+          font-weight: bold;
+        }
+
+        .fns-sync-log-status-tag {
+          font-size: 12px;
+          font-weight: bold;
+          min-width: 16px;
+          text-align: center;
+
+          &.status-success {
+            color: var(--text-success);
+          }
+
+          &.status-error {
+            color: var(--text-error);
+          }
+
+          &.status-pending {
+            color: var(--text-warning);
+            animation: fns-loading-pulsate 1s infinite ease-in-out;
+          }
+        }
+      }
+    }
+
+    .fns-sync-log-path {
+      font-size: 11px;
+      margin-top: 4px;
+      color: var(--text-muted);
+      word-break: break-all;
+      background-color: rgb(0 0 0 / 3%);
+      padding: 2px 4px;
+      border-radius: 2px;
+
+      // 启用弹性布局以水平排列路径与复制图标
+      // Enable flexbox to layout path text and copy icon horizontally
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+
+      .fns-path-copy-icon,
+      .fns-path-open-icon {
+        opacity: 0;
+        transition: opacity 0.15s ease;
+        flex-shrink: 0;
+        color: var(--text-muted);
+        display: inline-flex;
+        align-items: center;
+
+        svg {
+          width: 12px;
+          height: 12px;
+        }
+      }
+
+      &:hover {
+        .fns-path-copy-icon,
+        .fns-path-open-icon {
+          opacity: 0.8;
+
+          &:hover {
+            opacity: 1;
+            color: var(--interactive-accent);
+          }
+        }
+      }
+    }
+
+    .fns-sync-log-message {
+      font-size: 11px;
+      margin-top: 4px;
+      color: var(--text-normal);
+    }
+
+    &.fns-sync-log-category-note {
+      border-left-color: #08b94e;
+    }
+
+    &.fns-sync-log-category-attachment {
+      border-left-color: #7C4DFF;
+    }
+
+    &.fns-sync-log-category-config {
+      border-left-color: #FF8A33;
+    }
+
+    &.fns-sync-log-category-other {
+      border-left-color: #6367FF;
+    }
+
+    &.fns-sync-log-category-folder {
+      border-left-color: #1E88E5;
+    }
+
+    &.fns-sync-log-status-error {
+      background-color: rgb(255 0 0 / 5%);
+    }
+
+    // Communication Type Borders and Tag Specifics
+    &.fns-sync-log-type-send {
+      border-right-color: #FF8C00;
+
+      .fns-sync-log-type-tag {
+        background-color: rgb(255 140 0 / 10%);
+        color: #FF8C00;
+      }
+    }
+
+    &.fns-sync-log-type-receive {
+      border-right-color: #007BFF;
+
+      .fns-sync-log-type-tag {
+        background-color: rgb(0 123 255 / 10%);
+        color: #007BFF;
+      }
+    }
+  }
+
+  /* 同步日志小结卡片 / Sync Log Summary Card */
+  .fns-sync-summary-card {
+    padding: 5px 8px;
+    margin-bottom: 6px;
+    border-radius: 6px;
+    background-color: var(--background-secondary-alt);
+    border: 1px solid var(--background-modifier-border);
+    border-left: 4px solid #6367FF;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 5%);
+
+    &.no-changes-card {
+      /* 无变更时进一步压扁 / Flatten further when there are no changes */
+      padding: 4px 8px;
+    }
+
+    &.is-cancelled-card {
+      border-left-color: var(--text-error);
+
+      .fns-summary-header {
+        .fns-summary-title {
+          color: var(--text-error);
+        }
+      }
+    }
+
+    .fns-summary-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+
+      &.has-border {
+        margin-bottom: 4px;
+        padding-bottom: 2px;
+        border-bottom: 1px solid var(--background-modifier-border-faint);
+      }
+
+      .fns-summary-title {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: bold;
+        font-size: 12px;
+        color: #6367FF;
+      }
+
+      .fns-summary-meta {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 11px;
+        color: var(--text-faint);
+
+        .fns-summary-type-tag {
+          font-size: 10px;
+          padding: 1px 6px;
+          border-radius: 10px;
+          background-color: var(--background-modifier-border);
+          color: var(--text-muted);
+          font-weight: 500;
+        }
+      }
+    }
+
+    .fns-summary-rows {
+      display: flex;
+      flex-flow: row wrap; /* 横向并排，窄屏自动折行 / Align horizontally, Auto-wrap on narrow screens */
+      gap: 12px;           /* 项目间距 / Item gap */
+
+      .fns-summary-empty-text {
+        color: var(--text-muted);
+        font-size: 11px;
+        width: 100%;
+      }
+    }
+
+    .fns-summary-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      padding: 0;
+
+      .fns-summary-label {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        font-weight: 600;
+        color: var(--text-normal);
+
+        .fns-summary-dot {
+          display: inline-block;
+          width: 6px;
+          height: 6px;
+          border-radius: 50%;
+          border: 1px solid var(--background-modifier-border);
+          flex-shrink: 0;
+
+          &.dot-note { background-color: #08b94e; }
+          &.dot-attachment { background-color: #7C4DFF; }
+          &.dot-config { background-color: #FF8A33; }
+        }
+      }
+
+      .fns-summary-badges {
+        display: flex;
+        gap: 4px;
+
+        .fns-summary-badge {
+          font-size: 9px;
+          padding: 0 4px;
+          border-radius: 3px;
+          font-weight: 600;
+          display: flex;
+          align-items: center;
+          gap: 1px;
+
+          &.badge-upload {
+            background-color: rgb(255 140 0 / 10%);
+            color: #FF8C00;
+          }
+
+          &.badge-modify {
+            background-color: rgb(0 123 255 / 10%);
+            color: #007BFF;
+          }
+
+          &.badge-delete {
+            background-color: rgb(244 67 54 / 10%);
+            color: #f44336;
+          }
+        }
+      }
+    }
+  }
+
+  .fns-sync-log-pagination {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 0 6px;
+    border-top: 1px solid var(--background-modifier-border);
+    margin-top: 8px;
+
+    .pagination-btn {
+      width: 28px;
+      height: 28px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      border-radius: 6px;
+      background-color: var(--background-secondary);
+      border: 1px solid var(--background-modifier-border);
+      color: var(--text-normal);
+      transition: all 0.2s ease;
+
+      &:disabled {
+        opacity: 0.2;
+        cursor: not-allowed;
+        background-color: transparent;
+      }
+
+      &:hover:not(:disabled) {
+        background-color: var(--background-modifier-hover);
+        border-color: var(--interactive-accent);
+        color: var(--interactive-accent);
+        transform: translateY(-1px);
+      }
+
+      &:active:not(:disabled) {
+        transform: translateY(0);
+      }
+    }
+
+    .pagination-info {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+
+      .page-current {
+        color: var(--text-normal);
+        background-color: var(--background-secondary-alt);
+        padding: 2px 8px;
+        border-radius: 4px;
+        min-width: 24px;
+        text-align: center;
+      }
+
+      .page-separator {
+        color: var(--text-faint);
+        font-weight: normal;
+      }
+
+      .page-total {
+        color: var(--text-faint);
+      }
+    }
+  }
+}
+
+@keyframes fns-loading-pulsate {
+  0% {
+    opacity: 0.5;
+  }
+
+  50% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0.5;
+  }
+}
+
+/* ===== 调试日志弹窗 / Debug Log Modal ===== */
+.fns-debug-log-modal {
+  width: 650px;
+  height: 600px;
+  min-width: 350px;
+  min-height: 300px;
+  max-width: 95vw;
+  max-height: 95vh;
+  resize: both;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+
+  .modal-content {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding-bottom: 10px;
+  }
+}
+
+.fns-debug-log-container {
+  flex: 1;
+  overflow-y: auto;
+  border: 1px solid var(--background-modifier-border);
+  padding: 12px;
+  background-color: var(--background-primary-alt);
+  font-family: var(--font-monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  border-radius: 6px;
+  margin-bottom: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
+  color: var(--text-normal);
+}
+
+.fns-debug-log-item {
+  padding: 2px 0;
+  border-bottom: 1px solid var(--background-modifier-border-faint);
+
+  &.is-error {
+    color: var(--text-error, #ea5555);
+  }
+
+  &:last-child {
+    border-bottom: none;
+  }
+}
+
+.fns-sync-log-path {
+  word-break: break-all;
+
+  &.is-clickable {
+    cursor: pointer;
+    color: var(--text-accent);
+    transition: color 0.15s ease, text-decoration 0.15s ease;
+
+    &:hover {
+      color: var(--text-accent-hover);
+      text-decoration: underline;
+    }
+  }
+}

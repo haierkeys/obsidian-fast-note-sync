@@ -1,0 +1,323 @@
+/* Remote config cards & status pill styles / 远端配置卡片与呼吸状态胶囊样式 */
+
+/* ===== 极致美化远端配置 / Premium Remote Config ===== */
+
+.fns-remote-config-container {
+  display: block;
+  width: 100%;
+  min-height: 100px;
+  padding: 0;
+
+  .fns-first-tag-desc {
+    margin-top: 0;
+    margin-bottom: 24px;
+  }
+}
+
+
+
+.fns-setup-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* 整体卡片包装 / Setup Group Card */
+.fns-setup-group-card {
+  background-color: var(--background-primary-alt);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 12px;
+  padding: 20px;
+}
+
+/* 选项卡片 / Method Cards */
+.fns-setup-methods {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fns-method-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+  background-color: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border-faint);
+  border-radius: 14px;
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  cursor: pointer;
+  position: relative;
+  overflow: hidden;
+
+  &:hover {
+    background-color: var(--background-secondary-alt);
+    border-color: var(--interactive-accent);
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgb(0 0 0 / 8%);
+  }
+
+  .fns-method-icon {
+    width: 40px;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: var(--background-primary);
+    border-radius: 10px;
+    font-size: 20px;
+    box-shadow: inset 0 0 0 1px var(--background-modifier-border-faint);
+  }
+
+  .fns-method-info {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .fns-method-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-normal);
+  }
+
+  .fns-method-desc {
+    font-size: 12px;
+    color: var(--text-muted);
+    line-height: 1.4;
+
+    a {
+      color: var(--interactive-accent);
+      text-decoration: none;
+      pointer-events: auto;
+      &:hover { text-decoration: underline; }
+    }
+  }
+
+  .fns-method-arrow {
+    color: var(--text-faint);
+    font-size: 14px;
+    opacity: 0.5;
+  }
+}
+
+/* 操作组 / Action Group */
+.fns-action-group {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 4px;
+}
+
+/* 高级按钮 / Premium Button */
+.fns-remote-config-container button.fns-premium-btn {
+  background: var(--interactive-accent);
+  color: white;
+  border: none;
+  border-radius: 12px;
+  padding: 12px 24px;
+  font-weight: 600;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  box-shadow: 0 4px 14px rgb(var(--interactive-accent-rgb), 0.35);
+  transition: all 0.2s ease;
+  width: 100%;
+
+  &:hover {
+    filter: brightness(1.1);
+    transform: scale(1.01);
+  }
+
+  &:active {
+    transform: scale(0.98);
+  }
+
+  .fns-btn-icon {
+    font-size: 16px;
+  }
+}
+
+/* 呼吸状态胶囊 / Breathing Status Pill */
+.fns-status-pill {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background-color: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 12px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 5%);
+  font-size: 12px;
+  font-weight: 500;
+
+  &.is-connected {
+    border-color: rgb(76 175 80 / 20%);
+
+    .fns-status-dot {
+      background-color: #4caf50;
+      box-shadow: 0 0 8px #4caf50;
+      animation: fns-breathing 2s infinite ease-in-out;
+    }
+  }
+
+  &.is-disconnected {
+    border-color: rgb(244 67 54 / 20%);
+
+    .fns-status-dot {
+      background-color: #f44336;
+    }
+  }
+}
+
+.fns-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.fns-status-account {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+
+  .fns-sep { color: var(--text-faint); }
+  .fns-account-name { font-weight: 600; color: var(--text-normal); }
+}
+
+.fns-uid-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  background-color: var(--background-modifier-border-faint);
+  border-radius: 4px;
+  color: var(--text-faint);
+}
+
+/* 提示通知 / Toast */
+.fns-paste-toast {
+  text-align: center;
+  font-size: 12px;
+  color: var(--interactive-accent);
+  background-color: rgb(var(--interactive-accent-rgb), 0.08);
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px dashed var(--interactive-accent);
+  animation: fns-pop-in 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+
+  &.is-error {
+    color: var(--text-error);
+    background-color: var(--background-secondary);
+    border-color: var(--text-error);
+  }
+}
+
+.fns-manual-paste-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background-color: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 10px;
+}
+
+.fns-manual-paste-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+
+.fns-manual-paste-hint {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.fns-manual-paste-textarea {
+  width: 100%;
+  min-height: 92px;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border);
+  background-color: var(--background-primary);
+  color: var(--text-normal);
+  font-family: var(--font-monospace);
+  font-size: 12px;
+  line-height: 1.45;
+
+  &:focus {
+    outline: none;
+    border-color: var(--interactive-accent);
+  }
+}
+
+.fns-manual-paste-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fns-manual-paste-btn {
+  cursor: pointer;
+}
+
+@keyframes fns-breathing {
+  0% {
+    opacity: 0.6;
+    transform: scale(0.9);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+
+  100% {
+    opacity: 0.6;
+    transform: scale(0.9);
+  }
+}
+
+@keyframes fns-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.9) translateY(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@media screen and (width <= 480px) {
+  .fns-method-card {
+    padding: 12px;
+  }
+
+  .fns-status-pill {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .fns-manual-paste-actions {
+    flex-direction: column;
+    align-items: stretch;
+
+    .fns-manual-paste-btn {
+      width: 100%;
+    }
+  }
+}

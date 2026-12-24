@@ -1,0 +1,82 @@
+/* Mobile toast & status dot styles / 移动端同步 Toast 与状态点样式 */
+
+/* ===== 移动端同步 Toast / Mobile Sync Toast ===== */
+.fns-mobile-toast {
+  position: fixed;
+  top: var(--fns-toast-top, 110px); /* 由插件设置动态注入 / Dynamically set by plugin settings */
+  right: 12px;
+  z-index: 9999;
+  min-width: 90px;
+  padding: 12px 10px;
+  border-radius: 999px;
+  background-color: var(--background-primary);
+  opacity: 0.8;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 10%);
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  font-weight: 500;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  pointer-events: none;
+  animation: fns-toast-fade-in 0.2s ease-out;
+
+  &.fns-mobile-toast-hiding {
+    animation: fns-toast-fade-out 0.3s ease-in forwards;
+  }
+
+  .theme-dark & {
+    background-color: rgb(40 40 40 / 70%);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgb(255 255 255 / 10%);
+    box-shadow: 0 4px 20px rgb(0 0 0 / 50%), 0 0 12px rgb(255 255 255 / 8%);
+  }
+
+  .is-tablet & {
+    top: var(--fns-toast-top, 126px); /* 平板默认回退 / Tablet default fallback */
+  }
+}
+
+.fns-mobile-status-dot {
+  position: fixed;
+  z-index: 10001;
+  width: 8px;
+  height: 8px;
+  background-color: #999999;
+  border-radius: 50%;
+  border: 1.5px solid var(--background-primary);
+  pointer-events: none;
+  box-shadow: 0 0 4px rgb(0 0 0 / 30%);
+  transition: all 0.3s ease;
+  opacity: 0.8;
+
+  &.pos-tr { top: 77px; right: 2px; }
+  &.pos-tl { top: 77px; left: 2px; }
+  &.pos-br { bottom: 54px; right: 2px; }
+  &.pos-bl { bottom: 54px; left: 4px; }
+
+  // 平板端位置微调 / Tablet position fine-tuning
+  .is-tablet & {
+    &.pos-tr { top: 48px; right: 2px; }
+    &.pos-tl { top: 48px; left: 10px; }
+    &.pos-br { bottom: 10px; right: 2px; }
+    &.pos-bl { bottom: 10px; left: 2px; }
+  }
+}
+
+.fns-mobile-status-dot.is-connected {
+  background-color: #4caf50;
+  box-shadow: 0 0 6px rgb(76 175 80 / 60%);
+  opacity: 1;
+}
+
+@keyframes fns-toast-fade-in {
+  from { opacity: 0; transform: translateX(20px); }
+  to { opacity: 0.85; transform: translateX(0); }
+}
+
+@keyframes fns-toast-fade-out {
+  from { opacity: 0.85; transform: translateX(0); }
+  to { opacity: 0; transform: translateX(20px); }
+}

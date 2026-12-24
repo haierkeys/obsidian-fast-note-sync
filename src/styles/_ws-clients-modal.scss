@@ -1,0 +1,172 @@
+/* WebSocket clients modal styles / 在线 WebSocket 客户端列表弹窗样式 */
+
+/* WebSocket Clients Modal Styles */
+.fns-ws-clients-view {
+  padding: 16px 0;
+}
+
+.fns-ws-clients-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.fns-ws-clients-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1.1em;
+  font-weight: bold;
+}
+
+.fns-ws-clients-stats-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fns-ws-clients-count-badge {
+  font-size: 0.85em;
+  opacity: 0.7;
+  border: 1px solid var(--background-modifier-border);
+  padding: 2px 8px;
+  border-radius: 12px;
+}
+
+.fns-ws-clients-refresh-btn {
+  padding: 4px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.fns-ws-clients-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fns-ws-clients-empty-state {
+  text-align: center;
+  padding: 32px 0;
+  font-size: 0.9em;
+  color: var(--text-muted);
+  font-style: italic;
+  border: 1px dashed var(--background-modifier-border);
+  border-radius: 8px;
+}
+
+.fns-ws-clients-loading-indicator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.fns-ws-clients-item {
+  padding: 12px;
+  background: var(--background-secondary);
+  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  position: relative;
+  overflow: hidden;
+}
+
+.fns-ws-clients-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.fns-ws-clients-item-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.fns-ws-clients-item-icon-wrapper {
+  padding: 6px;
+  background: var(--background-primary);
+  border-radius: 6px;
+  border: 1px solid var(--background-modifier-border);
+}
+
+.fns-ws-clients-item-identity {
+  display: flex;
+  flex-direction: column;
+}
+
+.fns-ws-clients-item-name-row {
+  font-size: 0.95em;
+  font-weight: bold;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fns-ws-clients-item-version-tag {
+  font-size: 0.8em;
+  font-weight: normal;
+  color: var(--text-muted);
+}
+
+.fns-ws-clients-item-address-line {
+  font-size: 0.8em;
+  color: var(--text-muted);
+  margin-top: 4px;
+  font-family: var(--font-monospace);
+}
+
+.fns-ws-clients-item-type-tag {
+  font-size: 0.8em;
+  padding: 2px 8px;
+  background: var(--background-modifier-hover);
+  border-radius: 12px;
+  font-weight: 500;
+}
+
+.fns-conflict-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.fns-conflict-remove-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  color: var(--text-muted);
+  background: transparent;
+  box-shadow: none;
+}
+
+.fns-conflict-remove-btn:hover {
+  color: var(--text-error);
+  background: var(--background-modifier-hover);
+}
+
+.fns-ws-clients-item-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+  margin-top: 4px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.fns-ws-clients-item-timestamp {
+  font-size: 0.8em;
+  color: var(--text-muted);
+}
+
+.fns-ws-clients-item-uid-info {
+  font-size: 0.8em;
+  color: var(--text-muted);
+  font-family: var(--font-monospace);
+  opacity: 0.5;
+}

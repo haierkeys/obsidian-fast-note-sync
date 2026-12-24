@@ -1,0 +1,572 @@
+/* Settings page & modal notice styles / 设置页与弹窗提示样式 */
+
+.fns-modal-warning-message {
+  color: var(--text-error);
+  margin-bottom: 20px;
+}
+
+.fns-modal-info-message {
+  color: var(--text-normal);
+  margin-bottom: 20px;
+
+  b {
+    color: #4caf50;
+  }
+}
+
+.fns-modal-pre-wrap {
+  white-space: pre-wrap;
+}
+
+.fast-note-sync-settings-tag {
+  border-top: none;
+  padding: 0;
+  margin-bottom: 0;
+  margin-top: 0;
+  border-bottom: 1px solid var(--background-modifier-border-faint);
+
+  &.setting-item-heading {
+    .setting-item-info {
+      .setting-item-name {
+        font-size: var(--font-ui-medium);
+        font-weight: 600;
+        color: var(--interactive-accent);
+        display: flex;
+        align-items: center;
+        letter-spacing: 0.5px;
+
+        &::before {
+          content: "";
+          display: inline-block;
+          width: 4px;
+          height: 16px;
+          background-color: var(--interactive-accent);
+          margin-right: 10px;
+          border-radius: 2px;
+          opacity: 0.8;
+        }
+      }
+    }
+  }
+}
+
+.fast-note-sync-settings-tag-desc {
+  border-top: none;
+  background-color: var(--background-secondary-alt);
+  border: 1px solid var(--background-modifier-border-faint);
+  border-left: 4px solid var(--interactive-accent);
+  padding: 14px 20px;
+  margin: 16px 0 8px;
+  border-radius: 8px;
+  position: relative;
+  overflow: hidden;
+  box-shadow: inset 0 0 10px rgb(var(--interactive-accent-rgb), 0.02);
+
+  &::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(90deg, var(--interactive-accent) 0%, transparent 15%);
+    opacity: 0.05;
+    pointer-events: none;
+  }
+
+  .setting-item-info {
+    margin: 0;
+  }
+
+  .setting-item-description {
+    font-size: var(--font-ui-small);
+    color: var(--text-normal);
+    line-height: 1.7;
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+
+    &::before {
+      content: "✦";
+      font-size: 16px;
+      color: var(--interactive-accent);
+      flex-shrink: 0;
+      margin-top: -1px;
+    }
+  }
+}
+
+.fns-setting-hr {
+  margin: 20px 0;
+  border: 0;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.fns-setting-search-container {
+  margin-bottom: 15px;
+  width: 100%;
+
+  .search-input-container {
+    width: 100%;
+  }
+}
+
+.fns-setting-no-results {
+  padding: 20px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.fns-setting-tab-header {
+  display: flex;
+  overflow-x: auto;
+  gap: 8px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  margin-bottom: 20px;
+  padding-bottom: 0;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+.fns-setting-tab-item {
+  padding: 8px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  color: var(--text-muted);
+  border-bottom: 2px solid transparent;
+  transition: all 0.2s ease;
+  font-weight: 500;
+
+  &:hover {
+    color: var(--text-normal);
+    background-color: var(--background-modifier-hover);
+  }
+
+  &.is-active {
+    color: var(--interactive-accent);
+    border-bottom-color: var(--interactive-accent);
+  }
+}
+
+.fns-setting-tab-content {
+  min-height: 400px; /* 确保有足够的滑动区域 */
+  touch-action: pan-y; /* 允许垂直滚动，由 JS 处理水平滑动 1 */
+}
+
+/* 手机端及平板端强制设置项垂直排列，但排除开关按钮（保持在右侧） */
+
+/* Force vertical layout on mobile/tablet, excluding toggles (keep them on the right) */
+.is-mobile .fns-setting-tab-content .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+
+  .setting-item-info {
+    width: 100%;
+    margin-bottom: 8px;
+  }
+
+  .setting-item-control {
+    width: 100%;
+    justify-content: flex-start;
+    padding: 0;
+
+    button,
+    input[type="text"],
+    input[type="number"],
+    textarea,
+    select {
+      width: 100%;
+    }
+  }
+}
+
+.fast-note-sync-support-info {
+  margin: 1em 0;
+
+  ul {
+    margin: 0;
+    padding-left: 1.5em;
+  }
+}
+
+.fast-note-sync-support-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1em 0;
+  border: 1px solid var(--background-modifier-border);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+
+  th,
+  td {
+    border: 1px solid var(--background-modifier-border);
+    padding: 10px;
+    text-align: center;
+    vertical-align: middle;
+    font-size: var(--font-ui-smaller);
+  }
+
+  .support-separator {
+    width: 40px;
+    color: var(--text-muted);
+    font-size: var(--font-ui-smaller);
+  }
+
+  .ko-fi-logo-large {
+    width: 200px;
+    height: auto;
+    display: block;
+    margin: 0 auto;
+  }
+
+  .wx-pay-logo-large {
+    width: 80px;
+    height: auto;
+    border-radius: 4px;
+    display: block;
+    margin: 0 auto;
+  }
+}
+
+.supporters-list-section {
+  margin-top: 20px;
+  padding-top: 15px;
+  border-top: 1px dashed var(--background-modifier-border);
+
+  .supporters-list-title {
+    font-weight: bold;
+    font-size: var(--font-ui-medium);
+    margin-bottom: 4px;
+
+    a {
+      color: var(--text-accent);
+      text-decoration: none;
+
+      &:hover {
+        text-decoration: underline;
+      }
+    }
+  }
+
+  .supporters-list-subtitle {
+    font-size: var(--font-ui-smaller);
+    color: var(--text-faint);
+    margin-bottom: 10px;
+  }
+
+  .supporters-list-content {
+    font-size: var(--font-ui-smaller);
+    color: var(--text-muted);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 15px;
+    word-break: break-all;
+
+    a {
+      color: var(--text-accent);
+      text-decoration: underline;
+
+      &:hover {
+        opacity: 0.8;
+      }
+    }
+  }
+}
+
+.fast-note-sync-settings-debug {
+  margin-top: var(--size-4-2);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+
+  button {
+    margin: 0;
+    padding: 6px 14px;
+    font-size: var(--font-ui-small);
+    color: var(--text-muted);
+    font-weight: 500;
+    white-space: nowrap;
+
+    /* 继承 Obsidian 默认背景/边框/圆角样式，不进行深度自定义 */
+
+    &:hover {
+      color: var(--text-normal);
+    }
+  }
+}
+
+.fast-note-sync-settings {
+  margin-top: 10px;
+  padding: 0 0 0.75em;
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 20px;
+    border: 1px solid var(--background-modifier-border);
+
+    a {
+      color: var(--color-blue);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    th,
+    td {
+      border: 1px solid var(--background-modifier-border);
+      padding: 8px 10px;
+    }
+
+    th {
+      text-align: center;
+      font-size: var(--font-ui-smaller);
+      background-color: var(--background-secondary);
+    }
+
+    .no-columns-added {
+      padding: 15px;
+      text-align: center;
+      background-color: var(--background-secondary);
+
+      p {
+        margin: 4px;
+        font-size: 10px;
+      }
+    }
+
+    thead {
+      border-bottom: 2px solid var(--background-modifier-border);
+    }
+
+    tbody {
+      tr {
+        background-color: var(--background-secondary);
+
+        &:nth-child(odd) {
+          background-color: var(--background-secondary-alt);
+        }
+      }
+
+      td {
+        font-size: var(--font-ui-small);
+      }
+    }
+
+    tfoot td {
+      padding: 8px 10px;
+    }
+  }
+}
+
+.fast-note-sync-desc-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0;
+  border: 1px solid var(--background-modifier-border);
+
+  th,
+  td {
+    border: 1px solid var(--background-modifier-border);
+    padding: 6px 10px;
+    text-align: left;
+  }
+
+  th {
+    background-color: var(--background-secondary);
+    font-weight: bold;
+    font-size: var(--font-ui-smaller);
+  }
+
+  td {
+    font-size: var(--font-ui-small);
+    background-color: var(--background-primary);
+  }
+
+  tbody tr:nth-child(even) td {
+    background-color: var(--background-secondary-alt);
+  }
+}
+
+.fast-note-sync-status-bar-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: relative;
+}
+
+.fns-status-bar-failed-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background-color: var(--text-error);
+  color: var(--text-on-accent);
+  font-size: 9px;
+  line-height: 14px;
+  cursor: pointer;
+}
+
+.fast-note-sync-progress-bar {
+  width: 60px;
+  min-width: 60px;
+  flex-shrink: 0;
+  height: 10px;
+  background-color: var(--background-secondary-alt);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  overflow: hidden;
+  display: block;
+
+  .fast-note-sync-progress-fill {
+    display: block;
+    height: 100%;
+    background-color: var(--interactive-accent);
+    width: 0%;
+    transition: width 0.05s linear;
+  }
+}
+
+.fast-note-sync-progress-check {
+  display: flex;
+  align-items: center;
+  color: var(--text-success);
+
+  svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+// Mobile sync progress banner at the bottom of sync log view
+// 移动端同步日志底部进度横幅
+.fns-mobile-progress-banner {
+  padding: 8px 12px 6px;
+  border-top: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  flex-shrink: 0;
+
+  &.is-complete {
+    .fns-mobile-progress-fill {
+      background: var(--color-green);
+    }
+
+    .fns-mobile-progress-phase {
+      color: var(--color-green);
+    }
+  }
+
+  .fns-mobile-progress-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .fns-mobile-progress-phase {
+    font-size: 12px;
+    width: 14px;
+    text-align: center;
+    flex-shrink: 0;
+    color: var(--text-muted);
+  }
+
+  .fns-mobile-progress-bar-wrap {
+    flex: 1;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--background-modifier-border);
+    overflow: hidden;
+  }
+
+  .fns-mobile-progress-fill {
+    height: 100%;
+    border-radius: 2px;
+    background: var(--interactive-accent);
+    transition: width 0.25s ease;
+  }
+
+  .fns-mobile-progress-pct {
+    font-size: 11px;
+    color: var(--text-muted);
+    width: 30px;
+    text-align: right;
+    flex-shrink: 0;
+  }
+
+  .fns-mobile-progress-detail {
+    margin-top: 4px;
+    font-size: 10px;
+    color: var(--text-faint);
+    line-height: 1.4;
+    word-break: break-all;
+  }
+}
+
+.setting-item-info {
+  margin-bottom: var(--size-4-2);
+
+  b {
+    font-weight: bold;
+    color: var(--color-green);
+  }
+}
+
+/* 附件云预览远端源布局优化 */
+.fast-note-sync-remote-url-setting {
+  flex-direction: column;
+  align-items: flex-start;
+
+  .setting-item-control {
+    width: 100%;
+
+    textarea.fast-note-sync-remote-url-area {
+      width: 100%;
+      height: 60px;
+      resize: vertical;
+    }
+  }
+}
+
+/* 使设置项垂直排列，控件位于描述下方 */
+.fns-setting-item-vertical {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+
+  .setting-item-info {
+    width: 100%;
+    margin-bottom: 8px;
+  }
+
+  .setting-item-control {
+    width: 100%;
+    justify-content: flex-start;
+    padding: 0;
+
+    button,
+    input[type="text"],
+    input[type="number"],
+    textarea,
+    select {
+      width: 100%;
+    }
+  }
+}
+
+.fns-setting-warning {
+  color: var(--text-warning, #FF8C00);
+  font-size: 0.85em;
+  margin-top: 4px;
+  margin-bottom: 8px;
+}

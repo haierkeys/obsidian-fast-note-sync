@@ -1,0 +1,492 @@
+/* Version & changelog modal styles / 版本与更新日志弹窗样式 */
+
+/* Version Modal Styles */
+.fns-about-modal-container {
+  .modal {
+    width: 50vw;
+    max-width: 90vw;
+
+    .is-phone & {
+      width: 90vw;
+      max-width: 95vw;
+    }
+
+    .is-tablet & {
+      width: 75vw;
+      max-width: 90vw;
+    }
+  }
+}
+
+.fns-about-view {
+  padding: 10px;
+}
+
+.fns-version-section {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.fns-version-item {
+  background-color: var(--background-secondary);
+  border-radius: 12px;
+  padding: 20px;
+  border: 1px solid var(--background-modifier-border);
+}
+
+.fns-version-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 15px;
+
+  h3 {
+    margin: 0;
+    color: var(--text-accent);
+  }
+}
+
+.fns-tag {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-weight: 600;
+
+  &.fns-tag-new {
+    background-color: var(--interactive-accent);
+    color: white;
+  }
+}
+
+.fns-version-info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  margin-bottom: 20px;
+}
+
+.fns-version-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  &.fns-version-row-between {
+    justify-content: space-between;
+    width: 100%;
+    flex-wrap: wrap; /* 允许整块换行 */
+    gap: 12px 20px;
+  }
+}
+
+.fns-version-left,
+.fns-version-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap; /* 强制 标签+版本号 作为一个整体不换行 */
+  flex-shrink: 0;      /* 禁止被挤压 */
+}
+
+.fns-version-number {
+  font-weight: 700;
+  color: var(--text-normal);
+  font-family: var(--font-monospace);
+}
+
+@media (width <= 550px) {
+  .fns-version-row.fns-version-row-between {
+    justify-content: flex-start;
+  }
+
+  .fns-version-left,
+  .fns-version-right,
+  .fns-version-uptodate {
+    width: auto;
+    max-width: 100%;
+  }
+
+  .fns-version-number {
+    word-break: break-all;
+    white-space: normal;
+  }
+}
+
+.fns-new-v {
+  color: var(--text-success);
+}
+
+.fns-divider {
+  height: 1px;
+  background-color: var(--background-modifier-border);
+}
+
+.fns-changelog-container {
+  margin-top: 15px;
+  padding: 16px 20px;
+  background-color: var(--background-primary);
+  border: 1px solid var(--background-modifier-border-faint);
+  border-radius: 8px;
+}
+
+/* Bottom scroll hint for intermediate versions / 中间版本底部滚动提示 */
+.fns-changelog-scroll-hint {
+  position: sticky;
+  bottom: 0; // 牢牢钉在滚动视口底端
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 8px;
+  margin-bottom: 0;
+  padding: 10px 14px;
+
+  // 背景色：混入极淡（4%）的主题强调色，与弹窗大背景优雅区分
+  background-color: color-mix(in srgb, var(--interactive-accent) 4%, var(--background-secondary));
+  border-radius: 6px;
+  font-size: 0.84em;
+
+  // 文字颜色：高亮使用标准系统强调色
+  color: var(--text-accent);
+  font-weight: 500;
+
+  // 边框：混入 15% 的主题色，勾勒精致浅色边框
+  border: 1px dashed color-mix(in srgb, var(--interactive-accent) 15%, var(--background-modifier-border));
+  pointer-events: auto; // 开启可点击交互
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+
+  // 高品质悬停高亮与按压缩放反馈 / High quality hover highlight and active press scale feedback
+  &:hover {
+    background-color: color-mix(in srgb, var(--interactive-accent) 8%, var(--background-secondary));
+    border-color: color-mix(in srgb, var(--interactive-accent) 30%, var(--background-modifier-border));
+  }
+
+  &:active {
+    transform: scale(0.982); // 极其细腻的按压缩放弹性反馈，手感极佳！
+  }
+
+  span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+}
+
+.fns-changelog-title {
+  font-size: 0.9em;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: 10px;
+}
+
+.fns-about-modal-container .modal-content .fns-changelog-content {
+  font-size: 0.9em;
+  max-height: 450px;
+  overflow-y: auto;
+  padding-right: 12px;
+  color: var(--text-muted);
+
+  .is-phone & {
+    max-height: 40vh;
+  }
+
+  .is-tablet & {
+    max-height: 65vh;
+  }
+
+  // Webkit 滚动条：始终保留宽度并默认透明 / Webkit scrollbar: always reserve width, transparent by default
+  &::-webkit-scrollbar {
+    width: 8px;
+    background-color: transparent;
+    display: block;
+  }
+
+  &::-webkit-scrollbar-track {
+    background-color: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background-color: transparent;
+    border-radius: 10px;
+  }
+
+  // 鼠标悬停逻辑 / Hover state
+  &:hover::-webkit-scrollbar-thumb {
+    background-color: var(--text-accent);
+  }
+
+  &:hover::-webkit-scrollbar-track {
+    background-color: var(--background-modifier-border-faint);
+  }
+
+  // Markdown Styles Support
+  h1, h2, h3, h4, h5, h6 {
+    color: var(--text-normal);
+    margin-top: 1.2em;
+    margin-bottom: 0.5em;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
+  h1 { font-size: 1.3em; }
+  h2 { font-size: 1.2em; border-bottom: 1px solid var(--background-modifier-border-faint); padding-bottom: 0.3em; }
+  h3 { font-size: 1.1em; }
+  h4 { font-size: 1em; }
+
+  p {
+    margin-bottom: 0.8em;
+    line-height: 1.5;
+  }
+
+  ul, ol {
+    padding-left: 1.5em;
+    margin-bottom: 1em;
+  }
+
+  li {
+    margin-bottom: 0.3em;
+    line-height: 1.5;
+  }
+
+  blockquote {
+    border-left: 3px solid var(--interactive-accent);
+    padding-left: 1em;
+    margin: 1em 0;
+    color: var(--text-faint);
+  }
+
+  pre {
+    background-color: var(--background-secondary-alt);
+    padding: 10px;
+    border-radius: 6px;
+    overflow-x: auto;
+    margin: 1em 0;
+    border: 1px solid var(--background-modifier-border-faint);
+  }
+
+  code {
+    background-color: var(--background-modifier-border-faint);
+    padding: 0.2em 0.4em;
+    border-radius: 4px;
+    font-family: var(--font-monospace);
+    font-size: 0.85em;
+    color: var(--text-normal);
+  }
+
+  pre code {
+    background-color: transparent;
+    padding: 0;
+    border: none;
+    color: inherit;
+  }
+
+  a {
+    color: var(--interactive-accent);
+    text-decoration: none;
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+
+  strong {
+    color: var(--text-normal);
+    font-weight: 600;
+  }
+
+  hr {
+    border: none;
+    border-top: 1px solid var(--background-modifier-border);
+    margin: 1.5em 0;
+  }
+}
+
+.fns-upgrade-actions {
+  margin-top: 20px;
+  padding-top: 20px;
+  display: flex;
+  justify-content: center;
+  border-top: 1px dashed var(--background-modifier-border);
+}
+
+.fns-upgrade-btn {
+  min-width: 140px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 1.1em;
+  font-weight: 600;
+
+  &.is-loading {
+    opacity: 0.8;
+    cursor: wait;
+  }
+
+  .is-spinning {
+    animation: rotate 1.5s linear infinite;
+  }
+}
+
+.fns-version-uptodate {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-success);
+  font-size: 0.9em;
+}
+
+.fns-icon-check {
+  font-weight: bold;
+}
+
+// 注入到 view-actions 的 FNS 连接状态按钮（menu-bar 模式）
+// FNS connection status button injected into view-actions (menu-bar mode)
+.fns-status-action {
+  .fns-ribbon-badge {
+    top: 13px;
+    right: 8px;
+    width: 11px;
+    height: 11px;
+  }
+}
+
+.is-tablet .fns-status-action .fns-ribbon-badge {
+  top: 8px;
+  right: 4px;
+  width: 11px;
+  height: 11px;
+}
+
+/* Multi-version scroll area / 更新日志滚动区 */
+.fns-changelog-scroll-area {
+  margin-top: 15px;
+  padding-top: 0;
+  border-top: 1px dashed var(--background-modifier-border);
+  max-height: 420px;
+  overflow-y: auto;
+  padding-right: 12px;
+
+  .is-phone & {
+    max-height: 40vh;
+  }
+
+  .is-tablet & {
+    max-height: 60vh;
+  }
+
+  // Webkit scrollbar - always visible / 始终显示滚动条
+  &::-webkit-scrollbar {
+    width: 6px;
+    background-color: var(--background-modifier-border-faint);
+    border-radius: 3px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background-color: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background-color: var(--text-faint);
+    border-radius: 10px;
+  }
+
+  &:hover::-webkit-scrollbar-thumb {
+    background-color: var(--text-accent);
+  }
+}
+
+// 提高特异性 (Specificity: 0, 4, 0) 以覆盖 .fns-about-modal-container .modal-content .fns-changelog-content (0, 3, 0)
+// 从而安全移除 !important，避免在滚动区域内出现双滚动条
+.fns-about-modal-container .modal-content .fns-changelog-scroll-area {
+  .fns-changelog-content {
+    max-height: none;
+    overflow: visible;
+    padding-right: 0;
+  }
+}
+
+/* Multi-version changelog list / 多版本更新日志列表 */
+.fns-changelog-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.fns-changelog-history-item {
+  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border-faint);
+  background-color: var(--background-primary);
+  transition: all 0.2s ease;
+
+  &.is-expanded {
+    border-color: var(--background-modifier-border);
+  }
+}
+
+.fns-changelog-history-header {
+  position: sticky;
+  top: 0; // 吸顶钉在滚动容器的最顶边缘
+  z-index: 5; // 确保不被向上滑动的 Markdown 内容文字所遮盖
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background-color: var(--background-secondary-alt);
+  user-select: none;
+  transition: all 0.2s ease;
+
+  // 显式为 header 加上顶部圆角，以配合外层卡片 border-radius，防止去掉 overflow:hidden 后直角溢出
+  // Add explicit top border radius to match card, avoiding corner overflow after removing overflow:hidden
+  border-top-left-radius: 7px;
+  border-top-right-radius: 7px;
+
+  // 在折叠状态下，header 也同时拥有底部的左右圆角，以闭合卡片形状
+  // In collapsed state, also give bottom border radius to close the card shape
+  .fns-changelog-history-item.is-collapsed & {
+    border-bottom-left-radius: 7px;
+    border-bottom-right-radius: 7px;
+  }
+
+  &:hover {
+    background-color: var(--background-modifier-hover);
+  }
+}
+
+.fns-changelog-history-version {
+  font-weight: 700;
+  color: var(--text-accent);
+  font-family: var(--font-monospace);
+  font-size: 0.9em;
+  background-color: var(--background-modifier-border-faint);
+  padding: 3px 8px;
+  border-radius: 5px;
+}
+
+.fns-changelog-history-toggle {
+  color: var(--text-muted);
+  transition: transform 0.2s ease;
+}
+
+.fns-changelog-history-body {
+  padding: 14px;
+  border-top: 1px solid var(--background-modifier-border-faint);
+  background-color: var(--background-primary);
+
+  // 显式为 body 加上底部圆角，以配合外层卡片 border-radius，防止直角溢出
+  // Add explicit bottom border radius to match card, avoiding corner overflow
+  border-bottom-left-radius: 7px;
+  border-bottom-right-radius: 7px;
+}
+
+.fns-changelog-intermediate-title {
+  font-size: 0.9em;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-top: 24px;
+  margin-bottom: 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--background-modifier-border-faint);
+}

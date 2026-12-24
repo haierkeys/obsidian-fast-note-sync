@@ -1,4 +1,6 @@
 @charset "UTF-8";
+/* Fast Note Sync stylesheet entry / Fast Note Sync 样式总入口 */
+/* Ribbon & sync indicator styles / Ribbon 图标与同步指示器样式 */
 .fast-note-sync-ribbon-icon {
   animation: rotate 2s linear infinite;
   /* 旋转动画：2秒一圈，线性，无限循环 1 */
@@ -120,6 +122,7 @@
   height: 5.6px;
 }
 
+/* Settings page & modal notice styles / 设置页与弹窗提示样式 */
 .fns-modal-warning-message {
   color: var(--text-error);
   margin-bottom: 20px;
@@ -612,31 +615,14 @@
   width: 100%;
 }
 
-.note-history-modal .modal {
-  width: 900px;
-  max-width: 90vw;
-  height: auto;
-  max-height: 85vh;
-}
-.note-history-modal .modal-title {
-  display: flex;
-  align-items: center;
-}
-.note-history-modal .modal-title .title-prefix {
-  color: var(--text-faint);
-  font-weight: normal;
-  margin-right: 4px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.note-history-modal .modal-title .title-prefix svg {
-  margin-bottom: -1px;
-}
-.note-history-modal .modal-title .title-path {
-  font-size: 0.9em;
+.fns-setting-warning {
+  color: var(--text-warning, #FF8C00);
+  font-size: 0.85em;
+  margin-top: 4px;
+  margin-bottom: 8px;
 }
 
+/* Conflict resolution modal styles / 冲突解决弹窗样式 */
 .conflict-resolve-modal.modal {
   width: 80vw;
   height: 80vh;
@@ -1050,6 +1036,32 @@
   cursor: pointer;
 }
 
+/* Note history modal & view styles / 笔记历史弹窗与视图样式 */
+.note-history-modal .modal {
+  width: 900px;
+  max-width: 90vw;
+  height: auto;
+  max-height: 85vh;
+}
+.note-history-modal .modal-title {
+  display: flex;
+  align-items: center;
+}
+.note-history-modal .modal-title .title-prefix {
+  color: var(--text-faint);
+  font-weight: normal;
+  margin-right: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.note-history-modal .modal-title .title-prefix svg {
+  margin-bottom: -1px;
+}
+.note-history-modal .modal-title .title-path {
+  font-size: 0.9em;
+}
+
 .note-history-view {
   display: flex;
   flex-direction: column;
@@ -1392,6 +1404,7 @@
   color: var(--text-normal);
 }
 
+/* Sync log view & debug log modal styles / 同步日志视图与调试日志弹窗样式 */
 .fns-sync-log-container {
   display: flex;
   flex-direction: column;
@@ -1878,6 +1891,69 @@
     opacity: 0.5;
   }
 }
+/* ===== 调试日志弹窗 / Debug Log Modal ===== */
+.fns-debug-log-modal {
+  width: 650px;
+  height: 600px;
+  min-width: 350px;
+  min-height: 300px;
+  max-width: 95vw;
+  max-height: 95vh;
+  resize: both;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.fns-debug-log-modal .modal-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 10px;
+}
+
+.fns-debug-log-container {
+  flex: 1;
+  overflow-y: auto;
+  border: 1px solid var(--background-modifier-border);
+  padding: 12px;
+  background-color: var(--background-primary-alt);
+  font-family: var(--font-monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  border-radius: 6px;
+  margin-bottom: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
+  color: var(--text-normal);
+}
+
+.fns-debug-log-item {
+  padding: 2px 0;
+  border-bottom: 1px solid var(--background-modifier-border-faint);
+}
+.fns-debug-log-item.is-error {
+  color: var(--text-error, #ea5555);
+}
+.fns-debug-log-item:last-child {
+  border-bottom: none;
+}
+
+.fns-sync-log-path {
+  word-break: break-all;
+}
+.fns-sync-log-path.is-clickable {
+  cursor: pointer;
+  color: var(--text-accent);
+  transition: color 0.15s ease, text-decoration 0.15s ease;
+}
+.fns-sync-log-path.is-clickable:hover {
+  color: var(--text-accent-hover);
+  text-decoration: underline;
+}
+
+/* Mobile toast & status dot styles / 移动端同步 Toast 与状态点样式 */
 /* ===== 移动端同步 Toast / Mobile Sync Toast ===== */
 .fns-mobile-toast {
   position: fixed;
@@ -1985,6 +2061,7 @@
     transform: translateX(20px);
   }
 }
+/* Rule editor, markdown table & tooltip styles / 规则编辑器、Markdown 表格与提示气泡样式 */
 /* Markdown Description Table Styles */
 .fns-rule-editor-desc,
 .fns-setting-desc-markdown {
@@ -2367,6 +2444,7 @@ body .suggestion-container {
   white-space: nowrap;
 }
 
+/* Version & changelog modal styles / 版本与更新日志弹窗样式 */
 /* Version Modal Styles */
 .fns-about-modal-container .modal {
   width: 50vw;
@@ -2688,6 +2766,116 @@ body .suggestion-container {
   height: 11px;
 }
 
+/* Multi-version scroll area / 更新日志滚动区 */
+.fns-changelog-scroll-area {
+  margin-top: 15px;
+  padding-top: 0;
+  border-top: 1px dashed var(--background-modifier-border);
+  max-height: 420px;
+  overflow-y: auto;
+  padding-right: 12px;
+}
+.is-phone .fns-changelog-scroll-area {
+  max-height: 40vh;
+}
+.is-tablet .fns-changelog-scroll-area {
+  max-height: 60vh;
+}
+.fns-changelog-scroll-area::-webkit-scrollbar {
+  width: 6px;
+  background-color: var(--background-modifier-border-faint);
+  border-radius: 3px;
+}
+.fns-changelog-scroll-area::-webkit-scrollbar-track {
+  background-color: transparent;
+}
+.fns-changelog-scroll-area::-webkit-scrollbar-thumb {
+  background-color: var(--text-faint);
+  border-radius: 10px;
+}
+.fns-changelog-scroll-area:hover::-webkit-scrollbar-thumb {
+  background-color: var(--text-accent);
+}
+
+.fns-about-modal-container .modal-content .fns-changelog-scroll-area .fns-changelog-content {
+  max-height: none;
+  overflow: visible;
+  padding-right: 0;
+}
+
+/* Multi-version changelog list / 多版本更新日志列表 */
+.fns-changelog-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.fns-changelog-history-item {
+  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border-faint);
+  background-color: var(--background-primary);
+  transition: all 0.2s ease;
+}
+.fns-changelog-history-item.is-expanded {
+  border-color: var(--background-modifier-border);
+}
+
+.fns-changelog-history-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background-color: var(--background-secondary-alt);
+  user-select: none;
+  transition: all 0.2s ease;
+  border-top-left-radius: 7px;
+  border-top-right-radius: 7px;
+}
+.fns-changelog-history-item.is-collapsed .fns-changelog-history-header {
+  border-bottom-left-radius: 7px;
+  border-bottom-right-radius: 7px;
+}
+.fns-changelog-history-header:hover {
+  background-color: var(--background-modifier-hover);
+}
+
+.fns-changelog-history-version {
+  font-weight: 700;
+  color: var(--text-accent);
+  font-family: var(--font-monospace);
+  font-size: 0.9em;
+  background-color: var(--background-modifier-border-faint);
+  padding: 3px 8px;
+  border-radius: 5px;
+}
+
+.fns-changelog-history-toggle {
+  color: var(--text-muted);
+  transition: transform 0.2s ease;
+}
+
+.fns-changelog-history-body {
+  padding: 14px;
+  border-top: 1px solid var(--background-modifier-border-faint);
+  background-color: var(--background-primary);
+  border-bottom-left-radius: 7px;
+  border-bottom-right-radius: 7px;
+}
+
+.fns-changelog-intermediate-title {
+  font-size: 0.9em;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-top: 24px;
+  margin-bottom: 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--background-modifier-border-faint);
+}
+
+/* Remote config cards & status pill styles / 远端配置卡片与呼吸状态胶囊样式 */
 /* ===== 极致美化远端配置 / Premium Remote Config ===== */
 .fns-remote-config-container {
   display: block;
@@ -2987,6 +3175,7 @@ body .suggestion-container {
     width: 100%;
   }
 }
+/* Shared atomic utility classes / 公共原子工具类 */
 /* --- Fast Note Sync Refactor Utilities --- */
 .fns-flex {
   display: flex;
@@ -3244,6 +3433,7 @@ body .suggestion-container {
   color: white;
 }
 
+/* PDF preview, status bar & share indicators / PDF 预览、状态栏与分享指示器样式 */
 /* --- PDF Preview & Status Bar Refactor --- */
 .fns-pdf-preview-wrapper {
   width: 100%;
@@ -3439,6 +3629,7 @@ body .suggestion-container {
   top: var(--fns-toast-top-preview, 110px);
 }
 
+/* WebSocket clients modal styles / 在线 WebSocket 客户端列表弹窗样式 */
 /* WebSocket Clients Modal Styles */
 .fns-ws-clients-view {
   padding: 16px 0;
@@ -3610,6 +3801,7 @@ body .suggestion-container {
   opacity: 0.5;
 }
 
+/* Share note modal styles / 分享笔记弹窗样式 */
 /* ===== 分享笔记弹窗美化 / Share Note Modal Beautification ===== */
 .fns-share-modal .modal-content {
   padding: 10px 20px 20px;
@@ -3942,55 +4134,7 @@ body .suggestion-container {
     transform: scale(0.95);
   }
 }
-/* ===== 调试日志弹窗 / Debug Log Modal ===== */
-.fns-debug-log-modal {
-  width: 650px;
-  height: 600px;
-  min-width: 350px;
-  min-height: 300px;
-  max-width: 95vw;
-  max-height: 95vh;
-  resize: both;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-.fns-debug-log-modal .modal-content {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  padding-bottom: 10px;
-}
-
-.fns-debug-log-container {
-  flex: 1;
-  overflow-y: auto;
-  border: 1px solid var(--background-modifier-border);
-  padding: 12px;
-  background-color: var(--background-primary-alt);
-  font-family: var(--font-monospace);
-  font-size: 12px;
-  line-height: 1.5;
-  border-radius: 6px;
-  margin-bottom: 12px;
-  white-space: pre-wrap;
-  word-break: break-all;
-  user-select: text;
-  color: var(--text-normal);
-}
-
-.fns-debug-log-item {
-  padding: 2px 0;
-  border-bottom: 1px solid var(--background-modifier-border-faint);
-}
-.fns-debug-log-item.is-error {
-  color: var(--text-error, #ea5555);
-}
-.fns-debug-log-item:last-child {
-  border-bottom: none;
-}
-
+/* Sponsorship, supporters list & detail modal styles / 赞助、已支持名单与详情弹窗样式 */
 /* ===== 赞助与支持 / Sponsorship & Support ===== */
 .fns-support-view-wrapper {
   display: flex;
@@ -4558,6 +4702,7 @@ body .suggestion-container {
     transform: scale(1);
   }
 }
+/* InputModal, SSO import modal & button loader styles / InputModal、SSO 导入弹窗与按钮加载器样式 */
 /* InputModal 样式 / InputModal styles */
 .fns-modal-input {
   width: 100%;
@@ -4569,135 +4714,6 @@ body .suggestion-container {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
-}
-
-/* Multi-version scroll area / 更新日志滚动区 */
-.fns-changelog-scroll-area {
-  margin-top: 15px;
-  padding-top: 0;
-  border-top: 1px dashed var(--background-modifier-border);
-  max-height: 420px;
-  overflow-y: auto;
-  padding-right: 12px;
-}
-.is-phone .fns-changelog-scroll-area {
-  max-height: 40vh;
-}
-.is-tablet .fns-changelog-scroll-area {
-  max-height: 60vh;
-}
-.fns-changelog-scroll-area::-webkit-scrollbar {
-  width: 6px;
-  background-color: var(--background-modifier-border-faint);
-  border-radius: 3px;
-}
-.fns-changelog-scroll-area::-webkit-scrollbar-track {
-  background-color: transparent;
-}
-.fns-changelog-scroll-area::-webkit-scrollbar-thumb {
-  background-color: var(--text-faint);
-  border-radius: 10px;
-}
-.fns-changelog-scroll-area:hover::-webkit-scrollbar-thumb {
-  background-color: var(--text-accent);
-}
-
-.fns-about-modal-container .modal-content .fns-changelog-scroll-area .fns-changelog-content {
-  max-height: none;
-  overflow: visible;
-  padding-right: 0;
-}
-
-/* Multi-version changelog list / 多版本更新日志列表 */
-.fns-changelog-history-list {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.fns-changelog-history-item {
-  border-radius: 8px;
-  border: 1px solid var(--background-modifier-border-faint);
-  background-color: var(--background-primary);
-  transition: all 0.2s ease;
-}
-.fns-changelog-history-item.is-expanded {
-  border-color: var(--background-modifier-border);
-}
-
-.fns-changelog-history-header {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 14px;
-  background-color: var(--background-secondary-alt);
-  user-select: none;
-  transition: all 0.2s ease;
-  border-top-left-radius: 7px;
-  border-top-right-radius: 7px;
-}
-.fns-changelog-history-item.is-collapsed .fns-changelog-history-header {
-  border-bottom-left-radius: 7px;
-  border-bottom-right-radius: 7px;
-}
-.fns-changelog-history-header:hover {
-  background-color: var(--background-modifier-hover);
-}
-
-.fns-changelog-history-version {
-  font-weight: 700;
-  color: var(--text-accent);
-  font-family: var(--font-monospace);
-  font-size: 0.9em;
-  background-color: var(--background-modifier-border-faint);
-  padding: 3px 8px;
-  border-radius: 5px;
-}
-
-.fns-changelog-history-toggle {
-  color: var(--text-muted);
-  transition: transform 0.2s ease;
-}
-
-.fns-changelog-history-body {
-  padding: 14px;
-  border-top: 1px solid var(--background-modifier-border-faint);
-  background-color: var(--background-primary);
-  border-bottom-left-radius: 7px;
-  border-bottom-right-radius: 7px;
-}
-
-.fns-changelog-intermediate-title {
-  font-size: 0.9em;
-  font-weight: 600;
-  color: var(--text-muted);
-  margin-top: 24px;
-  margin-bottom: 14px;
-  padding-bottom: 8px;
-  border-bottom: 1px dashed var(--background-modifier-border-faint);
-}
-
-.fns-sync-log-path {
-  word-break: break-all;
-}
-.fns-sync-log-path.is-clickable {
-  cursor: pointer;
-  color: var(--text-accent);
-  transition: color 0.15s ease, text-decoration 0.15s ease;
-}
-.fns-sync-log-path.is-clickable:hover {
-  color: var(--text-accent-hover);
-  text-decoration: underline;
-}
-
-.fns-setting-warning {
-  color: var(--text-warning, #FF8C00);
-  font-size: 0.85em;
-  margin-top: 4px;
-  margin-bottom: 8px;
 }
 
 /* ─── SSO 配置导入弹窗 / SSO import modal ──────────────────────────── */

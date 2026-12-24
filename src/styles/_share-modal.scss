@@ -1,0 +1,364 @@
+/* Share note modal styles / 分享笔记弹窗样式 */
+
+/* ===== 分享笔记弹窗美化 / Share Note Modal Beautification ===== */
+
+.fns-share-modal {
+  .modal-content {
+    padding: 10px 20px 20px;
+  }
+}
+
+.fns-share-header-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 1.1em;
+  font-weight: 600;
+  color: var(--text-normal);
+
+  .fns-share-title-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    background-color: var(--background-primary);
+    color: var(--interactive-accent);
+    border-radius: 6px;
+    border: 1px solid var(--background-modifier-border);
+
+    svg {
+      width: 18px;
+      height: 18px;
+    }
+  }
+}
+
+.fns-share-container {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* 文件徽章 / File Badge */
+.fns-file-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background-color: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border-faint);
+  padding: 6px 12px;
+  border-radius: 20px;
+  width: fit-content;
+  max-width: 100%;
+  font-size: 0.85em;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+
+  .fns-file-icon {
+    display: flex;
+    align-items: center;
+    color: var(--interactive-accent);
+    opacity: 0.7;
+  }
+
+  span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* 卡片样式 / Card Styles */
+.fns-share-card {
+  background-color: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  position: relative;
+  overflow: hidden;
+}
+
+.fns-share-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fns-share-card-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  .fns-header-icon {
+    display: flex;
+    align-items: center;
+    color: var(--interactive-accent);
+    opacity: 0.8;
+
+    svg {
+      width: 14px;
+      height: 14px;
+    }
+  }
+
+  .fns-header-title {
+    font-size: 0.82em;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+  }
+}
+
+/* 输入框组 / Input Groups */
+.fns-share-input-group {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  width: 100%;
+
+  .fns-input-wrapper {
+    position: relative;
+    flex: 1;
+    display: flex;
+    align-items: center;
+
+    input.fns-share-input {
+      width: 100%;
+      height: 38px;
+      line-height: 38px;
+      padding: 0 40px 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--background-modifier-border);
+      background-color: var(--background-primary-alt);
+      font-size: 0.9em;
+      transition: all 0.2s ease;
+      box-sizing: border-box;
+
+      &:focus {
+        border-color: var(--interactive-accent);
+        background-color: var(--background-primary);
+        box-shadow: 0 0 0 2px rgb(var(--interactive-accent-rgb), 0.1);
+      }
+    }
+
+    .fns-input-action-btn {
+      position: absolute;
+      right: 4px;
+      height: 30px;
+      width: 30px;
+      padding: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      color: var(--text-muted);
+      opacity: 0.5;
+      transition: all 0.2s ease;
+
+      &:hover {
+        opacity: 1;
+        color: var(--interactive-accent);
+        background-color: var(--background-modifier-hover);
+      }
+    }
+  }
+}
+
+/* 按钮样式 / Button Styles */
+.fns-share-icon-btn {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  flex-shrink: 0;
+  transition: all 0.2s ease;
+
+  &.is-dirty {
+    background-color: var(--interactive-accent);
+    color: white;
+    border-color: var(--interactive-accent);
+    box-shadow: 0 4px 10px rgb(var(--interactive-accent-rgb), 0.3);
+
+    &:hover {
+      filter: brightness(1.1);
+    }
+  }
+}
+
+.fns-share-text-btn {
+  height: 38px;
+  padding: 0 16px;
+  font-size: 0.9em;
+  font-weight: 500;
+  border-radius: 8px;
+}
+
+/* 底部栏 / Footer */
+.fns-share-footer-v2 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 10px;
+  margin-top: 4px;
+
+  .fns-share-status-tip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.9em;
+    font-weight: 500;
+    color: var(--text-accent);
+
+    svg {
+      color: var(--text-accent);
+      animation: fns-breathing 2s infinite ease-in-out;
+    }
+  }
+}
+
+.fns-share-cancel-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background-color: var(--background-secondary);
+  color: var(--text-error);
+  border: 1px solid var(--background-modifier-border);
+  padding: 0 16px;
+  height: 34px;
+  border-radius: 6px;
+  font-weight: 500;
+  font-size: 0.9em;
+  box-shadow: none;
+
+  &:hover {
+    background-color: var(--text-error);
+    color: white;
+    border-color: var(--text-error);
+  }
+
+  &:active {
+    opacity: 0.8;
+  }
+
+  svg {
+    width: 16px;
+    height: 16px;
+    stroke-width: 2px;
+  }
+}
+
+/* 加载与空状态 / Loading & Empty States */
+.fns-share-loading-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px;
+  gap: 12px;
+
+  .fns-spinner {
+    width: 24px;
+    height: 24px;
+    border: 2px solid var(--background-modifier-border);
+    border-top-color: var(--interactive-accent);
+    border-radius: 50%;
+    animation: rotate 1s linear infinite;
+  }
+
+  .fns-loading-text {
+    font-size: 0.9em;
+    color: var(--text-muted);
+  }
+}
+
+.fns-share-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 30px 20px;
+  gap: 16px;
+  background-color: var(--background-secondary);
+  border: 1px dashed var(--background-modifier-border);
+  border-radius: 16px;
+
+  .fns-empty-icon {
+    color: var(--text-faint);
+    opacity: 0.5;
+
+    svg {
+      width: 48px;
+      height: 48px;
+    }
+  }
+
+  .fns-empty-text {
+    font-size: 0.95em;
+    color: var(--text-muted);
+  }
+
+  .fns-share-create-btn {
+    margin-top: 8px;
+    height: 40px;
+    padding: 0 24px;
+    border-radius: 20px;
+    font-weight: 600;
+  }
+}
+
+/* 有效期选择 / Expiration select */
+.fns-share-expire-select-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.fns-share-expire-label {
+  font-size: 0.85em;
+  color: var(--text-muted);
+}
+
+.fns-share-expire-select {
+  height: 32px;
+  border-radius: 6px;
+  border: 1px solid var(--background-modifier-border);
+  background-color: var(--background-primary-alt);
+  font-size: 0.85em;
+  padding: 0 8px;
+}
+
+.fns-share-expire-current {
+  font-size: 0.85em;
+  color: var(--text-muted);
+  flex: 1;
+  display: flex;
+  align-items: center;
+}
+
+@keyframes fns-breathing {
+  0% {
+    opacity: 0.4;
+    transform: scale(0.95);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+
+  100% {
+    opacity: 0.4;
+    transform: scale(0.95);
+  }
+}
