@@ -33,7 +33,7 @@ function fixture(restricted) {
       readBinary: async () => new ArrayBuffer(1), modifyBinary: async (f, _b, o) => modified.push(o) } },
     lockManager: { withLock: async (_k, fn) => fn() },
     addIgnoredFile: noop, removeIgnoredFile: noop, lastSyncPathDeleted: new Set(), lastSyncMtime: new Map(),
-    fileHashManager: { removeFileHash: noop }, concurrencyLimiter: { releaseSlot: noop },
+    fileHashManager: { removeFileHash: noop, getPathHash: () => 'synced', getValidHash: () => 'synced' }, pendingUploadHashes: new Map(), concurrencyLimiter: { releaseSlot: noop },
     localStorageManager: { getMetadata: k => k === 'isInitSync' ? true : 0, setMetadata: noop,
       loadPending: () => new Map(), savePending: noop, clearPending: noop },
     syncState: { pendingFilePushPageIndex: new Map() },

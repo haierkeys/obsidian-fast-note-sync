@@ -375,6 +375,8 @@ export default {
   "ui.log.action.NoteModify": "Изменение заметки",
   "ui.log.action.NoteModifyConflict": "Конфликт изменения заметки",
   "ui.log.action.NoteEmptyProbe": "Проверка пустой заметки на сервере",
+  "ui.log.action.NoteDeleteConflict": "Конфликт при удалении заметки",
+  "ui.log.action.FileDeleteConflict": "Конфликт при удалении вложения",
   "ui.log.action.ConfigModifyConflict": "Конфликт изменения конфигурации",
   "ui.log.action.FolderDeleteSkipped": "Удаление папки пропущено",
   "ui.log.action.NoteDelete": "Удаление заметки",

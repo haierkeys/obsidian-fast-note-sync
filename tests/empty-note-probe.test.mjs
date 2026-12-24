@@ -39,6 +39,7 @@ function load(name) {
       if (id === "obsidian") return { TFile, normalizePath: (p) => p };
       if (id === "../utils/helpers") return helpers;
       if (id === "./remote_path_guard") return { blockAliasedRemoteMutation: () => false };
+      if (id === "./remote_delete_guard") return load("remote_delete_guard");
       if (id === "./sync_log_manager") return { SyncLogManager: { getInstance: () => ({ addLog: (...a) => logs.push(a) }) } };
       throw new Error(`Unexpected require in operator_note: ${id}`);
     },
@@ -185,7 +186,7 @@ function fixture({ content = "", base = null, conflicted = false } = {}, { sendM
 
 // --- a remote NoteSyncDelete for a path with no in-flight probe still deletes as before ---
 {
-  const f = fixture();
+  const f = fixture({ content: "", base: "h0" });
   await note.receiveNoteSyncDelete({ path: f.file.path, pageIndex: 0 }, f.plugin);
   assert.deepEqual(f.deleted, [f.file.path], "plain remote delete still deletes the local file");
   assert.deepEqual(f.sent, [], "plain remote delete sends nothing");

@@ -121,6 +121,7 @@ const operatorRequire = id => {
   if (id.includes('helpers')) return operatorHelpers;
   if (id.includes('sync_log_manager')) return logManagerStub;
   if (id.includes('remote_path_guard')) return { blockAliasedRemoteMutation: () => false };
+  if (id.includes('remote_delete_guard')) return { firstKeepWithoutBaseline: () => true };
   if (id.includes('i18n')) return { $: k => k };
   return {};
 };
@@ -220,7 +221,13 @@ for (const path of ['test:colon/note.md', 'notes/test:colon.md', 'notes/valid.md
     lastSyncPathRenamed: new Set(),
     lastSyncPathDeleted: new Set(),
     lastSyncMtime: new Map(),
-    fileHashManager: { setFileHash: noop, removeFileHash: noop, getValidHash: () => null },
+    pendingUploadHashes: new Map(),
+    fileHashManager: {
+      setFileHash: noop,
+      removeFileHash: noop,
+      getPathHash: p => p === deletePath ? 'synced' : null,
+      getValidHash: p => p === deletePath ? 'synced' : null,
+    },
     localStorageManager: { getMetadata: () => 0, setMetadata: noop },
     app: {
       fileManager: { trashFile: async () => { throw new Error('trash failed'); } },

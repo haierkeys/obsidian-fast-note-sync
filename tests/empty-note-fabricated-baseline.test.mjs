@@ -144,6 +144,7 @@ function makeFakePlugin(localStorageMap, files, { read } = {}) {
     if (id === "obsidian") return { TFile, normalizePath: (p) => p };
     if (id === "../utils/helpers") return helpersStub;
     if (id === "./remote_path_guard") return { blockAliasedRemoteMutation: () => false };
+    if (id === "./remote_delete_guard") return loadModule("src/lib/sync/remote_delete_guard.ts", () => ({}));
     if (id === "./sync_log_manager") return { SyncLogManager: { getInstance: () => ({ addLog: (...a) => logs.push(a) }) } };
     throw new Error(`Unexpected require in operator_note: ${id}`);
   }, { Map, Set, Date, Promise, WeakMap });

@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 
 const noop = () => {};
-class TFile { constructor(path) { this.path = path; } }
+class TFile { constructor(path) { this.path = path; this.stat = { mtime: 1, ctime: 1, size: 1 }; } }
 class TFolder { constructor(path) { this.path = path; this.children = []; } }
 const helpers = { dump: noop, dumpError: noop, isPathExcluded: () => false,
   isFolderSyncPathExcluded: () => false, configIsPathExcluded: () => false,
@@ -23,6 +23,7 @@ function load(file) {
       : id.includes('helpers_obsidian_bypass') ? { ...helpers, vaultDelete: forbidden, adapterRemove: (adapter, p) => adapter.remove(p) }
       : id.includes('helpers') ? { ...helpers, vaultDelete: forbidden, adapterRemove: (adapter, p) => adapter.remove(p) }
       : id.includes('remote_path_guard') ? { blockAliasedRemoteMutation: () => false }
+      : id.includes('remote_delete_guard') ? { firstKeepWithoutBaseline: () => true }
       : id.includes('sync_log_manager') ? { SyncLogManager: { getInstance: () => ({ addLog: noop }) } }
       : {} });
   return module.exports;
@@ -56,8 +57,8 @@ function fixture(kind, fail = false) {
     },
     lockManager: { withLock: async (_, fn) => fn() },
     addIgnoredFile: noop, removeIgnoredFile: noop, ignoredConfigFiles: new Set(),
-    lastSyncPathDeleted: new Set(), lastSyncMtime: new Map(), pendingNoteModifies: new Map(),
-    fileHashManager: { removeFileHash: path => removedHashes.push(path) },
+    lastSyncPathDeleted: new Set(), lastSyncMtime: new Map(), pendingNoteModifies: new Map(), pendingUploadHashes: new Map(),
+    fileHashManager: { removeFileHash: path => removedHashes.push(path), getPathHash: () => 'synced', getValidHash: () => 'synced' },
     configHashManager: { isReady: () => true, removeFileHash: path => removedHashes.push(path) },
     configManager: { removeFileState: noop }, folderSnapshotManager: { removeFolder: noop },
     localStorageManager: { savePending: noop, getMetadata: () => 0, setMetadata: noop },

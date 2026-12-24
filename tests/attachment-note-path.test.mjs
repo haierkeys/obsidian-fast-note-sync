@@ -53,7 +53,7 @@ function fixture(paths) {
     pendingFileDeleteAcks: new Set(), pendingUploadHashes: new Map(), pendingDeleteFilePaths: new Set(),
     fileDownloadSessions: new Map(),
     syncState: { pendingFilePushPageIndex: new Map() },
-    fileHashManager: { removeFileHash: noop, setFileHash: noop },
+    fileHashManager: { removeFileHash: noop, setFileHash: noop, getPathHash: () => 'synced', getValidHash: () => 'synced' },
     localStorageManager: { getMetadata: () => 0, setMetadata: noop, savePending: noop },
     fileSyncTasks: { failed: 0 }, totalFilesToDownload: 0,
     recordSyncCompleted: (...args) => completed.push(args),

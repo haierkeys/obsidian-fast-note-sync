@@ -92,6 +92,7 @@ vm.runInNewContext(transpiled, {
     }
     if (id === "../utils/helpers") return helpers;
     if (id === "./remote_path_guard") return { blockAliasedRemoteMutation: () => false };
+    if (id === "./remote_delete_guard") return { firstKeepWithoutBaseline: () => true };
     if (id.includes("sync_log_manager")) {
       return {
         SyncLogManager: {
@@ -150,6 +151,7 @@ function fixture(options = {}) {
     settings: { syncEnabled: true, cloudPreviewEnabled: false, vault: "v" },
     lastSyncMtime: new Map([[nfc, 100]]),
     lastSyncPathDeleted: new Set(),
+    pendingUploadHashes: new Map(),
     app: {
       fileManager: {
         trashFile: async (f) => {
@@ -193,6 +195,8 @@ function fixture(options = {}) {
     },
     fileHashManager: {
       removeFileHash: (p) => removedHashes.push(p),
+      getPathHash: () => "synced",
+      getValidHash: () => "synced",
     },
     recordSyncCompleted: (type, pageIndex) => completedCalls.push({ type, pageIndex }),
     fileSyncTasks: { failed: 0 },
