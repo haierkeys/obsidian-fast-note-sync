@@ -152,14 +152,14 @@ export class SyncState {
    * 待确认的文件重命名队列，等待服务端 FileRenameAck 后再更新 hashManager
    * Pending file rename queue, wait for server FileRenameAck before updating hashManager
    */
-  pendingFileRenames: { oldPath: string; newPath: string; contentHash: string }[] = [];
+  pendingFileRenames: { oldPath: string; newPath: string; contentHash: string; mtime: number; size: number }[] = [];
   /**
    * 待确认的笔记重命名映射，key 为 newPath，等待服务端 NoteRenameAck（按 path 精确匹配）后再更新 hashManager；
    * 老服务端不下发 path 时回退 FIFO（按 Map 插入顺序取首个）
    * Pending note rename map keyed by newPath, update hashManager only after server NoteRenameAck
    * (matched precisely by path); falls back to FIFO (first inserted entry) when legacy server omits path
    */
-  pendingNoteRenames: Map<string, { oldPath: string; newPath: string; contentHash: string }> = new Map();
+  pendingNoteRenames: Map<string, { oldPath: string; newPath: string; contentHash: string; mtime: number; size: number }> = new Map();
   /**
    * 待确认的文件上传 hash 映射，等待服务端 FileUploadAck 后再写入 hashManager
    * Pending upload hash map, update hashManager only after server FileUploadAck

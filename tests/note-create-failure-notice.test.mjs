@@ -220,7 +220,7 @@ for (const path of ['test:colon/note.md', 'notes/test:colon.md', 'notes/valid.md
     lastSyncPathRenamed: new Set(),
     lastSyncPathDeleted: new Set(),
     lastSyncMtime: new Map(),
-    fileHashManager: { setFileHash: noop, removeFileHash: noop },
+    fileHashManager: { setFileHash: noop, removeFileHash: noop, getValidHash: () => null },
     localStorageManager: { getMetadata: () => 0, setMetadata: noop },
     app: {
       fileManager: { trashFile: async () => { throw new Error('trash failed'); } },

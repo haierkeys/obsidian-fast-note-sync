@@ -97,7 +97,7 @@ async function check(kind, operation, mode, rawAlias = "notes/A\u00a0B.md") {
     addIgnoredFile: p => ignored.push(p), removeIgnoredFile() {},
     lastSyncPathDeleted: new Set(), lastSyncPathRenamed: new Set(), lastSyncMtime: new Map(),
     pendingNoteModifies: pending, fileDownloadSessions: new Map(),
-    fileHashManager: { removeFileHash: p => removedHashes.push(p), setFileHash() {} },
+    fileHashManager: { removeFileHash: p => removedHashes.push(p), setFileHash() {}, getValidHash: () => null },
     folderSnapshotManager: { removeFolder() {}, setFolderMtime() {} },
     localStorageManager: {
       getMetadata: () => 0,
