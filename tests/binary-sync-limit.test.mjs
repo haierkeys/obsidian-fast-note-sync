@@ -3,6 +3,7 @@ import fs from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import { loadTsModule } from "./helpers/load_ts.mjs";
 
 const MB = 1024 * 1024;
 const readSource = (name) => fs.readFileSync(new URL(`../src/lib/${name}.ts`, import.meta.url), "utf8");
@@ -16,7 +17,14 @@ function loadModule(source, globals = {}) {
   return exports;
 }
 
-const helpers = loadModule(readSource("utils/helpers"));
+const helpers = loadTsModule("src/lib/utils/helpers.ts", {
+  fallbackEmpty: true,
+  mocks: {
+    "../helpers_obsidian_bypass": {},
+    "../sync/sync_log_manager": {},
+    "../../i18n/lang": {},
+  },
+});
 const { isLargeBinarySyncRisk, describeBinarySyncLimit } = helpers;
 
 test("disabling the limit ignores both the default and a saved zero limit", () => {

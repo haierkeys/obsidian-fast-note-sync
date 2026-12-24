@@ -33,6 +33,7 @@ const helpersRequireStub = (id) => {
     case "../helpers_obsidian_bypass":
       return { nativeFetch: () => undefined, vaultDelete: () => undefined, dump: () => undefined, dumpError: () => undefined, setLogEnabled: () => undefined, logLevel: () => undefined };
     default:
+      if (id.startsWith("./")) return undefined;
       throw new Error(`Unexpected require in helpers: ${id}`);
   }
 };

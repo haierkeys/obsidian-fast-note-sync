@@ -1,93 +1,40 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import vm from "node:vm";
-import ts from "typescript";
+import { createTsLoader } from "./helpers/load_ts.mjs";
 
 // 冒烟测试：移动端 localStorage 被清除后，FileHashManager 应从文件镜像恢复而非全量重建
 // Smoke test: after mobile localStorage eviction, FileHashManager restores from the file mirror
 // instead of rebuilding (and re-notifying) from scratch.
 
-const root = path.resolve(import.meta.dirname, "..");
-
-function transpile(relPath) {
-  const sourcePath = path.join(root, relPath);
-  const source = fs.readFileSync(sourcePath, "utf8");
-  return ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2020,
-      esModuleInterop: true,
-    },
-    fileName: sourcePath,
-  }).outputText;
-}
-
-function loadModule(relPath, requireStub, extraGlobals = {}) {
-  const module = { exports: {} };
-  vm.runInNewContext(transpile(relPath), {
-    require: requireStub,
-    module,
-    exports: module.exports,
-    console,
+const loader = createTsLoader({
+  globals: {
     window: { setTimeout, clearTimeout },
-    setTimeout,
-    clearTimeout,
-    ...extraGlobals,
-  });
-  return module.exports;
-}
-
-// --- 载入 helpers.ts（提供 LocalStateFileMirror / debounce 等） ---
-const helpersRequireStub = (id) => {
-  switch (id) {
-    case "obsidian":
-      return {
-        Notice: class { setMessage() {} hide() {} },
-        normalizePath: (p) => p,
-        TFolder: class {},
-        Platform: { isMobile: false },
-        App: class {},
-      };
-    case "../../i18n/lang":
-      return { $: (key) => key };
-    case "../../main":
-      return {};
-    case "../sync/sync_log_manager":
-      return { SyncLogManager: { getInstance: () => ({ addOrUpdateLog: () => undefined }) } };
-    case "../helpers_obsidian_bypass":
-      return {
-        nativeFetch: () => undefined,
-        vaultDelete: () => undefined,
-        adapterRemove: () => undefined,
-        dump: () => undefined,
-        dumpError: () => undefined,
-        setLogEnabled: () => undefined,
-        logLevel: () => undefined,
-      };
-    default:
-      throw new Error(`Unexpected require in helpers: ${id}`);
-  }
-};
-const helpers = loadModule("src/lib/utils/helpers.ts", helpersRequireStub, {
-  activeDocument: undefined,
-  crypto: { getRandomValues: (a) => a },
+    activeDocument: undefined,
+    crypto: { getRandomValues: (a) => a },
+  },
+  mocks: {
+    obsidian: {
+      Notice: class { setMessage() {} hide() {} },
+      normalizePath: (p) => p,
+      TFolder: class {},
+      Platform: { isMobile: false },
+      App: class {},
+    },
+    "../../i18n/lang": { $: (key) => key },
+    "../../main": {},
+    "../sync/sync_log_manager": { SyncLogManager: { getInstance: () => ({ addOrUpdateLog: () => undefined }) } },
+    "../helpers_obsidian_bypass": {
+      nativeFetch: () => undefined,
+      vaultDelete: () => undefined,
+      adapterRemove: () => undefined,
+      dump: () => undefined,
+      dumpError: () => undefined,
+      setLogEnabled: () => undefined,
+      logLevel: () => undefined,
+    },
+  },
 });
 
-// --- 载入 file_hash_manager.ts ---
-const fhmRequireStub = (id) => {
-  switch (id) {
-    case "../utils/helpers":
-      return helpers;
-    case "../../i18n/lang":
-      return { $: (key) => key };
-    case "../../main":
-      return {};
-    default:
-      throw new Error(`Unexpected require in file_hash_manager: ${id}`);
-  }
-};
-const { FileHashManager } = loadModule("src/lib/storage/file_hash_manager.ts", fhmRequireStub);
+const { FileHashManager } = loader.load("src/lib/storage/file_hash_manager.ts");
 
 // --- 假 plugin：localStorage 用 Map，vault.adapter 用 Map（内存文件系统） ---
 function makeFakePlugin(localStorageMap, fileMap, { onGetFiles } = {}) {

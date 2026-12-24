@@ -73,6 +73,7 @@ const helpers = loadModule('src/lib/utils/helpers.ts', id => {
         logLevel: noop,
       };
     default:
+      if (id.startsWith('./')) return undefined;
       throw new Error(`Unexpected require in helpers: ${id}`);
   }
 }, {
