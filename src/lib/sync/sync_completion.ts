@@ -6,6 +6,7 @@ import {
   checkAndUploadAttachments,
 } from "./operator_file";
 import { getSyncRuntime } from "./sync_runtime";
+import { cleanupConfigUploadSnapshots } from "./operator_config";
 import { $ } from "../../i18n/lang";
 import type FastSync from "../../main";
 
@@ -225,6 +226,9 @@ export function cancelSync(plugin: FastSync): void {
   plugin.syncState.pendingConfigPushPageIndex.clear();
   plugin.pendingConfigModifies.clear();
   plugin.localStorageManager.clearPending("pendingConfigModifies");
+  // Sync cancelled: stop waiting for Acks; clear in-flight config upload snapshots (#325).
+  // 取消同步后不再等待 Ack，清掉配置上传在途发送快照（#325）。
+  cleanupConfigUploadSnapshots(plugin);
   plugin.pendingNoteModifies.clear();
   plugin.localStorageManager.clearPending("pendingNoteModifies");
   plugin.pendingUploadHashes.clear();

@@ -3,6 +3,7 @@ import { dump } from "../utils/helpers";
 import { enSendDTOToProtobuf, deReceivePacket } from "../../pb/protobuf_mapper";
 import { receiveOperators } from "./operator";
 import { getSyncRuntime } from "./sync_runtime";
+import { cleanupConfigUploadSnapshots } from "./operator_config";
 import { SyncLogManager } from "./sync_log_manager";
 import * as WSAction from "./websocket_action";
 import { WebSocketClient } from "./websocket_client";
@@ -131,6 +132,9 @@ export class WebSocketManager {
         // #205: trigger unified disconnect cleanup via SyncRuntime (guards, uploads, probes, batch sessions).
         // #205：断线后统一通过 SyncRuntime 触发各子模块清理（下载守卫、上传队列、空白笔记探测、批发送会话等）。
         getSyncRuntime(this.plugin).onDisconnect();
+        // #325: no Ack can arrive after the drop; drop in-flight config upload snapshots.
+        // #325：断线后在途配置上传不会再有 Ack，清掉配置发送快照队列。
+        cleanupConfigUploadSnapshots(this.plugin);
         this.plugin.concurrencyLimiter.clear();
       },
       onMessage: (_client, action, data) => {

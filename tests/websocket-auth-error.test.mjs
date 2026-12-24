@@ -52,6 +52,7 @@ const { formatAuthorizationError } = loadTsModule("src/lib/sync/websocket_manage
     "./conflict_manager": { safeWriteConflictBackups: noop, markConflictPath: noop },
     "./sync_runtime": { getSyncRuntime: () => ({ onDisconnect: noop }) },
     "./operator_note": {},
+    "./operator_config": { cleanupConfigUploadSnapshots: noop },
     "./sync_log_manager": { SyncLogManager: { getInstance: () => ({ logReceivedMessage: noop, logSentMessage: noop }) } },
     "./websocket_action": {},
     "./websocket_client": { WebSocketClient: class {} },
