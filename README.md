@@ -65,12 +65,6 @@ For users in Mainland China, it is recommended to use the Tencent `cnb.cool` mir
     - Provides sync log functionality, making it easy to view detailed information for each synchronization.
 - **Cloud Backup**: Provides cloud backup functionality to protect your note data from being lost.
 
-### Recovery of remotely deleted files
-
-Server-requested deletions and existing targets displaced by a remote rename for notes, attachments, and empty folders use Obsidian's `fileManager.trashFile()`, following Obsidian's **Deleted files** preference (system trash, vault `.trash`, or permanent deletion). If removing or moving an item to trash fails, the operation reports an error and does not fall back to forced deletion.
-
-Configuration file deletions (e.g., under `.obsidian`) are removed directly without going to trash. The vault's `.trash` directory is excluded from synchronization, including whitelist rules. This does not change temporary-chunk cleanup or the optional cloud-preview feature that removes local attachments after upload.
-
 ## 🗺️ Roadmap
 
 We are continuously improving, and the following are future development plans:
