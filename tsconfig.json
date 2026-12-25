@@ -12,6 +12,7 @@
     "module": "ESNext",
     "moduleResolution": "node",
     "noImplicitAny": true,
+    "strictBindCallApply": true,
     "strictNullChecks": true,
     "target": "ES6"
   },
