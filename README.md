@@ -104,3 +104,7 @@ We are continuously improving, and the following are future development plans:
 For backend service settings, please refer to:
 - <a href="https://github.com/haierkeys/fast-note-sync-service">Fast Note Sync Service</a>
 - <a href="https://cnb.cool/haierkeys/fast-note-sync-service">Fast Note Sync Service (cnb.cool Mirror)</a>
+
+## 🤝 Contributing
+
+Contributions are welcome! Before submitting a Pull Request, please read the [Contributing & PR Guidelines](CONTRIBUTING.md).

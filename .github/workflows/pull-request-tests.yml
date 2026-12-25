@@ -19,4 +19,8 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm run check
+      - run: pnpm run lint
+      - run: pnpm run lint:css
       - run: pnpm run test
+      - run: pnpm run build
