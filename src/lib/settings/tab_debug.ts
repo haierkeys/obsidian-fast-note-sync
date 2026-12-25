@@ -1,4 +1,4 @@
-import { Platform, Setting, requestUrl } from "obsidian";
+import { Platform, requestUrl, type SettingDefinitionRender } from "obsidian";
 import { unzipSync } from "fflate";
 import { getPluginDir, showSyncNotice, dump, dumpError } from "../utils/helpers";
 import { resetSettingSyncTime, rebuildAllHashes, clearAllHashes } from "../sync/operator";
@@ -7,9 +7,9 @@ import { ConfirmModal } from "../../views/confirm-modal";
 import type { AppWithInternal } from "../utils/types";
 import { copySyncDiagnostics } from "../utils/sync_diagnostics";
 import { $ } from "../../i18n/lang";
-import { DEFAULT_SETTINGS } from "./setting_schema";
+import { DEFAULT_SETTINGS, type TabId } from "./setting_schema";
 import { InputModal } from "./setting_modals";
-import { buildDebugInfo, type SettingTabRenderContext } from "./setting_helpers";
+import { buildDebugInfo, createSettingDef, renderDefinitionsLegacy, type SettingTabRenderContext } from "./setting_helpers";
 
 /**
  * Downloads, unzips, and overwrites the plugin with a specific version, then safely hot-reloads it.
@@ -27,15 +27,15 @@ async function startVersionInstall(ctx: SettingTabRenderContext, inputVersion: s
     return;
   }
 
-  // 1. Strip possible 'v' or 'V' prefix
-  // 1. 剥离可能存在的 'v' 或 'V' 前缀
+  // 1. Strip possible 'v' or 'V' prefix.
+  // 1. 剥离可能存在的 'v' 或 'V' 前缀。
   if (latest.startsWith("v") || latest.startsWith("V")) {
     latest = latest.substring(1);
   }
   dump("[fast-note-sync] sanitized version input:", latest);
 
-  // 2. Strict regex validation for x.x.x format
-  // 2. 严格的 x.x.x 格式正则表达式校验
+  // 2. Strict regex validation for x.x.x format.
+  // 2. 严格的 x.x.x 格式正则表达式校验。
   const versionRegex = /^\d+\.\d+\.\d+$/;
   if (!versionRegex.test(latest)) {
     showSyncNotice($("setting.debug.version_install_invalid") || "版本号格式错误，必须为 x.x.x 格式（例如: 2.0.12）");
@@ -77,8 +77,8 @@ async function startVersionInstall(ctx: SettingTabRenderContext, inputVersion: s
           dump(`[fast-note-sync] preparing download. Source: ${source}, Tag: ${tag}, Zip: ${zipFileName}, Dir: ${pluginDir}, URL: ${url}`);
           showSyncNotice($("ui.version.downloading_file", { file: zipFileName }) || `正在下载 ${zipFileName}...`);
 
-          // 3. Download zip with requestUrl to bypass CORS and improve reliability
-          // 3. 跨域下载 Zip 包
+          // 3. Download zip with requestUrl to bypass CORS and improve reliability.
+          // 3. 跨域下载 Zip 包。
           dump("[fast-note-sync] initiating requestUrl request to:", url);
           const response = await requestUrl({
             url: url,
@@ -98,8 +98,8 @@ async function startVersionInstall(ctx: SettingTabRenderContext, inputVersion: s
           const unzipped: Record<string, Uint8Array> = unzipSync(new Uint8Array(arrayBuffer));
           dump("[fast-note-sync] unzip completed. Total items in zip:", Object.keys(unzipped).length);
 
-          // 4. Automatically detect root prefix in zip by locating manifest.json
-          // 4. 自动检测根目录前缀（寻找 manifest.json 所在位置）
+          // 4. Automatically detect root prefix in zip by locating manifest.json.
+          // 4. 自动检测根目录前缀（寻找 manifest.json 所在位置）。
           let rootPrefix = "";
           const fileNames = Object.keys(unzipped);
           const manifestFile = fileNames.find((f) => f.endsWith("manifest.json"));
@@ -111,8 +111,8 @@ async function startVersionInstall(ctx: SettingTabRenderContext, inputVersion: s
           const files = Object.entries(unzipped).filter(([name]) => !name.endsWith("/") && name.startsWith(rootPrefix));
           dump("[fast-note-sync] total files filtered to extract:", files.length);
 
-          // 5. Extract and overwrite files recursively
-          // 5. 递归解压并覆盖写入
+          // 5. Extract and overwrite files recursively.
+          // 5. 递归解压并覆盖写入。
           let count = 0;
           for (const [realFilename, content] of files) {
             const relativeFilename = realFilename.substring(rootPrefix.length);
@@ -121,8 +121,8 @@ async function startVersionInstall(ctx: SettingTabRenderContext, inputVersion: s
             const path = `${pluginDir}/${relativeFilename}`;
             dump(`[fast-note-sync] extracting file [${++count}/${files.length}]: ${relativeFilename} -> ${path}`);
 
-            // Ensure parent directory exists
-            // 确保父目录存在
+            // Ensure parent directory exists.
+            // 确保父目录存在。
             const pathParts = relativeFilename.split("/");
             if (pathParts.length > 1) {
               let currentPath = pluginDir;
@@ -140,8 +140,8 @@ async function startVersionInstall(ctx: SettingTabRenderContext, inputVersion: s
           }
           dump("[fast-note-sync] all files successfully extracted and written to filesystem.");
 
-          // 6. Hot reload plugin
-          // 6. 热重载插件
+          // 6. Hot reload plugin.
+          // 6. 热重载插件。
           showSyncNotice($("setting.debug.version_installing_notice") || "正在安装指定版本插件...");
           dump("[fast-note-sync] initiating plugin hot reload...");
 
@@ -190,80 +190,77 @@ async function startVersionInstall(ctx: SettingTabRenderContext, inputVersion: s
  * @param isHomePage Whether rendering on the General tab instead of the Debug tab / 是否渲染在通用选项卡而非调试选项卡
  */
 export function renderDebugTools(ctx: SettingTabRenderContext, set: HTMLElement, isHomePage: boolean = false): void {
-  const debugItem = set.createDiv("setting-item")
-  const info = debugItem.createDiv("setting-item-info")
-  const desc = info.createDiv("setting-item-description")
+  const cardEl = set.createDiv("fns-debug-tools-card");
+  const debugDiv = cardEl.createDiv("fast-note-sync-settings-debug");
 
-  const debugDiv = desc.createDiv("fast-note-sync-settings-debug")
-
-  const debugButton = debugDiv.createEl("button")
-  debugButton.setText($("setting.support.debug_copy"))
+  const debugButton = debugDiv.createEl("button");
+  debugButton.setText($("setting.support.debug_copy"));
   debugButton.onclick = async () => {
     try {
-      await navigator.clipboard.writeText(buildDebugInfo(ctx.app, ctx.plugin))
-      showSyncNotice($("setting.support.debug_desc"))
+      await navigator.clipboard.writeText(buildDebugInfo(ctx.app, ctx.plugin));
+      showSyncNotice($("setting.support.debug_desc"));
     } catch (e) {
-      console.error("[fast-note-sync] copy debug info failed:", e)
+      console.error("[fast-note-sync] copy debug info failed:", e);
       // TODO(i18n): replace with localized key, e.g. $("setting.support.debug_copy_failed")
       // 待办（i18n）：替换为本地化键值，例如 $("setting.support.debug_copy_failed")
-      showSyncNotice("Failed to copy debug info.")
+      showSyncNotice("Failed to copy debug info.");
     }
-  }
+  };
 
-  const diagButton = debugDiv.createEl("button")
-  diagButton.setText($("setting.support.copy_diagnostics"))
-  diagButton.setAttribute("title", $("setting.support.copy_diagnostics_desc"))
+  const diagButton = debugDiv.createEl("button");
+  diagButton.setText($("setting.support.copy_diagnostics"));
+  diagButton.setAttribute("title", $("setting.support.copy_diagnostics_desc"));
   diagButton.onclick = async () => {
-    const ok = await copySyncDiagnostics(ctx.plugin)
-    showSyncNotice(ok ? $("ui.history.copied") : $("setting.support.copy_diagnostics_failed"))
-  }
+    const ok = await copySyncDiagnostics(ctx.plugin);
+    showSyncNotice(ok ? $("ui.history.copied") : $("setting.support.copy_diagnostics_failed"));
+  };
 
   if (isHomePage) {
-    const issueButton = debugDiv.createEl("button")
-    issueButton.setText($("setting.support.issue"))
+    const issueButton = debugDiv.createEl("button");
+    issueButton.setText($("setting.support.issue"));
     issueButton.onclick = async () => {
       try {
-        await navigator.clipboard.writeText(buildDebugInfo(ctx.app, ctx.plugin))
-        showSyncNotice($("setting.support.debug_desc"))
+        await navigator.clipboard.writeText(buildDebugInfo(ctx.app, ctx.plugin));
+        showSyncNotice($("setting.support.debug_desc"));
       } catch (e) {
-        console.error("[fast-note-sync] copy debug info failed:", e)
+        console.error("[fast-note-sync] copy debug info failed:", e);
         // TODO(i18n): replace with localized key, e.g. $("setting.support.debug_copy_failed")
         // 待办（i18n）：替换为本地化键值，例如 $("setting.support.debug_copy_failed")
-        showSyncNotice("Failed to copy debug info.")
+        showSyncNotice("Failed to copy debug info.");
       }
       new ConfirmModal(
         ctx.app,
         $("ui.title.notice"),
         $("setting.support.issue_notice"),
         () => {
-          window.open("https://github.com/haierkeys/obsidian-fast-note-sync/issues", "_blank")
+          window.open("https://github.com/haierkeys/obsidian-fast-note-sync/issues", "_blank");
         },
         $("ui.button.goto_feedback"),
         $("ui.button.cancel"),
         false,
-      ).open()
-    }
+      ).open();
+    };
 
-    const featureButton = debugDiv.createEl("button")
-    featureButton.setText($("setting.support.feature"))
+    const featureButton = debugDiv.createEl("button");
+    featureButton.setText($("setting.support.feature"));
     featureButton.onclick = () => {
-      window.open("https://github.com/haierkeys/obsidian-fast-note-sync/issues", "_blank")
-    }
+      window.open("https://github.com/haierkeys/obsidian-fast-note-sync/issues", "_blank");
+    };
 
-    const telegramButton = debugDiv.createEl("button")
-    telegramButton.setText($("setting.support.telegram"))
+    const telegramButton = debugDiv.createEl("button");
+    telegramButton.setText($("setting.support.telegram"));
     telegramButton.onclick = () => {
-      window.open("https://t.me/obsidian_users", "_blank")
-    }
+      window.open("https://t.me/obsidian_users", "_blank");
+    };
 
-    const logViewButton = debugDiv.createEl("button")
-    logViewButton.setText($("ui.log.view_log"))
+    const logViewButton = debugDiv.createEl("button");
+    logViewButton.setText($("ui.log.view_log"));
     logViewButton.onclick = () => {
-      void ctx.plugin.activateLogView()
-    }
+      void ctx.plugin.activateLogView();
+    };
   } else {
-    const clearCacheButton = debugDiv.createEl("button")
-    clearCacheButton.setText($("ui.menu.clear_cache"))
+    const clearCacheButton = debugDiv.createEl("button");
+    clearCacheButton.setText($("ui.menu.clear_cache"));
     clearCacheButton.onclick = () => {
       new ConfirmModal(
         ctx.app,
@@ -271,35 +268,35 @@ export function renderDebugTools(ctx: SettingTabRenderContext, set: HTMLElement,
         $("setting.debug.clear_cache_confirm"),
         () => {
           void (async () => {
-            await resetSettingSyncTime(ctx.plugin, true)
-            await clearAllHashes(ctx.plugin)
-            showSyncNotice($("setting.debug.clear_cache_success"))
-          })()
+            await resetSettingSyncTime(ctx.plugin, true);
+            await clearAllHashes(ctx.plugin);
+            showSyncNotice($("setting.debug.clear_cache_success"));
+          })();
         },
         $("ui.button.confirm"),
         $("ui.button.cancel"),
         false,
-      ).open()
-    }
+      ).open();
+    };
 
-    const clearHashButton = debugDiv.createEl("button")
-    clearHashButton.setText($("ui.menu.rebuild_hash"))
+    const clearHashButton = debugDiv.createEl("button");
+    clearHashButton.setText($("ui.menu.rebuild_hash"));
     clearHashButton.onclick = () => {
       new ConfirmModal(
         ctx.app,
         $("ui.title.notice"),
         $("setting.debug.clear_hash_desc"),
         () => {
-          void rebuildAllHashes(ctx.plugin)
+          void rebuildAllHashes(ctx.plugin);
         },
         $("ui.button.confirm"),
         $("ui.button.cancel"),
         false,
-      ).open()
-    }
+      ).open();
+    };
 
-    const installButton = debugDiv.createEl("button")
-    installButton.setText($("setting.debug.version_install_title") || "指定版本安装")
+    const installButton = debugDiv.createEl("button");
+    installButton.setText($("setting.debug.version_install_title") || "指定版本安装");
     installButton.onclick = () => {
       new InputModal(
         ctx.app,
@@ -307,14 +304,14 @@ export function renderDebugTools(ctx: SettingTabRenderContext, set: HTMLElement,
         $("setting.debug.version_install_desc") || "直接绕开远端服务下载并覆盖安装指定版本的插件。",
         $("setting.debug.version_install_example"),
         (val) => {
-          void startVersionInstall(ctx, val, installButton)
+          void startVersionInstall(ctx, val, installButton);
         }
-      ).open()
-    }
+      ).open();
+    };
 
-    const resetAllButton = debugDiv.createEl("button")
-    resetAllButton.addClass("mod-cta", "fns-white-text")
-    resetAllButton.setText($("setting.debug.reset_all"))
+    const resetAllButton = debugDiv.createEl("button");
+    resetAllButton.addClass("mod-cta", "fns-white-text");
+    resetAllButton.setText($("setting.debug.reset_all"));
     resetAllButton.onclick = () => {
       new ConfirmModal(
         ctx.app,
@@ -322,192 +319,275 @@ export function renderDebugTools(ctx: SettingTabRenderContext, set: HTMLElement,
         $("setting.debug.reset_all_desc"),
         () => {
           void (async () => {
-            // Trigger remote config clear first
-            // 先运行远端配置清理逻辑
+            // Trigger remote config clear first.
+            // 先运行远端配置清理逻辑。
             if (ctx.plugin.settings.configSyncEnabled) {
-              ctx.plugin.isWaitClearSync = true
+              ctx.plugin.isWaitClearSync = true;
             }
             void ctx.plugin.websocket.SendMessage("SettingClear", {
               vault: ctx.plugin.settings.vault,
-            }).catch(e => dumpError(e))
+            }).catch((e) => dumpError(e));
 
-            // Back up core remote connection settings
-            // 备份需要保留的远端核心配置
+            // Back up core remote connection settings.
+            // 备份需要保留的远端核心配置。
             const backup = {
               api: ctx.plugin.settings.api,
               apiToken: ctx.plugin.settings.apiToken,
               vault: ctx.plugin.settings.vault,
               debugRemoteUrls: ctx.plugin.settings.debugRemoteUrls,
               networkLibrary: ctx.plugin.settings.networkLibrary,
-            }
-            // Back up clientName metadata
-            // 备份客户端名称（元数据）
-            const clientNameBackup = ctx.plugin.localStorageManager.getMetadata("clientName")
+            };
+            // Back up clientName metadata.
+            // 备份客户端名称（元数据）。
+            const clientNameBackup = ctx.plugin.localStorageManager.getMetadata("clientName");
 
-            // Reset settings to defaults
-            // 重置 settings 为默认值
-            ctx.plugin.settings = Object.assign({}, DEFAULT_SETTINGS)
+            // Reset settings to defaults.
+            // 重置 settings 为默认值。
+            ctx.plugin.settings = Object.assign({}, DEFAULT_SETTINGS);
 
-            // Restore backed up remote settings
-            // 恢复备份的远端设置
-            ctx.plugin.settings.api = backup.api
-            ctx.plugin.settings.apiToken = backup.apiToken
-            ctx.plugin.settings.vault = backup.vault
-            ctx.plugin.settings.debugRemoteUrls = backup.debugRemoteUrls
-            ctx.plugin.settings.networkLibrary = backup.networkLibrary
+            // Restore backed up remote settings.
+            // 恢复备份的远端设置。
+            ctx.plugin.settings.api = backup.api;
+            ctx.plugin.settings.apiToken = backup.apiToken;
+            ctx.plugin.settings.vault = backup.vault;
+            ctx.plugin.settings.debugRemoteUrls = backup.debugRemoteUrls;
+            ctx.plugin.settings.networkLibrary = backup.networkLibrary;
 
-            // Reinitialize dynamic default values that depend on vault paths
-            // 重新初始化某些依赖库路径的动态默认值
+            // Reinitialize dynamic default values that depend on vault paths.
+            // 重新初始化某些依赖库路径的动态默认值。
             const defaultExcludes = [
               `${getPluginDir(ctx.plugin)}/data.json`,
               `${getPluginDir(ctx.plugin)}/configHashMap.json`,
               `${getPluginDir(ctx.plugin)}/fileHashMap.json`,
               `${getPluginDir(ctx.plugin)}/folderSnapshot.json`,
               `${ctx.app.vault.configDir}/community-plugins.json`,
-            ]
-            ctx.plugin.settings.syncExcludeFolders = JSON.stringify(defaultExcludes.map((pattern) => ({ pattern, caseSensitive: false })))
+            ];
+            ctx.plugin.settings.syncExcludeFolders = JSON.stringify(defaultExcludes.map((pattern) => ({ pattern, caseSensitive: false })));
 
-            // Preserve clientName metadata
-            // 确保客户端名称不被重置
+            // Preserve clientName metadata.
+            // 确保客户端名称不被重置。
             if (clientNameBackup) {
-              ctx.plugin.localStorageManager.setMetadata("clientName", clientNameBackup)
+              ctx.plugin.localStorageManager.setMetadata("clientName", clientNameBackup);
             }
 
-            // Clear sync timestamps and rebuild hash tables
-            // 深度清理：同步时间记录 + 哈希表
-            await resetSettingSyncTime(ctx.plugin)
-            await rebuildAllHashes(ctx.plugin)
+            // Clear sync timestamps and rebuild hash tables.
+            // 深度清理：同步时间记录 + 哈希表。
+            await resetSettingSyncTime(ctx.plugin);
+            await rebuildAllHashes(ctx.plugin);
 
-            // Save settings and reload services
-            // 保存设置
-            await ctx.plugin.saveAndReloadServices()
+            // Save settings and reload services.
+            // 保存设置。
+            await ctx.plugin.saveAndReloadServices();
 
-            showSyncNotice($("setting.debug.reset_all_success"))
+            showSyncNotice($("setting.debug.reset_all_success"));
 
-            // Refresh settings page to show changes
-            // 重新渲染设置页面以展示变化
-            ctx.refresh()
+            // Refresh settings page to show changes.
+            // 重新渲染设置页面以展示变化。
+            ctx.refresh();
           })();
         },
         $("ui.button.confirm"),
         $("ui.button.cancel"),
         false,
-      ).open()
-    }
+      ).open();
+    };
   }
 
   if (Platform.isDesktopApp) {
-    const info = debugDiv.createDiv()
-    info.setText($("setting.support.console_tip"))
+    const consoleTipRow = cardEl.createDiv("fns-debug-console-tip");
 
-    const keys = debugDiv.createDiv()
-    keys.addClass("custom-shortcuts")
+    const infoEl = consoleTipRow.createDiv("fns-debug-console-tip-text");
+    infoEl.setText($("setting.support.console_tip"));
+
+    const keys = consoleTipRow.createDiv("custom-shortcuts fns-debug-console-shortcuts");
     if (Platform.isMacOS === true) {
-      keys.createEl("kbd", { text: $("setting.support.console_mac") })
+      keys.createEl("kbd", { text: $("setting.support.console_mac") });
     } else {
-      keys.createEl("kbd", { text: $("setting.support.console_win") })
+      keys.createEl("kbd", { text: $("setting.support.console_win") });
     }
   }
 }
 
 /**
- * Renders the Debug settings tab.
- * 渲染“调试”设置选项卡。
+ * Builds the declarative setting definition wrapping the shared debug action buttons.
+ * 构建封装共享调试工具按钮组的声明式设置项定义，并将所有按钮文案汇总至搜索描述中。
+ * @param ctx Shared settings tab render context / 共享的设置选项卡渲染上下文
+ * @param tabId Owning tab identifier ("GENERAL" or "DEBUG") / 所属选项卡标识（"GENERAL" 或 "DEBUG"）
+ * @param isHomePage Whether rendered on the General tab / 是否渲染在通用选项卡
+ * @returns Declarative setting definition for the debug tool bar / 调试工具栏的声明式设置项
+ */
+export function getDebugToolsSettingDef(
+  ctx: SettingTabRenderContext,
+  tabId: TabId,
+  isHomePage: boolean,
+): SettingDefinitionRender {
+  const toolLabels = isHomePage
+    ? [
+        $("setting.support.debug_copy"),
+        $("setting.support.copy_diagnostics"),
+        $("setting.support.issue"),
+        $("setting.support.feature"),
+        $("setting.support.telegram"),
+        $("ui.log.view_log"),
+      ]
+    : [
+        $("setting.support.debug_copy"),
+        $("setting.support.copy_diagnostics"),
+        $("ui.menu.clear_cache"),
+        $("ui.menu.rebuild_hash"),
+        $("setting.debug.version_install_title") || "指定版本安装",
+        $("setting.debug.reset_all"),
+      ];
+
+  return createSettingDef(ctx, tabId, {
+    id: isHomePage ? "general-debug-tools" : "debug-tools",
+    name: isHomePage ? $("setting.support.debug_copy") : $("ui.menu.clear_cache"),
+    searchDesc: toolLabels.filter(Boolean).join(" / "),
+    customBlock: true,
+    configure: (setting) => {
+      renderDebugTools(ctx, setting.settingEl, isHomePage);
+    },
+  });
+}
+
+/**
+ * Builds declarative setting definitions for the Debug tab.
+ * 构建“调试”选项卡的声明式设置项定义。
+ * @param ctx Shared settings tab render context / 共享的设置选项卡渲染上下文
+ * @returns Declarative setting definitions for the Debug tab / 调试选项卡的声明式设置项数组
+ */
+export function getDebugSettingDefinitions(ctx: SettingTabRenderContext): SettingDefinitionRender[] {
+  return [
+    createSettingDef(ctx, "DEBUG", {
+      id: "debug-log-enabled",
+      name: $("setting.support.log"),
+      rawDesc: $("setting.support.log_desc"),
+      configure: (setting) => {
+        setting.addDropdown((dropdown) =>
+          dropdown
+            .addOption("off", $("setting.support.log_off"))
+            .addOption("console", $("setting.support.log_console"))
+            .addOption("internal", $("setting.support.log_internal"))
+            .setValue(ctx.plugin.settings.logEnabled || "off")
+            .onChange(async (value: "off" | "console" | "internal") => {
+              ctx.plugin.settings.logEnabled = value;
+              await ctx.plugin.saveAndReloadServices();
+              // Re-render to update button visibility.
+              // 更新查看日志按钮显示状态。
+              ctx.refreshState();
+            }),
+        );
+      },
+    }),
+    createSettingDef(ctx, "DEBUG", {
+      id: "debug-log-view",
+      name: $("setting.support.log_view"),
+      visible: () => ctx.plugin.settings.logEnabled === "internal",
+      configure: (setting) => {
+        setting.addButton((btn) =>
+          btn.setButtonText($("setting.support.log_view")).onClick(() => {
+            new DebugLogModal(ctx.app).open();
+          }),
+        );
+      },
+    }),
+    createSettingDef(ctx, "DEBUG", {
+      id: "debug-network-library",
+      name: $("setting.debug.network_library"),
+      rawDesc: $("setting.debug.network_library_desc"),
+      configure: (setting) => {
+        setting.addDropdown((dropdown) =>
+          dropdown
+            .addOption("fetch", "Fetch")
+            .addOption("requestUrl", "Request URL")
+            .setValue(ctx.plugin.settings.networkLibrary)
+            .onChange(async (value: "fetch" | "requestUrl") => {
+              ctx.plugin.settings.networkLibrary = value;
+              await ctx.plugin.saveAndReloadServices();
+            }),
+        );
+      },
+    }),
+    createSettingDef(ctx, "DEBUG", {
+      id: "debug-remote-urls",
+      name: $("setting.support.debug_url"),
+      rawDesc: $("setting.support.debug_url_desc"),
+      configure: (setting) => {
+        setting.addTextArea((text) =>
+          text
+            .setPlaceholder("http://192.168.1.100:8080\nhttp://debug.example.com")
+            .setValue(ctx.plugin.settings.debugRemoteUrls)
+            .onChange(async (value) => {
+              ctx.plugin.settings.debugRemoteUrls = value;
+              await ctx.plugin.saveAndReloadServices();
+            }),
+        );
+      },
+    }),
+    createSettingDef(ctx, "DEBUG", {
+      id: "debug-protobuf",
+      name: $("setting.debug.protobuf"),
+      rawDesc: $("setting.debug.protobuf_desc"),
+      configure: (setting) => {
+        setting.setClass("fns-setting-item-checkbox").addToggle((toggle) =>
+          toggle.setValue(ctx.plugin.settings.protobufEnabled !== false).onChange(async (value) => {
+            ctx.plugin.settings.protobufEnabled = value;
+            await ctx.plugin.saveAndReloadServices();
+            // Send updated ClientInfo immediately to sync protocol change to the server.
+            // 立即发送更新后的 ClientInfo 以便向服务端同步协议变更。
+            ctx.plugin.websocket?.sendClientInfo();
+          }),
+        );
+      },
+    }),
+    createSettingDef(ctx, "DEBUG", {
+      id: "debug-clear-remote",
+      name: $("setting.sync.clear_remote"),
+      rawDesc: $("setting.sync.clear_remote_desc"),
+      useMarkdownDesc: false,
+      configure: (setting) => {
+        setting
+          .setDesc($("setting.sync.clear_remote_desc"))
+          .setClass("fns-setting-item-vertical")
+          .addButton((btn) => {
+            const destBtn = btn as unknown as { setDestructive(): void };
+            if (typeof destBtn.setDestructive === "function") {
+              destBtn.setDestructive();
+            } else {
+              const legacyBtn = btn as unknown as { setWarning(): void };
+              legacyBtn.setWarning();
+            }
+            btn.setButtonText($("setting.sync.clear_remote")).onClick(async () => {
+              new ConfirmModal(ctx.app, $("setting.sync.clear_remote"), $("setting.sync.clear_remote_confirm"), () => {
+                if (ctx.plugin.settings.configSyncEnabled) {
+                  ctx.plugin.isWaitClearSync = true;
+                }
+                void ctx.plugin.websocket.SendMessage("SettingClear", {
+                  vault: ctx.plugin.settings.vault,
+                });
+
+                btn.setDisabled(true);
+                btn.setIcon("check");
+                window.setTimeout(() => {
+                  btn.setDisabled(false);
+                  btn.setIcon("");
+                  btn.setButtonText($("setting.sync.clear_remote"));
+                }, 5000);
+              }).open();
+            });
+          });
+      },
+    }),
+    getDebugToolsSettingDef(ctx, "DEBUG", false),
+  ];
+}
+
+/**
+ * Renders the Debug settings tab for legacy Obsidian (< 1.13.0) fallback.
+ * 渲染“调试”设置选项卡（用于旧版 Obsidian < 1.13.0 回退）。
  * @param ctx Shared settings tab render context / 共享的设置选项卡渲染上下文
  * @param set Container element to render controls into / 用于渲染控件的容器元素
  */
 export function renderDebugSettings(ctx: SettingTabRenderContext, set: HTMLElement): void {
-  new Setting(set).setName($("setting.support.log")).addDropdown((dropdown) =>
-    dropdown
-      .addOption("off", $("setting.support.log_off"))
-      .addOption("console", $("setting.support.log_console"))
-      .addOption("internal", $("setting.support.log_internal"))
-      .setValue(ctx.plugin.settings.logEnabled || "off")
-      .onChange(async (value: "off" | "console" | "internal") => {
-        ctx.plugin.settings.logEnabled = value
-        await ctx.plugin.saveAndReloadServices()
-        // Re-render to update button visibility
-        // 重新渲染以更新按钮显示状态
-        ctx.refresh()
-      }),
-  )
-  ctx.setDescWithBreaks(set.lastElementChild as HTMLElement, $("setting.support.log_desc"))
-
-  if (ctx.plugin.settings.logEnabled === "internal") {
-    new Setting(set).setName($("setting.support.log_view")).addButton((btn) =>
-      btn.setButtonText($("setting.support.log_view")).onClick(() => {
-        new DebugLogModal(ctx.app).open()
-      }),
-    )
-  }
-
-  new Setting(set).setName($("setting.debug.network_library")).addDropdown((dropdown) =>
-    dropdown
-      .addOption("fetch", "Fetch")
-      .addOption("requestUrl", "Request URL")
-      .setValue(ctx.plugin.settings.networkLibrary)
-      .onChange(async (value: "fetch" | "requestUrl") => {
-        ctx.plugin.settings.networkLibrary = value
-        await ctx.plugin.saveAndReloadServices()
-      }),
-  )
-  ctx.setDescWithBreaks(set.lastElementChild as HTMLElement, $("setting.debug.network_library_desc"))
-
-  new Setting(set).setName($("setting.support.debug_url")).addTextArea((text) =>
-    text
-      .setPlaceholder("http://192.168.1.100:8080\nhttp://debug.example.com")
-      .setValue(ctx.plugin.settings.debugRemoteUrls)
-      .onChange(async (value) => {
-        ctx.plugin.settings.debugRemoteUrls = value
-        await ctx.plugin.saveAndReloadServices()
-      }),
-  )
-  ctx.setDescWithBreaks(set.lastElementChild as HTMLElement, $("setting.support.debug_url_desc"))
-
-  new Setting(set).setName($("setting.debug.protobuf")).setClass("fns-setting-item-checkbox").addToggle((toggle) =>
-    toggle.setValue(ctx.plugin.settings.protobufEnabled !== false).onChange(async (value) => {
-      ctx.plugin.settings.protobufEnabled = value
-      await ctx.plugin.saveAndReloadServices()
-      // Send updated ClientInfo immediately to sync protocol change to the server
-      // 立即发送更新后的 ClientInfo 以便向服务端同步协议变更
-      ctx.plugin.websocket?.sendClientInfo()
-    }),
-  )
-  ctx.setDescWithBreaks(set.lastElementChild as HTMLElement, $("setting.debug.protobuf_desc"))
-
-  new Setting(set)
-    .setName($("setting.sync.clear_remote"))
-    .setDesc($("setting.sync.clear_remote_desc"))
-    .setClass("fns-setting-item-vertical")
-    .addButton((btn) => {
-      const destBtn = btn as unknown as { setDestructive(): void };
-      if (typeof destBtn.setDestructive === "function") {
-        destBtn.setDestructive();
-      } else {
-        const legacyBtn = btn as unknown as { setWarning(): void };
-        legacyBtn.setWarning();
-      }
-      btn
-        .setButtonText($("setting.sync.clear_remote"))
-        .onClick(async () => {
-          new ConfirmModal(ctx.app, $("setting.sync.clear_remote"), $("setting.sync.clear_remote_confirm"), () => {
-            if (ctx.plugin.settings.configSyncEnabled) {
-              ctx.plugin.isWaitClearSync = true
-            }
-            void ctx.plugin.websocket.SendMessage("SettingClear", {
-              vault: ctx.plugin.settings.vault,
-            })
-
-            btn.setDisabled(true)
-            btn.setIcon("check")
-            window.setTimeout(() => {
-              btn.setDisabled(false)
-              btn.setIcon("")
-              btn.setButtonText($("setting.sync.clear_remote"))
-            }, 5000)
-          }).open()
-        })
-    })
-
-  renderDebugTools(ctx, set, false)
+  renderDefinitionsLegacy(getDebugSettingDefinitions(ctx), ctx, set);
 }

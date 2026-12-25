@@ -264,27 +264,35 @@
   touch-action: pan-y; /* 允许垂直滚动，由 JS 处理水平滑动 1 */
 }
 
-/* 手机端及平板端强制设置项垂直排列，但排除开关按钮（保持在右侧） */
-/* Force vertical layout on mobile/tablet, excluding toggles (keep them on the right) */
-.is-mobile .fns-setting-tab-content .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox) {
+/* 手机端及平板端强制设置项垂直排列，但排除开关按钮与自定义全宽块（保持在右侧） */
+/* Force vertical layout on mobile/tablet, excluding toggles and custom blocks (keep them on the right) */
+.is-mobile .fns-setting-tab-content .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block),
+.is-mobile .fns-declarative-tab-group .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block) {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
 }
-.is-mobile .fns-setting-tab-content .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox) .setting-item-info {
+.is-mobile .fns-setting-tab-content .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block) .setting-item-info,
+.is-mobile .fns-declarative-tab-group .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block) .setting-item-info {
   width: 100%;
   margin-bottom: 8px;
 }
-.is-mobile .fns-setting-tab-content .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox) .setting-item-control {
+.is-mobile .fns-setting-tab-content .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block) .setting-item-control,
+.is-mobile .fns-declarative-tab-group .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block) .setting-item-control {
   width: 100%;
   justify-content: flex-start;
   padding: 0;
 }
-.is-mobile .fns-setting-tab-content .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox) .setting-item-control button,
-.is-mobile .fns-setting-tab-content .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox) .setting-item-control input[type=text],
-.is-mobile .fns-setting-tab-content .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox) .setting-item-control input[type=number],
-.is-mobile .fns-setting-tab-content .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox) .setting-item-control textarea,
-.is-mobile .fns-setting-tab-content .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox) .setting-item-control select {
+.is-mobile .fns-setting-tab-content .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block) .setting-item-control button,
+.is-mobile .fns-setting-tab-content .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block) .setting-item-control input[type=text],
+.is-mobile .fns-setting-tab-content .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block) .setting-item-control input[type=number],
+.is-mobile .fns-setting-tab-content .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block) .setting-item-control textarea,
+.is-mobile .fns-setting-tab-content .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block) .setting-item-control select,
+.is-mobile .fns-declarative-tab-group .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block) .setting-item-control button,
+.is-mobile .fns-declarative-tab-group .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block) .setting-item-control input[type=text],
+.is-mobile .fns-declarative-tab-group .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block) .setting-item-control input[type=number],
+.is-mobile .fns-declarative-tab-group .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block) .setting-item-control textarea,
+.is-mobile .fns-declarative-tab-group .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block) .setting-item-control select {
   width: 100%;
 }
 
@@ -369,11 +377,23 @@
   opacity: 0.8;
 }
 
+.fns-debug-tools-card {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 16px;
+  border-radius: 12px;
+  background-color: var(--background-primary-alt);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .fast-note-sync-settings-debug {
-  margin-top: var(--size-4-2);
+  margin: 0;
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-start;
+  align-items: center;
   gap: 8px;
   width: 100%;
 }
@@ -381,13 +401,47 @@
   margin: 0;
   padding: 6px 14px;
   font-size: var(--font-ui-small);
-  color: var(--text-muted);
+  color: var(--text-normal);
   font-weight: 500;
   white-space: nowrap;
-  /* 继承 Obsidian 默认背景/边框/圆角样式，不进行深度自定义 */
+  border-radius: 8px;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 .fast-note-sync-settings-debug button:hover {
   color: var(--text-normal);
+}
+
+.fns-debug-console-tip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--background-modifier-border);
+}
+
+.fns-debug-console-tip-text {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.fns-debug-console-shortcuts {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.fns-debug-console-shortcuts kbd {
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 3px 8px;
+  border-radius: 6px;
+  color: var(--text-normal);
+  background-color: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  box-shadow: 0 1px 0 var(--background-modifier-border);
 }
 
 .fast-note-sync-settings {
@@ -616,10 +670,146 @@
 }
 
 .fns-setting-warning {
-  color: var(--text-warning, #FF8C00);
+  color: var(--text-warning, #ff8c00);
   font-size: 0.85em;
   margin-top: 4px;
   margin-bottom: 8px;
+}
+
+/* Obsidian 1.13+ declarative shell & horizontal tab compatibility styles */
+/* Obsidian 1.13+ 声明式外壳与横向选项卡兼容样式 */
+.vertical-tab-content .setting-group.fns-declarative-shell-header {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+.vertical-tab-content .setting-group.fns-declarative-shell-header > .setting-items {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+.vertical-tab-content .setting-group.fns-declarative-shell-header > .setting-items > .setting-item.fns-setting-custom-block.fns-declarative-shell-row {
+  display: block;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+.vertical-tab-content .setting-group.fns-declarative-shell-header > .setting-items > .setting-item.fns-setting-custom-block.fns-declarative-shell-row > .setting-item-info.fns-hidden,
+.vertical-tab-content .setting-group.fns-declarative-shell-header > .setting-items > .setting-item.fns-setting-custom-block.fns-declarative-shell-row > .setting-item-control.fns-hidden {
+  display: none;
+}
+
+.fns-declarative-shell-container {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+.vertical-tab-content .setting-group.fns-declarative-tab-group {
+  margin-top: 0;
+  margin-inline: 0;
+  padding-inline: 0;
+  touch-action: pan-y;
+}
+
+.vertical-tab-content .setting-group.fns-declarative-item-group {
+  margin-bottom: 12px;
+}
+.vertical-tab-content .setting-group.fns-declarative-item-group > .setting-items {
+  margin-inline: 0;
+}
+
+.vertical-tab-content .setting-group.fns-declarative-bare-group {
+  margin: 0 0 12px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+.vertical-tab-content .setting-group.fns-declarative-bare-group > .setting-items {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+.vertical-tab-content .setting-group.fns-declarative-bare-group > .setting-items > .setting-item.fns-setting-custom-block {
+  display: block;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+.vertical-tab-content .setting-group.fns-declarative-bare-group > .setting-items > .setting-item.fns-setting-custom-block > .setting-item-info.fns-hidden,
+.vertical-tab-content .setting-group.fns-declarative-bare-group > .setting-items > .setting-item.fns-setting-custom-block > .setting-item-control.fns-hidden {
+  display: none;
+}
+.vertical-tab-content .setting-group.fns-declarative-bare-group > .setting-items > .setting-item.fns-setting-custom-block > .fns-custom-block-body {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+.vertical-tab-content .setting-group.fns-declarative-bare-group > .setting-items > .setting-item.fns-setting-custom-block > .fns-custom-block-body .fns-supporters-list-card {
+  margin-bottom: 0;
+}
+.vertical-tab-content .setting-group.fns-declarative-bare-group > .setting-items > .setting-item.fns-setting-custom-block > .setting-item.fast-note-sync-settings-tag {
+  width: 100%;
+  margin: 16px 0 12px;
+  padding: 0 0 8px;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+.vertical-tab-content .setting-group.fns-declarative-bare-group > .setting-items > .setting-item.fns-setting-custom-block > .setting-item:not(.fast-note-sync-settings-tag, .fast-note-sync-settings-tag-desc) {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.vertical-tab-content .setting-group.fns-declarative-tab-group.fns-tab-inactive {
+  display: none;
+}
+
+.setting-item.fns-search-hidden {
+  display: none;
+}
+
+/* Fallback custom-block reset for legacy display() on Obsidian < 1.13.0 */
+/* 旧版 Obsidian (< 1.13.0) display() 回退模式下的自定义块样式 */
+.fns-setting-tab-content > .setting-item.fns-setting-custom-block {
+  display: block;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+.fns-setting-tab-content > .setting-item.fns-setting-custom-block > .setting-item-info.fns-hidden,
+.fns-setting-tab-content > .setting-item.fns-setting-custom-block > .setting-item-control.fns-hidden {
+  display: none;
+}
+.fns-setting-tab-content > .setting-item.fns-setting-custom-block > .fns-custom-block-body {
+  width: 100%;
+  margin: 0;
+  padding: 0;
 }
 
 /* Conflict resolution modal styles / 冲突解决弹窗样式 */
