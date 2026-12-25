@@ -11,6 +11,9 @@ export default defineConfig([
       "styles.css",
       "dist/**",
       "tests/**",
+      "scripts/**",
+      "esbuild.config.mjs",
+      "update-version.js",
       "src/lib/helpers_obsidian_bypass.js"
     ],
   },
