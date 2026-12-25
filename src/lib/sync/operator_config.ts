@@ -399,6 +399,13 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
  */
 export const receiveConfigUpload = async function (data: ReceivePathMessage, plugin: FastSync) {
     if (plugin.settings.configSyncEnabled == false) return;
+    // Read-only mode: do not answer the server's upload request, so local config never overwrites the server (#275)
+    // 只读模式：不响应服务端的补传请求，避免本地配置覆盖服务端（#275）
+    if (plugin.settings.readonlySyncEnabled) {
+        dump(`Read-only mode: Intercepted config upload request for ${data.path}`)
+        plugin.recordSyncCompleted('setting', data.pageIndex)
+        return
+    }
 
     if (!isPathInConfigSyncDirs(data.path, plugin)) {
         plugin.recordSyncCompleted('setting', data.pageIndex)
