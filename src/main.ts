@@ -981,7 +981,7 @@ export default class FastSync extends Plugin {
     // 诊断日志脱敏上下文：每次脱敏时现取，用户中途改设置也能按新值遮住。
     // 库路径桌面端从 adapter 取；移动端没有 getBasePath，留空跳过。
     setDiagnosticRedactionContext(() => {
-      let vaultPath = "";
+      let vaultPath: string;
       try {
         const adapter = this.app.vault.adapter as unknown as { getBasePath?: () => string };
         vaultPath = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : "";

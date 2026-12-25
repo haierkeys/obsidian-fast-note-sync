@@ -3,6 +3,12 @@ allowBuilds:
   esbuild: true
   protobufjs: true
   sharp: false
-peerDependencyRules:
-  allowedVersions:
-    eslint-plugin-obsidianmd>obsidian: '1'
+minimumReleaseAgeExclude:
+  - '@isaacs/nonrecursive-glob-match@1.1.11'
+  - glob@15.0.12
+  - minimatch@11.0.23
+overrides:
+  'eslint-plugin-import>eslint:peer': '^9 || ^10'
+  'eslint-plugin-react>eslint:peer': '^9 || ^10'
+  '@microsoft/eslint-plugin-sdl>eslint:peer': '^9 || ^10'
+  'protobufjs-cli>glob': '^15.0.12'

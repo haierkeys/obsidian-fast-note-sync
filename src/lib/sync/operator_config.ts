@@ -573,7 +573,8 @@ export const receiveConfigModifyAck = async function (data: { lastTime?: number;
         if (contentHash !== undefined) {
             if (plugin.configHashManager && plugin.configHashManager.isReady()) {
                 const isVirtual = data.path.startsWith(plugin.localStorageManager.syncPathPrefix)
-                let mtime = 0, size = 0
+                let mtime: number
+                let size: number
                 if (isVirtual) {
                     // LocalStorage virtual time
                     // LocalStorage 虚拟时间

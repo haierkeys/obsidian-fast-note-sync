@@ -152,6 +152,10 @@
       &:focus {
         border-color: var(--interactive-accent);
       }
+
+      &.fns-rule-textarea-auto {
+        height: auto;
+      }
     }
 
     .fns-case-toggle {

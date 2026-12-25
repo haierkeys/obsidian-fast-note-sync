@@ -178,13 +178,10 @@ export class ConfigHashManager {
                     if (path.startsWith(this.plugin.localStorageManager.syncPathPrefix)) {
                         const key = this.plugin.localStorageManager.pathToKey(path);
                         if (key) {
-                            let value: string | null = this.plugin.localStorageManager.getItemValue(key);
+                            const value = this.plugin.localStorageManager.getItemValue(key);
                             if (value) {
                                 contentHash = await hashContentAsync(value);
                                 this.hashMap.set(path, { hash: contentHash, mtime: 0, size: 0 });
-                                // Explicitly release reference.
-                                // 显式释放引用。
-                                value = null;
                             }
                         }
                     } else {

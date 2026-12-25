@@ -157,7 +157,7 @@ async function readRange(app: App, path: string, offset: number, length: number)
     throw new Error(`Failed to read file range via fetch: ${response.status}`)
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
-      throw new Error(`Read file range timeout (5s) for: ${path}`)
+      throw new Error(`Read file range timeout (5s) for: ${path}`, { cause: error })
     }
     throw error
   } finally {
@@ -257,11 +257,7 @@ async function computeRollingHash(view: Uint8Array | null): Promise<string> {
       await new Promise((resolve) => window.setTimeout(resolve, 0))
     }
   }
-  const result = String(hash)
-  // Explicitly release the buffer reference for GC.
-  // 显式释放引用。
-  view = null
-  return result
+  return String(hash)
 }
 
 

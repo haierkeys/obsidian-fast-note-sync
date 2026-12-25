@@ -112,14 +112,19 @@ export class RuleEditor {
         const updateHeight = (el: HTMLTextAreaElement, forceExpand: boolean) => {
           if (forceExpand && (el.scrollWidth > el.clientWidth || el.scrollHeight > 32)) {
             el.setAttr("wrap", "soft");
-            // Use setCssProps for dynamic height calculation (theme-compatible)
-            // 使用 setCssProps 动态设置高度（主题兼容）
-            el.setCssProps({ height: "auto" });
-            el.setCssProps({ height: `${el.scrollHeight}px` });
+            // Temporarily apply auto-height class to measure natural scrollHeight before setting dynamic height
+            // 临时应用自适应高度类以测量自然 scrollHeight，再设置动态高度
+            el.removeClass("fns-rule-textarea-base");
+            el.setCssProps({ height: "" });
+            el.addClass("fns-rule-textarea-auto");
+            const targetHeight = el.scrollHeight;
+            el.removeClass("fns-rule-textarea-auto");
+            el.setCssProps({ height: `${targetHeight}px` });
           } else {
             el.setAttr("wrap", "off");
             // Clear inline height to allow CSS class to take effect
             // 清除内联高度，允许类名生效
+            el.removeClass("fns-rule-textarea-auto");
             el.setCssProps({ height: "" });
             el.addClass("fns-rule-textarea-base");
           }

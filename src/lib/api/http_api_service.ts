@@ -460,7 +460,7 @@ export class HttpApiService {
             };
         } catch (e) {
             if (e instanceof Error && e.message.includes('fetch')) {
-                throw new Error($("ui.status.no_connection"));
+                throw new Error($("ui.status.no_connection"), { cause: e });
             }
             throw e;
         }

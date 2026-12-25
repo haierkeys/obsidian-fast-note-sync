@@ -113,7 +113,7 @@ interface SyncSummaryStats {
  * @returns Rendered summary card or null if JSON parsing fails / 渲染后的小结卡片，解析失败时返回 null
  */
 const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
-    let stats: SyncSummaryStats | null = null;
+    let stats: SyncSummaryStats | null;
     try {
         stats = JSON.parse(log.message || '{}') as SyncSummaryStats;
     } catch {

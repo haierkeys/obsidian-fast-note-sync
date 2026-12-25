@@ -95,14 +95,7 @@ export class ShareManageModal extends Modal {
 
         if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
             const emptyState = listContainer.createDiv({ cls: "fns-empty-state fns-offline-state" });
-            emptyState.addClass("fns-text-center", "fns-muted-text");
-            emptyState.setCssProps({
-                display: "flex",
-                flexDirection: "column",
-                justifyContent: "center",
-                alignItems: "center",
-                minHeight: "250px"
-            });
+            emptyState.addClass("fns-text-center", "fns-muted-text", "fns-empty-state-center");
             const emptyIcon = emptyState.createDiv();
             emptyIcon.addClass("fns-margin-b-15", "fns-opacity-6");
             setIcon(emptyIcon, "wifi-off");
@@ -121,14 +114,7 @@ export class ShareManageModal extends Modal {
 
         if (!this.items || this.items.length === 0) {
             const emptyState = listContainer.createDiv({ cls: "fns-empty-state" });
-            emptyState.addClass("fns-text-center", "fns-muted-text");
-            emptyState.setCssProps({
-                display: "flex",
-                flexDirection: "column",
-                justifyContent: "center",
-                alignItems: "center",
-                minHeight: "250px"
-            });
+            emptyState.addClass("fns-text-center", "fns-muted-text", "fns-empty-state-center");
             const emptyIcon = emptyState.createDiv();
             emptyIcon.addClass("fns-margin-b-15", "fns-opacity-6");
             setIcon(emptyIcon, "share-2");
