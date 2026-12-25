@@ -25,6 +25,141 @@ export {
   clearEmptyNoteProbes,
 };
 
+// 笔记上传在途发送记录：每个路径一条 FIFO 队列，保存真正发出时使用的 {hash, mtime, size}。
+// Ack 按到达顺序消费队首，只确认那次发送的内容，避免把旧哈希配到新 stat 上（#325 / #304）。
+// In-flight note upload snapshots: one FIFO queue per path holding the {hash, mtime, size}
+// actually sent. Acks consume the head in arrival order and confirm only that sent content, so
+// an old hash is never paired with a newer file stat (#325 / #304).
+interface NoteUploadSnapshot {
+  hash: string;
+  mtime: number;
+  size: number;
+}
+
+interface NoteUploadGuard {
+  snapshots: Map<string, NoteUploadSnapshot[]>;
+  reuploadTimers: Map<string, number>;
+  epoch: number;
+}
+
+const noteUploadGuards = new WeakMap<FastSync, NoteUploadGuard>();
+const MAX_NOTE_UPLOAD_SNAPSHOTS = 32;
+
+function noteUploadGuardKey(path: string): string {
+  return normalizePath(path);
+}
+
+function noteUploadGuard(plugin: FastSync): NoteUploadGuard {
+  let guard = noteUploadGuards.get(plugin);
+  if (!guard) {
+    guard = { snapshots: new Map<string, NoteUploadSnapshot[]>(), reuploadTimers: new Map<string, number>(), epoch: 0 };
+    noteUploadGuards.set(plugin, guard);
+  }
+  return guard;
+}
+
+function isNoteUploadGuardEpochActive(plugin: FastSync, epoch: number): boolean {
+  return noteUploadGuards.get(plugin)?.epoch === epoch;
+}
+
+function recordNoteUploadSnapshot(plugin: FastSync, path: string, snapshot: NoteUploadSnapshot): void {
+  const guard = noteUploadGuard(plugin);
+  const key = noteUploadGuardKey(path);
+  let queue = guard.snapshots.get(key);
+  if (!queue) {
+    queue = [];
+    guard.snapshots.set(key, queue);
+  }
+  queue.push(snapshot);
+  while (queue.length > MAX_NOTE_UPLOAD_SNAPSHOTS) queue.shift();
+}
+
+function consumeNoteUploadSnapshot(plugin: FastSync, path: string): NoteUploadSnapshot | undefined {
+  const guard = noteUploadGuard(plugin);
+  const key = noteUploadGuardKey(path);
+  const queue = guard.snapshots.get(key);
+  if (!queue || queue.length === 0) return undefined;
+  const snapshot = queue.shift();
+  if (queue.length === 0) guard.snapshots.delete(key);
+  return snapshot;
+}
+
+function clearNoteUploadPathGuard(plugin: FastSync, path: string): void {
+  const guard = noteUploadGuards.get(plugin);
+  if (!guard) return;
+  const key = noteUploadGuardKey(path);
+  guard.snapshots.delete(key);
+  const timer = guard.reuploadTimers.get(key);
+  if (timer !== undefined) {
+    window.clearTimeout(timer);
+    guard.reuploadTimers.delete(key);
+  }
+}
+
+/**
+ * 断线/卸载时清掉所有笔记上传在途快照与补传 timer（监听清理用）。
+ * Clear all in-flight note upload snapshots and re-upload timers (disconnect/unload cleanup).
+ */
+export function cleanupNoteUploadGuards(plugin: FastSync): void {
+  const guard = noteUploadGuards.get(plugin);
+  if (!guard) return;
+  // 代次递增：清理前已开始的异步 Ack 恢复后据此放弃写缓存、种 timer 与补传；
+  // 保留 guard 以保持代次单调递增，WeakMap 项随插件实例释放
+  // Bump the epoch so an Ack suspended before cleanup drops its work on resume;
+  // keep the guard so the epoch stays monotonic, and let the WeakMap entry die with the plugin
+  guard.epoch++;
+  for (const timer of guard.reuploadTimers.values()) window.clearTimeout(timer);
+  guard.reuploadTimers.clear();
+  guard.snapshots.clear();
+}
+
+function setConfirmedNoteHash(plugin: FastSync, path: string, hash: string, mtime: number, size: number): void {
+  plugin.fileHashManager.setFileHash(path, hash, mtime, size);
+}
+
+function advanceNoteBaselineOnly(plugin: FastSync, path: string, hash: string): void {
+  // 运行时防护：旧对象/测试桩没有 setBaselineHash 时回退为写 0,0 使本地缓存必然失效
+  // Runtime guard: an older object or test double without setBaselineHash falls back to
+  // writing 0,0, which keeps the local cache entry invalid.
+  const manager = plugin.fileHashManager as unknown as { setBaselineHash?: (path: string, hash: string) => void };
+  if (typeof manager.setBaselineHash === "function") {
+    manager.setBaselineHash(path, hash);
+  } else {
+    plugin.fileHashManager.setFileHash(path, hash, 0, 0);
+  }
+}
+
+function scheduleNoteReupload(plugin: FastSync, path: string, currentHash: string, epoch: number): void {
+  if (!isNoteUploadGuardEpochActive(plugin, epoch)) return;
+  // 远端刚写入的路径会被标记为 ignored，此时不能把远端内容立刻反传回去
+  // A path the remote is currently writing is marked ignored; never echo its content back
+  if (typeof plugin.isIgnoredFile === "function" && plugin.isIgnoredFile(path)) return;
+  const guard = noteUploadGuard(plugin);
+  const key = noteUploadGuardKey(path);
+  if (guard.reuploadTimers.has(key)) return;
+  // 去重：pending 已是当前内容，或同一内容已在途，都不再重复补传
+  // Dedupe: skip when pending already holds the current hash or the same hash is still in flight
+  const pendingNow = plugin.pendingNoteModifies.get(path) ?? plugin.pendingNoteModifies.get(key);
+  if (pendingNow === currentHash) return;
+  const inFlight = guard.snapshots.get(key);
+  if (inFlight?.some((snapshot) => snapshot.hash === currentHash)) return;
+  const timer = window.setTimeout(() => {
+    const activeGuard = noteUploadGuards.get(plugin);
+    // 代次已变（清理后）或连接已断：旧 timer 不得复活补传
+    // Epoch changed (after cleanup) or connection gone: a stale timer must not revive a re-upload
+    if (!activeGuard || activeGuard.epoch !== epoch) return;
+    if (typeof plugin.websocket?.isConnected === "function" && !plugin.websocket.isConnected()) return;
+    activeGuard.reuploadTimers.delete(key);
+    const file = plugin.app.vault.getFileByPath(normalizePath(path));
+    if (!(file instanceof TFile)) return;
+    if (typeof plugin.isIgnoredFile === "function" && plugin.isIgnoredFile(file.path)) return;
+    // eventEnter = false 绕过 isIgnoredFile 入口拦截（上面已单独确认不是远端写入中的路径）
+    // eventEnter = false bypasses the isIgnoredFile entry check (verified above that no remote write is in progress)
+    void noteModify(file, plugin, false).catch((e) => dumpError(`[FastSync] Failed to re-upload note after ack mismatch: ${path}`, e));
+  }, 0);
+  guard.reuploadTimers.set(key, timer);
+}
+
 
 /**
  * Handle note create or modify events.
@@ -79,10 +214,14 @@ export const noteModify = async function (file: TAbstractFile, plugin: FastSync,
       // #205：空白 + 从未同步 + 非冲突 → 不上传，先探测服务端是否已有该笔记
       if (probeEmptyNoteInsteadOfUpload(plugin, file.path, content, baseHash)) return
 
+      // 发送快照取自构造 data 所用的同一份 file.stat，避免与已读到的 content 不一致
+      // Capture the sent stat from the same read as content, before any await on the limiter
+      const sentMtime = file.stat.mtime
+      const sentSize = file.stat.size
       const data = {
         vault: plugin.settings.vault,
         ctime: getSafeCtime(file.stat),
-        mtime: file.stat.mtime,
+        mtime: sentMtime,
         path: file.path,
         pathHash: hashContent(file.path),
         content: content,
@@ -101,6 +240,7 @@ export const noteModify = async function (file: TAbstractFile, plugin: FastSync,
         plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
       }
       if (!await plugin.concurrencyLimiter.waitForSlot(file.path)) return
+      recordNoteUploadSnapshot(plugin, file.path, { hash: contentHash, mtime: sentMtime, size: sentSize })
       void plugin.websocket.SendMessage("NoteModify", data)
       dump(`Note modify send`, data.path, data.contentHash, data.mtime, data.pathHash)
     } finally {
@@ -136,6 +276,7 @@ export const noteDelete = async function (file: TAbstractFile, plugin: FastSync,
     clearEmptyNoteConfirmedAbsent(plugin, file.path)
     plugin.pendingNoteModifies.delete(file.path)
     plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
+    clearNoteUploadPathGuard(plugin, file.path)
     plugin.addIgnoredFile(file.path)
     try {
       const data = {
@@ -175,6 +316,7 @@ export const noteDeleteByPath = async function (filePath: string, plugin: FastSy
     clearEmptyNoteConfirmedAbsent(plugin, filePath)
     plugin.pendingNoteModifies.delete(filePath)
     plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
+    clearNoteUploadPathGuard(plugin, filePath)
     plugin.addIgnoredFile(filePath)
     try {
       if (!await plugin.concurrencyLimiter.waitForSlot(filePath)) return
@@ -417,6 +559,9 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
         // Server push means path was created/updated; clear any stale deleteAck pending and confirmed-absent mark
         // 服务端推送新内容说明该路径已被创建/更新，清理可能残留的 deleteAck pending 与空笔记缺失标记
         clearEmptyNoteConfirmedAbsent(plugin, normalizedPath)
+        // Server push overrides local content; drop stale upload snapshots/timers for this path
+        // 服务端推送内容覆盖本地，清掉该路径残留的发送快照与补传 timer
+        clearNoteUploadPathGuard(plugin, data.path)
         plugin.pendingNoteDeleteAcks.delete(data.path)
       } finally {
         window.setTimeout(() => {
@@ -511,10 +656,14 @@ export const receiveNoteUpload = async function (data: ReceivePathMessage, plugi
     dump(`Empty note upload: ${data.path}`);
   }
 
+  // 发送快照取自构造 sendData 所用的同一份 file.stat，避免与已读到的 content 不一致
+  // Capture the sent stat from the same read as content, before any await on the limiter
+  const sentMtime = file.stat.mtime
+  const sentSize = file.stat.size
   const sendData = {
     vault: plugin.settings.vault,
     ctime: getSafeCtime(file.stat),
-    mtime: file.stat.mtime,
+    mtime: sentMtime,
     path: file.path,
     pathHash: hashContent(file.path),
     content: content,
@@ -533,6 +682,7 @@ export const receiveNoteUpload = async function (data: ReceivePathMessage, plugi
     plugin.removeIgnoredFile(file.path)
     return
   }
+  recordNoteUploadSnapshot(plugin, file.path, { hash: contentHash, mtime: sentMtime, size: sentSize })
   void plugin.websocket.SendMessage("NoteModify", sendData, undefined, () => {
     plugin.removeIgnoredFile(file.path)
   }, (data as ReceivePathMessage & { context?: string }).context)
@@ -570,14 +720,25 @@ export const receiveNoteSyncMtime = async function (data: ReceiveMtimeMessage, p
           // Record synced mtime
           // 记录 mtime
           plugin.lastSyncMtime.set(data.path, data.mtime)
-          // Server UpdateMtime means content hash matches what client sent; commit pending hash to hashManager
-          // 服务端走 UpdateMtime 说明内容 hash 与客户端发送的一致，提交 pending hash 到 hashManager
-          const pendingHash = plugin.pendingNoteModifies.get(data.path)
+          // Server UpdateMtime means content hash matches what client sent; commit pending hash to hashManager.
+          // UpdateMtime is also a response to NoteModify, so consume its send snapshot to keep the Ack FIFO aligned.
+          // 服务端走 UpdateMtime 说明内容 hash 与客户端发送的一致，提交 pending hash 到 hashManager；
+          // UpdateMtime 也是 NoteModify 的应答之一，按 FIFO 消费对应发送快照，保持队列与 Ack 对齐
+          const snapshot = consumeNoteUploadSnapshot(plugin, data.path)
+          const pendingHash = snapshot?.hash ?? plugin.pendingNoteModifies.get(data.path)
           if (pendingHash !== undefined) {
             const isCurrent = await hashContentAsync(content) === pendingHash
-            plugin.fileHashManager.setFileHash(data.path, pendingHash, isCurrent ? data.mtime : 0, isCurrent ? file.stat.size : 0)
-            plugin.pendingNoteModifies.delete(data.path)
-            plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
+            if (isCurrent) {
+              setConfirmedNoteHash(plugin, data.path, pendingHash, data.mtime, snapshot?.size ?? file.stat.size)
+            } else {
+              // 本地内容已再变：只推进基准并丢弃缓存项，不留下 (0,0) 占位
+              // Local content changed again: advance baseline only and drop the cache entry instead of a (0,0) placeholder
+              advanceNoteBaselineOnly(plugin, data.path, pendingHash)
+            }
+            if (plugin.pendingNoteModifies.get(data.path) === pendingHash) {
+              plugin.pendingNoteModifies.delete(data.path)
+              plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
+            }
           }
           // Update last sync timestamp
           // 更新同步时间
@@ -678,6 +839,9 @@ export const receiveNoteSyncDelete = async function (data: ReceiveMessage, plugi
           plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
           // Update last sync timestamp
           // 更新同步时间
+          // Path is gone; drop stale upload snapshots/timers for it
+          // 路径已删除，清掉其残留的发送快照与补传 timer
+          clearNoteUploadPathGuard(plugin, normalizedPath)
           if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastNoteSyncTime"))) {
             plugin.localStorageManager.setMetadata("lastNoteSyncTime", data.lastTime)
           }
@@ -845,41 +1009,109 @@ export const receiveNoteSyncRename = async function (data: { path: string, oldPa
 }
 
 /**
- * Receive NoteModifyAck, move pending hash to formal hashManager and update lastNoteSyncTime.
- * 收到 NoteModifyAck，将 pending hash 转移到正式 hashManager 并更新 lastNoteSyncTime。
+ * Receive NoteModifyAck: consume the matching send snapshot FIFO, verify current disk content,
+ * then cache safely, advance only the baseline, or schedule a re-upload.
+ * 收到 NoteModifyAck：按 FIFO 取出对应发送快照，校验当前磁盘内容后再决定写缓存、只推进基准或补传。
  * @param data NoteModifyAck payload / NoteModifyAck 消息载荷
  * @param plugin Plugin instance / 插件实例
  */
-export const receiveNoteModifyAck = function (data: { lastTime?: number; path?: string }, plugin: FastSync) {
-  // Server confirmed note write success, move pending hash to formal hashManager
-  // 服务端确认笔记写入成功，将 pending hash 转移到正式 hashManager
-  if (data.path) {
-    const contentHash = plugin.pendingNoteModifies.get(data.path)
-    if (contentHash !== undefined) {
-      // Read local file stats to store alongside the confirmed hash in cache
-      // 尝试获取本地文件信息以存入缓存
-      const file = plugin.app.vault.getFileByPath(normalizePath(data.path))
-      plugin.fileHashManager.setFileHash(data.path, contentHash, file?.stat.mtime || 0, file?.stat.size || 0)
-      plugin.pendingNoteModifies.delete(data.path)
-      plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
-    } else {
-      dump(`NoteModifyAck received for non-pending path: ${data.path}`)
-    }
-  }
+export const receiveNoteModifyAck = async function (data: { lastTime?: number; path?: string }, plugin: FastSync) {
+  // Server confirmed the write: never pair the sent hash with the Ack-time disk stat directly (#325 / #304)
+  // 服务端确认笔记写入成功：不再把发送时哈希直接配到 Ack 时刻的磁盘 stat 上（#325 / #304）
+  const path = data.path
+  const key = path ? noteUploadGuardKey(path) : ""
+  const epoch = noteUploadGuard(plugin).epoch
+  const snapshot = path ? consumeNoteUploadSnapshot(plugin, path) : undefined
+  const pendingHash = path ? plugin.pendingNoteModifies.get(path) : undefined
+  const ackedHash = snapshot?.hash ?? pendingHash
+
+  // Bookkeeping does not depend on disk reads; finish it synchronously before the first await
+  // so it stays aligned with message dispatch order.
+  // 记账不依赖磁盘读取，先在首个 await 之前同步完成，保持与消息分发顺序一致
   if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastNoteSyncTime"))) {
     plugin.localStorageManager.setMetadata("lastNoteSyncTime", data.lastTime)
   }
-  if (data.path) {
-    plugin.concurrencyLimiter.releaseSlot(data.path)
+  if (path) {
+    plugin.concurrencyLimiter.releaseSlot(path)
   }
   // If this Ack corresponds to a server NeedPush-driven upload, look up its owning download page
   // for correct accounting (drives the ack watermark); a miss means a local user-initiated edit
   // triggered it — doesn't belong to any page, falls back to the legacy path (unchanged semantics)
   // 该 Ack 若对应服务端 NeedPush 驱动的上传，查表取回其所属下载页归账（供 ack 水位线推进）；
   // 查不到说明是本地用户自发编辑触发的 Ack，不属于任何页，走旧路径（现状语义不变）
-  const pushPageIndex = data.path ? plugin.syncState.pendingNotePushPageIndex.get(data.path) : undefined;
-  if (data.path) plugin.syncState.pendingNotePushPageIndex.delete(data.path)
+  const pushPageIndex = path ? plugin.syncState.pendingNotePushPageIndex.get(path) : undefined;
+  if (path) plugin.syncState.pendingNotePushPageIndex.delete(path)
   plugin.recordSyncCompleted('note', pushPageIndex)
+
+  if (ackedHash === undefined) {
+    if (path) dump(`NoteModifyAck received for non-pending path: ${path}`)
+    return
+  }
+  if (!path) return
+
+  const file = plugin.app.vault.getFileByPath(normalizePath(path))
+  let currentHash: string | null = null
+  let currentMtime = 0
+  let currentSize = 0
+  let readFailed = false
+  if (file) {
+    // 先抓 stat 快照再读内容：读期间文件再变也不能把新 stat 配旧哈希
+    // Snapshot stat before reading so a write during the await cannot pair a new stat with old content
+    currentMtime = file.stat.mtime
+    currentSize = file.stat.size
+    try {
+      const content = await plugin.app.vault.read(file)
+      currentHash = await hashContentAsync(content)
+    } catch (e) {
+      currentMtime = 0
+      currentSize = 0
+      readFailed = true
+      dumpError(`[FastSync] Failed to read note content while verifying ack: ${path}`, e)
+    }
+  }
+  // 清理（取消/断线/卸载）发生在读取期间：放弃本次 Ack 的后续状态写入、timer 与补传
+  // Cleanup (cancel/disconnect/unload) happened during the read: drop cache/baseline writes,
+  // timers and re-upload instead of rebuilding the guard for a dead lifecycle.
+  if (!isNoteUploadGuardEpochActive(plugin, epoch)) return
+  const guard = noteUploadGuards.get(plugin)
+  const hasLaterInFlight = (guard?.snapshots.get(key)?.length ?? 0) > 0
+  // 重新读取 pending：await 期间同路径可能有新的上传把 pending 改成新哈希
+  // Re-read pending after the await: a newer upload on this path may have replaced it
+  const currentPending = plugin.pendingNoteModifies.get(path)
+
+  if (!file) {
+    // 文件已删：按删除流程只推进基准并清队列/timer；pending 仅当仍是本次确认的哈希才删除
+    // File gone: per delete flow advance baseline only and clear queue/timer; drop pending only if it still holds the acknowledged hash
+    advanceNoteBaselineOnly(plugin, path, ackedHash)
+    clearNoteUploadPathGuard(plugin, path)
+    if (currentPending === ackedHash) {
+      plugin.pendingNoteModifies.delete(path)
+      plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
+    }
+  } else if (readFailed) {
+    // 读失败：只推进同步基准，不写缓存、保留 pending，不静默丢
+    // Read failed: advance baseline only, no cache write, keep pending, never swallow silently
+    advanceNoteBaselineOnly(plugin, path, ackedHash)
+  } else if (currentHash === ackedHash) {
+    // 内容仍等于已发送内容：用冻结的发送 stat 写缓存，安全
+    // Content still equals what was sent: safely cache the hash with the frozen sent stat
+    setConfirmedNoteHash(plugin, path, ackedHash, snapshot ? snapshot.mtime : currentMtime, snapshot ? snapshot.size : currentSize)
+    if (!hasLaterInFlight && currentPending === ackedHash) {
+      plugin.pendingNoteModifies.delete(path)
+      plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
+    }
+  } else {
+    // 内容已变：只推进服务端已确认的基准，不把新内容 stat 绑进缓存，并补传最新内容
+    // Content changed: advance only the confirmed baseline, leave the cache invalid, and re-upload latest
+    advanceNoteBaselineOnly(plugin, path, ackedHash)
+    if (!hasLaterInFlight && currentPending === ackedHash) {
+      plugin.pendingNoteModifies.delete(path)
+      plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
+    }
+    if (currentHash !== null) {
+      scheduleNoteReupload(plugin, path, currentHash, epoch)
+    }
+  }
 }
 
 /**

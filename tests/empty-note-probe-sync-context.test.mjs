@@ -25,7 +25,7 @@ const WSAction = baseLoader.load("src/lib/sync/websocket_action.ts");
 
 // Shared probe-registry state backing the operator_note stubs.
 const pendingProbePaths = new Set();
-const calls = { release: [], clear: [], handled: [], startupSync: 0, startupFullSync: 0 };
+const calls = { release: [], clear: [], noteUploadGuardCleanup: [], handled: [], startupSync: 0, startupFullSync: 0 };
 
 const receiveOperators = new Map([
   ["NoteSyncModify", (payload) => calls.handled.push({ action: "NoteSyncModify", payload })],
@@ -110,7 +110,9 @@ const { WebSocketManager } = createTsLoader({
       }),
     },
     "./conflict_manager": { safeWriteConflictBackups: noop, markConflictPath: noop },
-    "./operator_note": {},
+    "./operator_note": {
+      cleanupNoteUploadGuards: (plugin) => { calls.noteUploadGuardCleanup.push(plugin); },
+    },
     "./sync_log_manager": {
       SyncLogManager: {
         getInstance: () => ({
@@ -160,6 +162,7 @@ function reset() {
   pendingProbePaths.clear();
   calls.release.length = 0;
   calls.clear.length = 0;
+  calls.noteUploadGuardCleanup.length = 0;
   calls.handled.length = 0;
 }
 
@@ -300,6 +303,7 @@ function reset() {
   manager.client.options.onClose(manager.client, 1006, "closed");
 
   assert.deepEqual(calls.clear, [plugin], "onClose clears empty-note probes");
+  assert.deepEqual(calls.noteUploadGuardCleanup, [plugin], "onClose clears in-flight note upload snapshots and timers");
   assert.equal(pendingProbePaths.size, 0);
 }
 
