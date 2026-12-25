@@ -104,3 +104,7 @@
 后端服务设置，请参考：
 - <a href="https://github.com/haierkeys/fast-note-sync-service">Fast Note Sync Service</a>
 - <a href="https://cnb.cool/haierkeys/fast-note-sync-service">Fast Note Sync Service (cnb.cool 镜像库)</a>
+
+## 🤝 参与贡献
+
+欢迎参与贡献！在提交 Pull Request 之前，请先阅读 [贡献与 PR 规范](../CONTRIBUTING.md)。

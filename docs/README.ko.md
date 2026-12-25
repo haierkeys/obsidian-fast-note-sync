@@ -104,3 +104,7 @@
 백엔드 서버 설정은 다음을 참조하세요:
 - <a href="https://github.com/haierkeys/fast-note-sync-service">Fast Note Sync Service</a>
 - <a href="https://cnb.cool/haierkeys/fast-note-sync-service">Fast Note Sync Service (cnb.cool 미러)</a>
+
+## 🤝 기여하기
+
+기여를 환영합니다! Pull Request를 제출하기 전에 [기여 및 PR 가이드라인](../CONTRIBUTING.md)을 먼저 읽어주세요.

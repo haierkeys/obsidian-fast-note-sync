@@ -97,10 +97,14 @@
 
 1. 構築した **[Fast Note Sync Service](https://github.com/haierkeys/fast-note-sync-service)** の Web インターフェースにアクセスします。
 2. 左側のナビゲーションバーで **「ノート保管庫」** を選択します。
-3. **「Obsidian を一クリックで承認」** をクリックすると、システムが自動的に Obsidian を呼び出し、承認情報の転送を自动的に完了します。もちろん、手動で承認情報をプラグインにコピーすることも可能です。
+3. **「Obsidian を一クリックで承認」** をクリックすると、システムが自動的に Obsidian を呼び出し、承認情報の転送を自動的に完了します。もちろん、手動で承認情報をプラグインにコピーすることも可能です。
 
 ## 📦 サーバー側のデプロイ
 
 バックエンドサービスの設定については、以下を参照してください：
 - <a href="https://github.com/haierkeys/fast-note-sync-service">Fast Note Sync Service</a>
 - <a href="https://cnb.cool/haierkeys/fast-note-sync-service">Fast Note Sync Service (cnb.cool ミラー)</a>
+
+## 🤝 コントリビューション
+
+コントリビューションを歓迎します！Pull Request を提出する前に、[コントリビューションおよび PR ガイドライン](../CONTRIBUTING.md) をお読みください。
