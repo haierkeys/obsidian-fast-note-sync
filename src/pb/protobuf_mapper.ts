@@ -146,6 +146,22 @@ function enSendDataPayload(action: WSAction.WSSendAction, payload: unknown): Uin
  */
 function deReceiveProtobufToDTO(action: WSAction.WSReceiveAction, data: Uint8Array): unknown {
     if (!data || data.length === 0) {
+        // In Protobuf3, an all-zero *SyncEndMessage encodes to 0 bytes; return default zero counts instead of null.
+        // Protobuf3 中全 0 字段的 *SyncEndMessage 会编码为 0 字节；此处返回默认全 0 计数对象而非 null。
+        if (
+            action === WSAction.NoteSyncEnd ||
+            action === WSAction.FileSyncEnd ||
+            action === WSAction.SettingSyncEnd ||
+            action === WSAction.FolderSyncEnd
+        ) {
+            return {
+                lastTime: 0,
+                needUploadCount: 0,
+                needModifyCount: 0,
+                needSyncMtimeCount: 0,
+                needDeleteCount: 0,
+            };
+        }
         return null;
     }
     const tryJsonDecode = (): unknown => {

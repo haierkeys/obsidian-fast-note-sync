@@ -230,6 +230,29 @@ export class SyncProgressTracker {
   }
 
   /**
+   * Check whether the final page (isLast: true) has been received for a sync type.
+   * 检查指定同步类型是否已收到最后一页（isLast: true）。
+   * @param type Sync type / 同步类型
+   * @returns True if all pages have been received / 已收齐全部分页则返回 true
+   */
+  hasReceivedAllPages(type: SyncType): boolean {
+    return this.progressMap.get(type)?.allPagesReceived ?? false;
+  }
+
+  /**
+   * Clear any pending stagnation-resend timer for a sync type.
+   * 清理指定同步类型的停滞重发定时器。
+   * @param type Sync type / 同步类型
+   */
+  clearStagnationTimer(type: SyncType): void {
+    const existing = this.stagnationTimers.get(type);
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+      this.stagnationTimers.delete(type);
+    }
+  }
+
+  /**
    * Record that upload (receiving SyncEnd from server) is complete for a sync type.
    * 记录某个同步类型的上传已完成（收到服务端返回的 SyncEnd 消息）。
    * @param type Sync type / 同步类型
@@ -239,8 +262,10 @@ export class SyncProgressTracker {
     const prog = this.progressMap.get(type);
     if (!prog) return;
 
+    if (!prog.uploadComplete) {
+      prog.uploadTasksBase = completedUploadsBase;
+    }
     prog.uploadComplete = true;
-    prog.uploadTasksBase = completedUploadsBase;
     // If no pages were received, then we have all pages (0 total tasks).
     // 若未收到任何分页，则视为已收齐全部分页（总任务数为 0）。
     if (prog.pageTaskTotal === 0) {

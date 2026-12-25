@@ -313,8 +313,52 @@ async function receiveSyncEndWrapper(
   plugin: FastSync,
   type: "note" | "file" | "config" | "folder",
 ): Promise<void> {
-  const syncData = data as SyncEndData;
+  const syncData = (data && typeof data === "object" ? data : {}) as SyncEndData;
+  const trackerType: SyncType = type === "config" ? "setting" : type;
   dump(`Receive ${type} sync end (wrapper):`, syncData.context, syncData);
+
+  // Guard against duplicate all-zero fallback SyncEnd replies emitted by the server when a
+  // download cache entry is missing (after isLast deleted it under multi-page windowing, or
+  // after cache eviction/restart). Never let it clobber uploadTasksBase, lastSyncTime, or pending maps.
+  // 防护服务端在下载缓存缺失时回发的重复全 0 兜底 SyncEnd（可能因多页窗口下末页发完已销毁条目，
+  // 或因服务端缓存过期/重启）。避免覆盖 uploadTasksBase、lastSyncTime 或清空在途 pending 映射。
+  const alreadyEnded =
+    type === "note"
+      ? Boolean(plugin.noteSyncEnd)
+      : type === "file"
+        ? Boolean(plugin.fileSyncEnd)
+        : type === "config"
+          ? Boolean(plugin.configSyncEnd)
+          : Boolean(plugin.folderSyncEnd);
+  const isEmptyFallback =
+    !(syncData.lastTime || 0) &&
+    !(syncData.needUploadCount || 0) &&
+    !(syncData.needModifyCount || 0) &&
+    !(syncData.needSyncMtimeCount || 0) &&
+    !(syncData.needDeleteCount || 0);
+  if (alreadyEnded && isEmptyFallback) {
+    plugin.progressTracker?.clearStagnationTimer?.(trackerType);
+    const allPagesReceived =
+      typeof plugin.progressTracker?.hasReceivedAllPages === "function"
+        ? plugin.progressTracker.hasReceivedAllPages(trackerType)
+        : true;
+    if (allPagesReceived) {
+      dump(`[Sync] Ignoring late empty fallback SyncEnd for ${type}; all pages already received.`);
+      return;
+    }
+    dump(`[Sync] Received empty fallback SyncEnd for ${type} before final page; restarting sync round.`);
+    if (plugin.isSyncing && plugin.syncState?.activeSyncContext) {
+      getSyncRuntime(plugin).watchdog.restartStalledSync(
+        plugin,
+        plugin.syncState.progressCheckIntervalId ?? undefined,
+        () => {
+          void handleSync(plugin, Boolean(plugin.localStorageManager?.getMetadata("isInitSync")));
+        },
+        $("ui.status.stalled_restarting"),
+      );
+    }
+    return;
+  }
 
   const batchAckEventByType: Record<"note" | "file" | "config" | "folder", string> = {
     note: "NoteSyncBatchAck",
@@ -351,7 +395,6 @@ async function receiveSyncEndWrapper(
   }
 
   const trueTotal = tasks.needUpload + tasks.needModify + tasks.needSyncMtime + tasks.needDelete;
-  const trackerType: SyncType = type === "config" ? "setting" : type;
   plugin.progressTracker.setDownloadTotal(trackerType, trueTotal, plugin.syncState.syncDownChunkNum);
   plugin.progressTracker.recordUploadComplete(trackerType, tasks.completed);
 
@@ -401,16 +444,16 @@ async function receiveSyncEndWrapper(
   }
 
   if (type === "note") {
-    await receiveNoteSyncEnd(data, plugin);
+    await receiveNoteSyncEnd(syncData, plugin);
     plugin.noteSyncEnd = true;
   } else if (type === "file") {
-    await receiveFileSyncEnd(data, plugin);
+    await receiveFileSyncEnd(syncData, plugin);
     plugin.fileSyncEnd = true;
   } else if (type === "config") {
-    await receiveConfigSyncEnd(data, plugin);
+    await receiveConfigSyncEnd(syncData, plugin);
     plugin.configSyncEnd = true;
   } else if (type === "folder") {
-    await receiveFolderSyncEnd(data, plugin);
+    await receiveFolderSyncEnd(syncData, plugin);
     plugin.folderSyncEnd = true;
   }
 

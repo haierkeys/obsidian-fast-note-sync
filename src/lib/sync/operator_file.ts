@@ -1708,7 +1708,7 @@ export const receiveFileUploadAck = async function (
   if (!path || confirmedHash === undefined) return;
   // The server only confirmed the bytes actually sent; a local edit in flight must not pair the old hash with the new stat.
   // 服务端确认的内容只是实际发送的字节；上传期间若本地又改了，不能把旧哈希配到新 stat 上。
-  let file: TFile | null = null;
+  let file: TFile | null;
   try {
     file = plugin.app.vault.getFileByPath(normalizePath(path));
   } catch {
