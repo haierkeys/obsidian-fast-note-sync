@@ -596,5 +596,7 @@
   "ui.log.action.NoteEmptyProbe": "72ea9d6471db512fb9d5705623858b1c",
   "ui.conflict.missing_local": "c879c94f42b127bb85a46a87fea6a993",
   "ui.conflict.open_failed": "d046f38bc3a298af27be20cf03e7f67d",
-  "ui.conflict.remove_from_list": "e6a5da54e1a4c331423475667381a924"
+  "ui.conflict.remove_from_list": "e6a5da54e1a4c331423475667381a924",
+  "ui.log.action.NoteDeleteConflict": "d92dbed5cdda0d7fec34806c3e109974",
+  "ui.log.action.FileDeleteConflict": "33d77e1c14fbc1c2e997503a783fdeae"
 }
