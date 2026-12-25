@@ -3,3 +3,6 @@ allowBuilds:
   esbuild: true
   protobufjs: true
   sharp: false
+peerDependencyRules:
+  allowedVersions:
+    eslint-plugin-obsidianmd>obsidian: '1'
