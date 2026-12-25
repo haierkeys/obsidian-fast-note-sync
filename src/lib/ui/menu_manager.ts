@@ -719,7 +719,7 @@ export class MenuManager {
             const { ConflictListModal } = await import("../../views/conflict-list-modal");
             new ConflictListModal(this.plugin.app, this.plugin).open();
           });
-        (item as unknown as MenuItemWithDom).dom.setAttribute("aria-label", "解决发生同步冲突的笔记");
+        (item as unknown as MenuItemWithDom).dom.setAttribute("aria-label", $("ui.menu.conflicts"));
       });
     }
 
