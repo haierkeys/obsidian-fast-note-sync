@@ -1,33 +1,19 @@
-import {
-  App,
-  PluginSettingTab,
-  Platform,
-  SearchComponent,
-  Component,
-  type Setting,
-  type SettingDefinitionGroup,
-  type SettingDefinitionItem,
-  type SettingGroup,
-} from "obsidian";
+import { App, PluginSettingTab, Platform, SearchComponent, Component, type Setting, type SettingDefinitionGroup, type SettingDefinitionItem, type SettingGroup, } from "obsidian";
 import type { Root } from "react-dom/client";
 
-import { debounce } from "./lib/utils/helpers";
-import { $ } from "./i18n/lang";
-import type FastSync from "./main";
-import type { TabId } from "./lib/settings/setting_schema";
-import {
-  isCustomBlockDef,
-  renderDescWithBreaks,
-  renderRuleSetting,
-  type SettingTabRenderContext,
-} from "./lib/settings/setting_helpers";
+import { isCustomBlockDef, renderDescWithBreaks, renderRuleSetting, type SettingTabRenderContext, } from "./lib/settings/setting_helpers";
+import { getShortcutSettingDefinitions, renderShortcutSettings } from "./lib/settings/tab_shortcut";
 import { getGeneralSettingDefinitions, renderGeneralSettings } from "./lib/settings/tab_general";
-import { getDebugSettingDefinitions, renderDebugSettings } from "./lib/settings/tab_debug";
 import { getDisplaySettingDefinitions, renderDisplaySettings } from "./lib/settings/tab_display";
 import { getRemoteSettingDefinitions, renderRemoteSettings } from "./lib/settings/tab_remote";
-import { getShortcutSettingDefinitions, renderShortcutSettings } from "./lib/settings/tab_shortcut";
-import { getSyncSettingDefinitions, renderSyncSettings } from "./lib/settings/tab_sync";
+import { getDebugSettingDefinitions, renderDebugSettings } from "./lib/settings/tab_debug";
 import { getCloudSettingDefinitions, renderCloudSettings } from "./lib/settings/tab_cloud";
+import { getSyncSettingDefinitions, renderSyncSettings } from "./lib/settings/tab_sync";
+import type { TabId } from "./lib/settings/setting_schema";
+import { debounce } from "./lib/utils/helpers";
+import type FastSync from "./main";
+import { $ } from "./i18n/lang";
+
 
 export type { PluginSettings, TabId } from "./lib/settings/setting_schema";
 export { DEFAULT_SETTINGS } from "./lib/settings/setting_schema";
@@ -294,12 +280,13 @@ export class SettingTab extends PluginSettingTab {
     // 包裹插件自身设置行的 scrollIntoView，当 Obsidian 全局搜索跳转定位该项时优先切换并显示其所属选项卡。
     const rawScrollIntoView: unknown = Reflect.get(settingEl, "scrollIntoView");
     if (typeof rawScrollIntoView !== "function") return;
-    const boundScrollIntoView = (rawScrollIntoView as (arg?: boolean | ScrollIntoViewOptions) => void).bind(
-      settingEl,
-    ) as (arg?: boolean | ScrollIntoViewOptions) => void;
+    const originalScrollIntoView = rawScrollIntoView as (
+      this: HTMLElement,
+      arg?: boolean | ScrollIntoViewOptions,
+    ) => void;
     settingEl.scrollIntoView = (arg?: boolean | ScrollIntoViewOptions): void => {
       this.revealTabForSearchJump(tabId);
-      boundScrollIntoView(arg);
+      originalScrollIntoView.call(settingEl, arg);
     };
 
     return () => {
@@ -335,7 +322,7 @@ export class SettingTab extends PluginSettingTab {
    */
   private observeSearchJumpHighlights(containerEl: HTMLElement): () => void {
     if (typeof MutationObserver === "undefined") {
-      return () => {};
+      return () => { };
     }
 
     const observer = new MutationObserver((mutations) => {
