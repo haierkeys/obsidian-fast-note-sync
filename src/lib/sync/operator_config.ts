@@ -24,6 +24,76 @@ export const CONFIG_THEME_EXTS_TO_WATCH = [".css", ".json"]
 let reloadTimer: number | null = null
 const pendingConfigUpdates: Map<string, string> = new Map()
 
+interface SentConfigUploadSnapshot {
+    hash: string;
+    mtime: number;
+    size: number;
+}
+
+const MAX_SENT_CONFIG_UPLOADS_PER_PATH = 32;
+
+// Record each sent SettingModify snapshot so Ack can detect local edits made while it was in flight.
+// 记录每次实际发出的 SettingModify 内容快照，供 Ack 确认时判断本地配置是否又被修改。
+// Snapshot queues are keyed by normalizePath(path) to match the note side and avoid misses on path separator differences.
+// 快照队列以 normalizePath(path) 为键，与 Note 侧保持一致，避免路径分隔符差异导致查找/清理未命中。
+const sentConfigUploads = new WeakMap<FastSync, Map<string, SentConfigUploadSnapshot[]>>();
+
+const sentConfigUploadKey = (path: string): string => normalizePath(path);
+
+const recordSentConfigUpload = (plugin: FastSync, path: string, hash: string, mtime: number, size: number): void => {
+    let map = sentConfigUploads.get(plugin);
+    if (!map) {
+        map = new Map();
+        sentConfigUploads.set(plugin, map);
+    }
+    const key = sentConfigUploadKey(path)
+    let queue = map.get(key);
+    if (!queue) {
+        queue = [];
+        map.set(key, queue);
+    }
+    queue.push({ hash, mtime, size });
+    if (queue.length > MAX_SENT_CONFIG_UPLOADS_PER_PATH) {
+        queue.splice(0, queue.length - MAX_SENT_CONFIG_UPLOADS_PER_PATH);
+    }
+};
+
+const takeSentConfigUpload = (plugin: FastSync, path: string): SentConfigUploadSnapshot | undefined => {
+    const map = sentConfigUploads.get(plugin);
+    const queue = map?.get(sentConfigUploadKey(path));
+    if (!map || !queue || queue.length === 0) return undefined;
+    const snapshot = queue.shift();
+    if (queue.length === 0) map.delete(sentConfigUploadKey(path));
+    return snapshot;
+};
+
+const clearConfigUploadSnapshotsForPath = (plugin: FastSync, path: string): void => {
+    const map = sentConfigUploads.get(plugin);
+    if (!map) return;
+    map.delete(sentConfigUploadKey(path));
+    if (map.size === 0) sentConfigUploads.delete(plugin);
+};
+
+/**
+ * Drop all in-flight config upload snapshots for a plugin instance (called on cancel, disconnect or unload).
+ * 清理插件实例的所有配置上传快照（取消同步、断线或卸载时调用）。
+ * @param plugin Plugin instance / 插件实例
+ */
+export const cleanupConfigUploadSnapshots = (plugin: FastSync): void => {
+    sentConfigUploads.delete(plugin);
+};
+
+const confirmConfigBaselineWithoutCache = (plugin: FastSync, path: string, hash: string): void => {
+    const manager = plugin.configHashManager;
+    if (!manager || !manager.isReady()) return;
+    const baselineWriter = manager as typeof manager & { setBaselineHash?: (path: string, hash: string) => void };
+    if (typeof baselineWriter.setBaselineHash === "function") {
+        baselineWriter.setBaselineHash(path, hash);
+    } else {
+        manager.setFileHash(path, hash, 0, 0);
+    }
+};
+
 /**
  * Clean up the module-level reloadTimer (called on plugin unload to prevent the
  * timer callback from firing after the plugin instance has been unloaded).
@@ -59,6 +129,7 @@ export const configModify = async function (path: string, plugin: FastSync, even
 
     let contentStr = content || ""
     let contentHash = ""
+    let contentSize = 0
     let mtime = 0
     let ctime = 0
 
@@ -66,6 +137,7 @@ export const configModify = async function (path: string, plugin: FastSync, even
         // Use the provided content directly (usually LocalStorage)
         // 直接使用传入的内容（通常是 LocalStorage）
         contentHash = hashContent(content)
+        contentSize = content.length
         mtime = Date.now()
         ctime = Date.now()
     } else {
@@ -80,6 +152,7 @@ export const configModify = async function (path: string, plugin: FastSync, even
                     contentHash = await hashFileAsync(plugin.app, filePath)
                     const contentBuf = await plugin.app.vault.adapter.readBinary(filePath)
                     contentStr = new TextDecoder().decode(contentBuf)
+                    contentSize = stat.size
                     mtime = stat.mtime
                     ctime = getSafeCtime(stat)
                 }
@@ -132,6 +205,7 @@ export const configModify = async function (path: string, plugin: FastSync, even
         plugin.removeIgnoredConfigFile(path)
         return
     }
+    recordSentConfigUpload(plugin, path, contentHash, mtime, contentSize)
     void plugin.websocket.SendMessage("SettingModify", data)
 
     plugin.removeIgnoredConfigFile(path)
@@ -156,6 +230,7 @@ export const configDelete = async function (path: string, plugin: FastSync, even
         dump(`Config delete intercepted: ${path}`)
         return
     }
+    clearConfigUploadSnapshotsForPath(plugin, path)
 
     plugin.addIgnoredConfigFile(path)
     const data = {
@@ -201,11 +276,17 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
     }
 
     plugin.addIgnoredConfigFile(data.path)
+    let remoteOverwroteLocal = false
     try {
         // Intercept LocalStorage updates
         // 拦截 LocalStorage 更新
         if (isVirtual) {
             if (await plugin.localStorageManager.handleReceivedUpdate(data.path, data.content)) {
+                remoteOverwroteLocal = true
+                // Remote overwrote the local virtual config: drop in-flight send snapshots for this path so a
+                // late Ack cannot roll back the just-established remote baseline.
+                // 远端已覆盖本地虚拟配置：清掉本路径在途发送快照，防止迟到旧 Ack 回退刚建立的远端基线。
+                clearConfigUploadSnapshotsForPath(plugin, data.path)
                 plugin.removeIgnoredConfigFile(data.path)
                 if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastConfigSyncTime"))) {
                     plugin.localStorageManager.setMetadata("lastConfigSyncTime", data.lastTime)
@@ -259,6 +340,7 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
         }
 
         await plugin.app.vault.adapter.write(filePath, data.content, { ...(data.ctime > 0 && { ctime: data.ctime }), ...(data.mtime > 0 && { mtime: data.mtime }) })
+        remoteOverwroteLocal = true
     } catch (e) {
         dumpError("[writeConfigFile] error:", e)
         if (!checkAndNotifyCaseConflict(e, data.path, plugin, 'ConfigModify')) {
@@ -267,6 +349,13 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
             notifySyncFailureOnce(plugin, data.path, message);
         }
         plugin.configSyncTasks.failed++
+    }
+
+    if (remoteOverwroteLocal) {
+        // Remote overwrote the local file: drop in-flight send snapshots for this path so a late Ack
+        // cannot roll back the just-established remote baseline.
+        // 远端已覆盖本地文件：清掉本路径在途发送快照，防止迟到旧 Ack 回退刚建立的远端基线。
+        clearConfigUploadSnapshotsForPath(plugin, data.path)
     }
 
     await configReload(data.path, plugin, false, data.content)
@@ -332,6 +421,7 @@ export const receiveConfigUpload = async function (data: ReceivePathMessage, plu
     const filePath = normalizePath(data.path);
     let contentStr = "";
     let contentHash = "";
+    let contentSize = 0;
     let contentBuf: ArrayBuffer | null = null;
     let mtime = 0;
     let ctime = 0;
@@ -347,6 +437,7 @@ export const receiveConfigUpload = async function (data: ReceivePathMessage, plu
                 // Keep compatibility logic
                 // 保持兼容性逻辑
                 contentBuf = contentBufRead;
+                contentSize = stat.size;
                 mtime = stat.mtime;
                 ctime = getSafeCtime(stat);
             }
@@ -389,6 +480,7 @@ export const receiveConfigUpload = async function (data: ReceivePathMessage, plu
         plugin.removeIgnoredConfigFile(data.path)
         return
     }
+    recordSentConfigUpload(plugin, data.path, contentHash, mtime, contentSize)
     void plugin.websocket.SendMessage("SettingModify", sendData, undefined, function () {
         plugin.removeIgnoredConfigFile(data.path);
     }, (data as ReceivePathMessage & { context?: string }).context);
@@ -419,10 +511,12 @@ export const receiveConfigSyncMtime = async function (data: ReceiveMtimeMessage,
 
     plugin.addIgnoredConfigFile(data.path)
     const filePath = normalizePath(data.path)
+    let remoteSyncedTime = false
     try {
         if (await plugin.app.vault.adapter.exists(filePath)) {
             const content = await plugin.app.vault.adapter.readBinary(filePath)
             await plugin.app.vault.adapter.writeBinary(filePath, content, { ...(data.ctime > 0 && { ctime: data.ctime }), ...(data.mtime > 0 && { mtime: data.mtime }) })
+            remoteSyncedTime = true
         }
     } catch (e) {
         dumpError("[updateConfigFileTime] error:", e)
@@ -432,6 +526,12 @@ export const receiveConfigSyncMtime = async function (data: ReceiveMtimeMessage,
             notifySyncFailureOnce(plugin, data.path, message);
         }
         plugin.configSyncTasks.failed++
+    }
+    if (remoteSyncedTime) {
+        // Remote synced this path's timestamp: drop in-flight send snapshots for this path so a late
+        // Ack cannot roll back the remote baseline.
+        // 远端已同步该路径时间戳：清掉本路径在途发送快照，防止迟到旧 Ack 回退远端基线。
+        clearConfigUploadSnapshotsForPath(plugin, data.path)
     }
     plugin.removeIgnoredConfigFile(data.path)
 
@@ -495,6 +595,11 @@ export const receiveConfigSyncDelete = async function (data: { path: string, las
         plugin.recordSyncCompleted('setting', data.pageIndex)
         return
     }
+
+    // Remote deleted this path: drop in-flight send snapshots for this path so a late Ack cannot
+    // roll back or rebuild a baseline for a path the remote just deleted.
+    // 远端已删除该路径：清掉本路径在途发送快照，防止迟到旧 Ack 回退或重建已删除路径的基线。
+    clearConfigUploadSnapshotsForPath(plugin, data.path)
 
     // Update ConfigManager file state
     // 更新 ConfigManager 的文件状态
@@ -562,35 +667,22 @@ export const receiveConfigSyncClear = async function (data: unknown, plugin: Fas
 }
 
 /**
- * Receive SettingModifyAck, move pending hash to formal configHashManager and update lastConfigSyncTime.
- * 收到 SettingModifyAck，将 pending hash 转移到正式 configHashManager 并更新 lastConfigSyncTime。
+ * Receive SettingModifyAck. Only when a snapshot of this actual send exists and the current
+ * content still matches the sent content, write the sent hash into configHashManager and clear
+ * pending; otherwise advance the confirmed baseline only (invalidating the cache), with no
+ * automatic re-upload and never writing never-sent local content into pendingConfigModifies.
+ * Sync accounting that does not depend on disk reads completes before the first await, so a stale
+ * Ack resuming after I/O cannot delete a newer round's page index or release a slot prematurely.
+ * 收到 SettingModifyAck：仅当存在本次实际发送的快照、且当前内容仍与发送内容一致时，
+ * 才把发送哈希写入 configHashManager 并清除 pending；否则只推进已确认基准（让缓存失效），
+ * 不做自动补传，也绝不把从未发送的本地内容写进 pendingConfigModifies。
+ * 不依赖磁盘读取的同步记账在首个 await 前完成，避免旧 Ack 在 I/O 期间误删新一轮页号或提前释放槽位。
  * @param data Ack payload / 回执数据
  * @param plugin Plugin instance / 插件实例
  */
 export const receiveConfigModifyAck = async function (data: { lastTime?: number; path?: string }, plugin: FastSync) {
-    if (data.path) {
-        const contentHash = plugin.pendingConfigModifies.get(data.path)
-        if (contentHash !== undefined) {
-            if (plugin.configHashManager && plugin.configHashManager.isReady()) {
-                const isVirtual = data.path.startsWith(plugin.localStorageManager.syncPathPrefix)
-                let mtime: number
-                let size: number
-                if (isVirtual) {
-                    // LocalStorage virtual time
-                    // LocalStorage 虚拟时间
-                    mtime = Date.now()
-                    size = plugin.localStorageManager.getItemValue(plugin.localStorageManager.pathToKey(data.path) || "")?.length || 0
-                } else {
-                    const stat = await plugin.app.vault.adapter.stat(normalizePath(data.path));
-                    mtime = stat?.mtime || 0
-                    size = stat?.size || 0
-                }
-                plugin.configHashManager.setFileHash(data.path, contentHash, mtime, size)
-            }
-            plugin.pendingConfigModifies.delete(data.path)
-            plugin.localStorageManager.savePending('pendingConfigModifies', plugin.pendingConfigModifies)
-        }
-    }
+    // Complete sync accounting that does not depend on disk reads first (#325): sync time, slot, page attribution.
+    // 先同步完成不依赖磁盘读取的记账（#325）：lastConfigSyncTime、并发槽位、页归账。
     if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastConfigSyncTime"))) {
         plugin.localStorageManager.setMetadata("lastConfigSyncTime", data.lastTime)
     }
@@ -603,6 +695,93 @@ export const receiveConfigModifyAck = async function (data: { lastTime?: number;
     const pushPageIndex = data.path ? plugin.syncState.pendingConfigPushPageIndex.get(data.path) : undefined;
     if (data.path) plugin.syncState.pendingConfigPushPageIndex.delete(data.path)
     plugin.recordSyncCompleted('setting', pushPageIndex)
+
+    if (data.path) {
+        const path = data.path
+        // Only confirm a snapshot of an actual send. With no snapshot (duplicate/late Ack or a
+        // cleared queue) never fall back to pendingConfigModifies: pending may hold local content
+        // that was never sent, which must not be treated as server-confirmed.
+        // 只确认本次实际发送过的快照。快照缺失（重复/迟到 Ack、队列已被清理）时不得回退到
+        // pendingConfigModifies：pending 里可能是从未发送的本地内容，不能当作服务端已确认内容。
+        const sentSnapshot = takeSentConfigUpload(plugin, path)
+        if (sentSnapshot) {
+            const ackedHash = sentSnapshot.hash
+            const prefix = plugin.localStorageManager.syncPathPrefix
+            const isVirtual = typeof prefix === "string" && path.startsWith(prefix)
+            let currentHash: string | null = null
+            let exists = false
+            let readFailed = false
+            if (isVirtual) {
+                try {
+                    const key = plugin.localStorageManager.pathToKey(path) || ""
+                    const value = plugin.localStorageManager.getItemValue(key)
+                    if (value !== null && value !== undefined) {
+                        exists = true
+                        currentHash = hashContent(value)
+                    }
+                } catch (e) {
+                    readFailed = true
+                    dumpError(`[FastSync] SettingModifyAck failed to read virtual config: ${path}`, e)
+                }
+            } else {
+                try {
+                    const filePath = normalizePath(path)
+                    // Capture stat before hashing so a write during the read cannot pair a new stat with old content.
+                    // 先抓 stat 再读内容哈希：读期间再变也不会把新 stat 配给旧哈希。
+                    const stat = await plugin.app.vault.adapter.stat(filePath)
+                    if (stat) {
+                        exists = true
+                        currentHash = await hashFileAsync(plugin.app, filePath)
+                    }
+                } catch (e) {
+                    readFailed = true
+                    dumpError(`[FastSync] SettingModifyAck failed to verify current config: ${path}`, e)
+                }
+            }
+            const currentPending = plugin.pendingConfigModifies.get(path)
+            if (!exists && !readFailed) {
+                // Config deleted: confirm the server baseline only; clear matching pending per delete flow.
+                // 配置已删除：只确认服务端基准，不写缓存；匹配的 pending 按删除流程清掉。
+                confirmConfigBaselineWithoutCache(plugin, path, ackedHash)
+                if (currentPending === ackedHash) {
+                    plugin.pendingConfigModifies.delete(path)
+                    plugin.localStorageManager.savePending('pendingConfigModifies', plugin.pendingConfigModifies)
+                }
+            } else if (readFailed) {
+                // Read failed: advance baseline only, no cache write, keep pending and never swallow silently.
+                // 读取失败：只推进基准、不写缓存，保留 pending 不静默吞掉。
+                confirmConfigBaselineWithoutCache(plugin, path, ackedHash)
+            } else if (currentHash === ackedHash) {
+                // Current content still matches what was sent: cache with the frozen sent stat/virtual time.
+                // 当前内容仍等于已发送内容：用发送时冻结的 stat/虚拟时间写缓存。
+                if (plugin.configHashManager && plugin.configHashManager.isReady()) {
+                    plugin.configHashManager.setFileHash(
+                        path,
+                        ackedHash,
+                        sentSnapshot.mtime,
+                        sentSnapshot.size,
+                    )
+                }
+                if (currentPending === ackedHash) {
+                    plugin.pendingConfigModifies.delete(path)
+                    plugin.localStorageManager.savePending('pendingConfigModifies', plugin.pendingConfigModifies)
+                }
+            } else {
+                // Content changed: advance the confirmed baseline and invalidate the cache only. The newer
+                // content is discovered by the local scan / in-flight configModify; this PR adds no automatic
+                // re-upload and never writes a never-sent currentHash into pending; only a stale pending that
+                // still equals this confirmed ackedHash is cleared.
+                // 内容已变：只推进已确认基准并让缓存失效。新内容由本地扫描 / 在途 configModify 发现，
+                // 本 PR 不加自动补传，也绝不把从未发送的 currentHash 写进 pending；仅当旧 pending
+                // 仍等于本次已确认的 ackedHash 时才清除它。
+                confirmConfigBaselineWithoutCache(plugin, path, ackedHash)
+                if (currentPending === ackedHash) {
+                    plugin.pendingConfigModifies.delete(path)
+                    plugin.localStorageManager.savePending('pendingConfigModifies', plugin.pendingConfigModifies)
+                }
+            }
+        }
+    }
 }
 
 /**

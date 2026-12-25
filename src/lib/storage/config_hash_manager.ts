@@ -289,6 +289,21 @@ export class ConfigHashManager {
     }
 
     /**
+     * Update only the confirmed baseline hash without binding the current file stat.
+     * Used when local config changed again before Ack: getPathHash keeps the server-confirmed
+     * hash while getValidHash stays invalid (mtime 0) so the local content is re-checked.
+     * 仅更新已确认的同步基准哈希，不绑定当前文件的 mtime/size。
+     * 用于 Ack 确认时本地配置已再次变更：getPathHash 仍返回服务端已确认的哈希，
+     * 但 getValidHash 会因 mtime 为 0 强制失效，后续必须重新读取校验。
+     * @param path Config path / 配置路径
+     * @param hash Confirmed baseline hash / 已确认的基准哈希
+     */
+    setBaselineHash(path: string, hash: string): void {
+        this.hashMap.set(path, { hash, mtime: 0, size: 0 });
+        this.scheduleSave();
+    }
+
+    /**
      * Batch-set hash entries and persist once when any entry changes.
      * 批量设置哈希条目并在有变更时持久化一次。
      * @param entries Iterable of [path, hash] pairs / [路径, 哈希] 键值对集合
