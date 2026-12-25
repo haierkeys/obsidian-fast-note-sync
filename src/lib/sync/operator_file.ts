@@ -1530,12 +1530,22 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
       runtime.downloadGuard.assertCommittable(plugin, session);
       plugin.addIgnoredFile(normalizedPath);
       const timeOptions = { ...(session.ctime > 0 && { ctime: session.ctime }), ...(session.mtime > 0 && { mtime: session.mtime }) };
+      // Keep the retry count when the same version is written again. Resetting it on every write would mean the
+      // limit is never reached for a write that keeps getting interrupted.
+      // 重下同一个版本时沿用已用的重试次数，否则每次重写都会清零，写盘反复被打断时上限永远不会生效
+      const previous = runtime.downloadCommits.read(plugin, normalizedPath);
+      const sameVersion =
+        previous &&
+        previous.size === session.size &&
+        previous.mtime === session.mtime &&
+        (previous.contentHash || "") === (session.contentHash || "");
       runtime.downloadCommits.mark(plugin, normalizedPath, {
         size: session.size,
         mtime: session.mtime,
         ctime: session.ctime,
         contentHash: session.contentHash || undefined,
         startedAt: Date.now(),
+        ...(sameVersion && { attempts: previous.attempts, lastAttemptAt: previous.lastAttemptAt }),
       });
       commit.marked = true;
       try {
