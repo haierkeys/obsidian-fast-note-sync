@@ -293,6 +293,16 @@ export const fileModify = async function (
       } else {
         contentHash = await hashFileAsync(plugin.app, file.path);
         logMemorySnapshot(`after modify hash ${file.path}`);
+        // Only the mtime changed (for example after a mtime rewrite that the server asked for): the server already
+        // holds this content, so record the hash for the new stat and do not ask the server again. Asking would
+        // get a reply without a path for content that is unchanged, and the upload slot would wait for its Ack.
+        // 只是 mtime 变了（例如按服务端要求改写了时间戳）：服务端已有这份内容，记下新 stat 对应的哈希即可，不再询问服务端。
+        // 内容未变时服务端的回复不带路径，上传槽位会一直等到 Ack 超时。
+        if (!forceCheck && contentHash === baseHash) {
+          plugin.fileHashManager.setFileHash(file.path, contentHash, file.stat.mtime, file.stat.size);
+          dump(`File modify intercepted (content unchanged): ${file.path}`);
+          return;
+        }
       }
 
       const data = {
@@ -992,7 +1002,9 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
   });
 
   plugin.recordSyncCompleted("file", data.pageIndex);
-  if (keptLocal) void fileModify(keptLocal, plugin);
+  // The server no longer has this file, so its content must be sent even if it equals the old baseline
+  // 服务端已没有这个文件，即使内容与旧基准相同也要上传
+  if (keptLocal) void fileModify(keptLocal, plugin, false, true);
 };
 
 /**
@@ -1183,7 +1195,9 @@ export const checkAndUploadAttachments = async function (plugin: FastSync) {
       const res = await apiService.getFileInfo(file.path);
       if (!res) {
         dump(`Cloud Preview: File missing on server, starting upload: ${file.path}`);
-        await fileModify(file, plugin, false);
+        // Missing on the server: upload even if the content equals the local baseline
+        // 服务端没有此文件：即使内容与本地基准相同也要上传
+        await fileModify(file, plugin, false, true);
         uploadCount++;
       }
     } catch (e) {
