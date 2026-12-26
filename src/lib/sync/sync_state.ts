@@ -331,6 +331,8 @@ export class SyncState {
   pendingDeleteNotePaths = new Set<string>();
   pendingDeleteFilePaths = new Set<string>();
   pendingDeleteFolderPaths = new Set<string>();
+  /** Folders reported in this round, marked as synced on SyncEnd / 本轮报给服务端的文件夹，SyncEnd 到达后标为已同步 */
+  reportedFolderPaths: string[] = [];
   pendingDeleteConfigPaths = new Set<string>();
 
   // ─── Scanned hash caches (committed to HashManager on SyncEnd) ───────────────
