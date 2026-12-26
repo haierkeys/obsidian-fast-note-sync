@@ -897,6 +897,34 @@ const getPersistedMarker = (store, filePath) => {
     assert.equal(fxB.cachedHashes[0][1], "h1000");
   });
 
+  // 19. 写盘每次都被打断：同一版本累计次数，三次后停止；服务端有新版本时重新计数
+  // Every write is interrupted: attempts add up for the same version and stop at three; a newer version starts over.
+  await runGroup(
+    19,
+    "Retry count survives rewriting the same version and stops at the limit",
+    "重写同一版本时保留重试次数，到上限即停",
+    async () => {
+    const fx = createFixture({ existing: makeBytes(3 * MiB, 9) });
+    const interruptedWrite = async (mtime = 5000) => {
+      fx.vault.failAppendAt = fx.writes.filter((w) => w.kind === "append").length;
+      fx.plugin.fileDownloadSessions.clear();
+      const session = await fx.createSession(makeThreeChunks());
+      session.mtime = mtime;
+      await operatorFile.testComplete(session, fx.plugin);
+    };
+    await interruptedWrite();
+    let requested = 0;
+    for (let i = 0; i < 6; i++) {
+      const n = await operatorFile.recoverInterruptedDownloads(fx.plugin);
+      requested += n;
+      if (n) await interruptedWrite();
+    }
+    assert.equal(requested, 3, "stops after three tries");
+    assert.equal(operatorFile.hasPendingDownloadCommit(fx.plugin, "rec.m4a"), true, "still protected");
+    await interruptedWrite(6000);
+    assert.equal(await operatorFile.recoverInterruptedDownloads(fx.plugin), 1, "a newer server version gets its own tries");
+  });
+
   console.log(`SUMMARY  Big download commit tests passed (${passedGroups} groups) / 大附件分片落盘测试全部通过（共 ${passedGroups} 组）`);
 })().catch((err) => {
   console.error(err);
