@@ -103,8 +103,13 @@ export async function scanVaultForSync(
     missingConfigs: PathHashFile[] = [],
     missingFolders: PathHashFile[] = [];
 
+  let baseProcessedCount = 0;
   if (plugin.settings.syncEnabled && shouldSyncNotes) {
-    const list = plugin.app.vault.getAllLoadedFiles();
+    const foldersBefore = folders.length;
+    const round = plugin.fileHashManager.scanIndex?.begin(plugin, isLoadLastTime);
+    const list = round?.subset ?? plugin.app.vault.getAllLoadedFiles();
+    baseProcessedCount = list.length;
+    let complete = true;
     let processedCount = 0;
     const totalFiles = list.length;
     const estimatedConfigCount = plugin.settings.configSyncEnabled ? 100 : 0;
@@ -195,6 +200,7 @@ export async function scanVaultForSync(
               continue;
             }
 
+            round?.retry.add(file.path);
             const noteLimit = (plugin.settings.noteSyncLimit ?? 20) * 1024 * 1024;
             if (file.stat.size > noteLimit) continue;
 
@@ -257,7 +263,7 @@ export async function scanVaultForSync(
             if (isLargeBinarySyncRisk(file.stat.size, plugin)) continue;
             // Skip files with an interrupted download commit so they are re-downloaded instead of uploaded.
             // 上次下载写盘被打断，本地文件可能残缺：本轮不列入（不上传），同步结束后重新下载。
-            if (hasPendingDownloadCommit(plugin, file.path)) continue;
+            if (hasPendingDownloadCommit(plugin, file.path)) { round?.retry.add(file.path); continue; }
             const skipSync =
               plugin.settings.cloudPreviewEnabled &&
               (!plugin.settings.cloudPreviewTypeRestricted ||
@@ -275,6 +281,7 @@ export async function scanVaultForSync(
               continue;
             }
 
+            round?.retry.add(file.path);
             if (cachedFileHash !== null) {
               const baseHash = plugin.fileHashManager.getPathHash(file.path);
               plugin.syncState?.announcedUploadHashes?.set(file.path, cachedFileHash);
@@ -323,6 +330,7 @@ export async function scanVaultForSync(
           }
         }
       } catch {
+        complete = false;
         continue;
       }
     }
@@ -335,7 +343,7 @@ export async function scanVaultForSync(
     commitScannedHashes(plugin.scannedFileHashes, (m) => plugin.fileHashManager.bulkSetFromScanned(m));
     dump(`[ScanPerf] Scan done: ${hashComputeCount}/${MAX_HASH_PER_CYCLE} hashes computed, notes=${notes.length}, files=${files.length}, folders=${folders.length}`);
 
-    if (plugin.settings.offlineDeleteSyncEnabled) {
+    if (!round?.subset && plugin.settings.offlineDeleteSyncEnabled) {
       const trackedPaths = plugin.fileHashManager.getAllPaths();
       const localPathsSet = new Set(list.map((f) => f.path));
       let delCount = 0;
@@ -343,7 +351,7 @@ export async function scanVaultForSync(
         if (++delCount % 100 === 0) await yieldToMain();
         if (isPathExcluded(path, plugin)) continue;
         if (!localPathsSet.has(path)) {
-          if (hasPendingDownloadCommit(plugin, path)) continue;
+          if (hasPendingDownloadCommit(plugin, path)) { complete = false; continue; }
           const item = { path, pathHash: hashContent(path) };
           if (path.endsWith(".md")) delNotes.push(item);
           else delFiles.push(item);
@@ -362,7 +370,7 @@ export async function scanVaultForSync(
           }
         }
       }
-    } else if (isLoadLastTime) {
+    } else if (!round?.subset && isLoadLastTime) {
       const trackedPaths = plugin.fileHashManager.getAllPaths();
       const localPathsSet = new Set(list.map((f) => f.path));
       let missingCount = 0;
@@ -389,6 +397,10 @@ export async function scanVaultForSync(
         }
       }
     }
+    if (folders.length > foldersBefore) complete = false;
+    round?.finish(complete && !delNotes.length && !delFiles.length && !delFolders.length &&
+      !missingNotes.length && !missingFiles.length && !missingFolders.length &&
+      plugin.syncState.activeSyncContext === context);
   }
 
   const configDirs = [plugin.app.vault.configDir, ...getConfigSyncCustomDirs(plugin)];
@@ -396,7 +408,6 @@ export async function scanVaultForSync(
 
   let configCount = 0;
   const totalConfigs = configPaths.length;
-  const baseProcessedCount = plugin.settings.syncEnabled ? plugin.app.vault.getAllLoadedFiles().length : 0;
   const overallTotal = baseProcessedCount + totalConfigs;
 
   for (const path of configPaths) {

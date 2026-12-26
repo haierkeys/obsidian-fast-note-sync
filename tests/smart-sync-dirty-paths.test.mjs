@@ -106,3 +106,51 @@ assert.equal(plugin.fileHashManager.getValidHash(quiet.path, 100, 4), null);
 assert.equal(plugin.fileHashManager.getPathHash(quiet.path), "base");
 assert.ok((await scan()).noteData.notes.some(item => item.path === quiet.path && item.contentHash === "last"));
 console.log("PASS: Smart Sync invalidates stale cache entries and preserves unacknowledged changes");
+
+// A complete inventory enables path-only incremental scans. Missing candidates
+// and structural events must switch back before applying deletion policy.
+let inventories = 0;
+vault.getAllLoadedFiles = () => { inventories++; return files; };
+vault.getFileByPath = path => files.find(file => file.path === path) ?? null;
+plugin.syncState.activeSyncContext = "test";
+plugin.fileHashManager.scanIndex.listen(true);
+for (const f of files) plugin.fileHashManager.setFileHash(f.path, "base", f.stat.mtime, f.stat.size);
+await scan();
+events.watchModify(note);
+assert.equal((await scan()).noteData.notes[0].path, note.path);
+assert.equal((await scan()).noteData.notes[0].path, note.path, "unacknowledged edit remains a candidate");
+assert.equal(inventories, 1);
+plugin.fileHashManager.setFileHash(note.path, "last", note.stat.mtime, note.stat.size);
+assert.equal((await scan()).noteData.notes.length, 0);
+// Cache invalidations via removeCachedHash and baseline-only setFileHash(..., 0, 0)
+// must touch scanIndex so the next incremental scan re-evaluates them immediately.
+plugin.fileHashManager.removeCachedHash(attachment.path);
+assert.equal((await scan()).fileData.files[0].path, attachment.path, "removeCachedHash must surface in incremental scan");
+assert.equal(inventories, 1);
+plugin.fileHashManager.setFileHash(attachment.path, "data", attachment.stat.mtime, attachment.stat.size);
+assert.equal((await scan()).fileData.files.length, 0);
+plugin.fileHashManager.setFileHash(note.path, "base", 0, 0);
+assert.equal((await scan()).noteData.notes[0].path, note.path, "baseline-only setFileHash(..., 0, 0) must surface in incremental scan");
+assert.equal(inventories, 1);
+plugin.fileHashManager.setFileHash(note.path, "last", note.stat.mtime, note.stat.size);
+assert.equal((await scan()).noteData.notes.length, 0);
+plugin.settings.offlineDeleteSyncEnabled = true;
+await scan();
+assert.equal(inventories, 2);
+events.watchModify(quiet);
+files.pop();
+const deletion = await scan();
+assert.equal(deletion.noteData.delNotes.length, 1);
+assert.equal(deletion.noteData.delNotes[0].path, quiet.path);
+assert.equal(inventories, 3);
+files.push(quiet);
+await scan();
+events.watchDelete(attachment);
+await scan();
+assert.equal(inventories, 5);
+await scan(false);
+assert.equal(inventories, 6);
+plugin.fileHashManager.scanIndex.listen(false);
+await scan();
+await scan();
+assert.equal(inventories, 8, "a vault without listeners always enumerates");
