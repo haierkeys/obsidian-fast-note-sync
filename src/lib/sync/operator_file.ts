@@ -1087,7 +1087,9 @@ export const receiveFileSyncChunkDownload = async function (data: FileSyncChunkD
   }
   const session: FileDownloadSession = {
     commitGuard: tempSession.commitGuard,
-    path: data.path,
+    // The request may have been redirected by a server rename before this reply arrived.
+    // 回复到达前，请求可能已被服务端重命名转到新路径
+    path: tempSession.path || data.path,
     contentHash: data.contentHash,
     ctime: data.ctime,
     mtime: data.mtime,
@@ -1347,7 +1349,7 @@ export const receiveFileSyncRename = async function (
   if (downloadingSession) {
     dump(`Redirecting active file download session: ${downloadingSession.path} -> ${data.path}`);
     runtime.downloadCommits.move(plugin, normalizedOldPath, normalizedNewPath, commitPatch);
-    downloadingSession.path = data.path;
+    runtime.downloadGuard.move(plugin, downloadingSession, data.path);
     if (data.contentHash) {
       downloadingSession.contentHash = data.contentHash;
     }
