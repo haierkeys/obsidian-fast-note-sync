@@ -312,6 +312,12 @@ export class SyncState {
    */
   pendingFileDeleteAcks = new Set<string>();
   /**
+   * Content hash last announced to the server for each attachment (FileUploadCheck or scan). The server records
+   * the announced hash with the upload, so the uploaded bytes must match it.
+   * 每个附件最近一次报给服务端的内容哈希（FileUploadCheck 或扫描）。服务端按报上去的哈希记录这次上传，上传的字节必须与之一致。
+   */
+  announcedUploadHashes = new Map<string, string>();
+  /**
    * Paths pending SettingDeleteAck.
    * 待服务端 SettingDeleteAck 确认的路径集合。
    */
