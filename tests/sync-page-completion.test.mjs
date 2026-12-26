@@ -79,6 +79,7 @@ console.log('PASS: completed type stops stagnation timer');
     '../../i18n/lang': { $: key => key },
     './operator_file': {
       sweepStalledDownloadSessions: async () => 0,
+      applyDeferredFileSyncTime: () => {},
       recoverInterruptedDownloads: async () => {},
       checkAndUploadAttachments: async () => {}
     }

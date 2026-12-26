@@ -104,6 +104,7 @@ const makeLoader = (extraMocks = {}, extraGlobals = {}) =>
   const completionLoader = makeLoader({
     "./operator_file": {
       sweepStalledDownloadSessions: async () => 0,
+      applyDeferredFileSyncTime: () => {},
       recoverInterruptedDownloads: async () => {
         callOrder.push("recover:start");
         await recoveryPromise;
