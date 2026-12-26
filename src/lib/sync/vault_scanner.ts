@@ -103,8 +103,12 @@ export async function scanVaultForSync(
     missingConfigs: PathHashFile[] = [],
     missingFolders: PathHashFile[] = [];
 
+  let baseProcessedCount = 0;
   if (plugin.settings.syncEnabled && shouldSyncNotes) {
-    const list = plugin.app.vault.getAllLoadedFiles();
+    const round = plugin.fileHashManager.scanIndex?.begin(plugin, isLoadLastTime);
+    const list = round?.subset ?? plugin.app.vault.getAllLoadedFiles();
+    baseProcessedCount = list.length;
+    let complete = true;
     let processedCount = 0;
     const totalFiles = list.length;
     const estimatedConfigCount = plugin.settings.configSyncEnabled ? 100 : 0;
@@ -171,6 +175,7 @@ export async function scanVaultForSync(
           ) {
             continue;
           }
+          complete = false;
           folders.push({
             path: file.path,
             pathHash: hashContent(file.path),
@@ -181,16 +186,19 @@ export async function scanVaultForSync(
         if (file instanceof TFile) {
           if (isPathExcluded(file.path, plugin)) continue;
           if (file.extension === "md") {
+            const cachedNoteHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
             if (
               isLoadLastTime &&
               file.stat.mtime < Number(plugin.localStorageManager.getMetadata("lastNoteSyncTime")) &&
-              plugin.fileHashManager.getPathHash(file.path) !== null &&
+              cachedNoteHash !== null &&
+              cachedNoteHash === plugin.fileHashManager.getPathHash(file.path) &&
               !plugin.pendingNoteModifies.has(file.path) &&
               !plugin.syncState.conflictedPaths.has(file.path)
             ) {
               continue;
             }
 
+            round?.retry.add(file.path);
             const noteLimit = (plugin.settings.noteSyncLimit ?? 20) * 1024 * 1024;
             if (file.stat.size > noteLimit) continue;
 
@@ -206,7 +214,6 @@ export async function scanVaultForSync(
               continue;
             }
 
-            const cachedNoteHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
             if (cachedNoteHash !== null) {
               const baseHash = plugin.fileHashManager.getPathHash(file.path);
               notes.push({
@@ -225,12 +232,14 @@ export async function scanVaultForSync(
                 noteMtime = file.stat.mtime,
                 noteCtime = file.stat.ctime,
                 noteSize = file.stat.size;
+              const current = plugin.fileHashManager.scanGuard(file);
               await scheduleHashTask(async () => {
                 try {
                   const contentHash = await Promise.race([
                     plugin.app.vault.read(file).then((content) => hashContentAsync(content)),
                     new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error(`Hash timeout`)), 15000)),
                   ]);
+                  if (!current()) return;
                   plugin.scannedNoteHashes.set(notePath, { hash: contentHash, mtime: noteMtime, size: noteSize });
                   const baseHash = plugin.fileHashManager.getPathHash(notePath);
                   notes.push({
@@ -252,23 +261,25 @@ export async function scanVaultForSync(
             if (isLargeBinarySyncRisk(file.stat.size, plugin)) continue;
             // Skip files with an interrupted download commit so they are re-downloaded instead of uploaded.
             // 上次下载写盘被打断，本地文件可能残缺：本轮不列入（不上传），同步结束后重新下载。
-            if (hasPendingDownloadCommit(plugin, file.path)) continue;
+            if (hasPendingDownloadCommit(plugin, file.path)) { round?.retry.add(file.path); continue; }
             const skipSync =
               plugin.settings.cloudPreviewEnabled &&
               (!plugin.settings.cloudPreviewTypeRestricted ||
                 FileCloudPreview.isRestrictedType("." + file.extension));
             if (skipSync) continue;
 
+            const cachedFileHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
             if (
               isLoadLastTime &&
               file.stat.mtime < Number(plugin.localStorageManager.getMetadata("lastFileSyncTime")) &&
-              plugin.fileHashManager.getPathHash(file.path) !== null &&
+              cachedFileHash !== null &&
+              cachedFileHash === plugin.fileHashManager.getPathHash(file.path) &&
               !plugin.pendingUploadHashes.has(file.path)
             ) {
               continue;
             }
 
-            const cachedFileHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
+            round?.retry.add(file.path);
             if (cachedFileHash !== null) {
               const baseHash = plugin.fileHashManager.getPathHash(file.path);
               files.push({
@@ -287,12 +298,14 @@ export async function scanVaultForSync(
                 attMtime = file.stat.mtime,
                 attCtime = file.stat.ctime,
                 attSize = file.stat.size;
+              const current = plugin.fileHashManager.scanGuard(file);
               await scheduleHashTask(async () => {
                 try {
                   const contentHash = await Promise.race([
                     hashFileAsync(plugin.app, attPath),
                     new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error(`Hash timeout`)), 15000)),
                   ]);
+                  if (!current()) return;
                   plugin.scannedFileHashes.set(attPath, { hash: contentHash, mtime: attMtime, size: attSize });
                   const baseHash = plugin.fileHashManager.getPathHash(attPath);
                   files.push({
@@ -313,6 +326,7 @@ export async function scanVaultForSync(
           }
         }
       } catch {
+        complete = false;
         continue;
       }
     }
@@ -325,7 +339,7 @@ export async function scanVaultForSync(
     commitScannedHashes(plugin.scannedFileHashes, (m) => plugin.fileHashManager.bulkSetFromScanned(m));
     dump(`[ScanPerf] Scan done: ${hashComputeCount}/${MAX_HASH_PER_CYCLE} hashes computed, notes=${notes.length}, files=${files.length}, folders=${folders.length}`);
 
-    if (plugin.settings.offlineDeleteSyncEnabled) {
+    if (!round?.subset && plugin.settings.offlineDeleteSyncEnabled) {
       const trackedPaths = plugin.fileHashManager.getAllPaths();
       const localPathsSet = new Set(list.map((f) => f.path));
       let delCount = 0;
@@ -333,7 +347,7 @@ export async function scanVaultForSync(
         if (++delCount % 100 === 0) await yieldToMain();
         if (isPathExcluded(path, plugin)) continue;
         if (!localPathsSet.has(path)) {
-          if (hasPendingDownloadCommit(plugin, path)) continue;
+          if (hasPendingDownloadCommit(plugin, path)) { complete = false; continue; }
           const item = { path, pathHash: hashContent(path) };
           if (path.endsWith(".md")) delNotes.push(item);
           else delFiles.push(item);
@@ -352,7 +366,7 @@ export async function scanVaultForSync(
           }
         }
       }
-    } else if (isLoadLastTime) {
+    } else if (!round?.subset && isLoadLastTime) {
       const trackedPaths = plugin.fileHashManager.getAllPaths();
       const localPathsSet = new Set(list.map((f) => f.path));
       let missingCount = 0;
@@ -379,14 +393,20 @@ export async function scanVaultForSync(
         }
       }
     }
+    round?.finish(complete && !delNotes.length && !delFiles.length && !delFolders.length &&
+      !missingNotes.length && !missingFiles.length && !missingFolders.length &&
+      plugin.syncState.activeSyncContext === context);
   }
 
   const configDirs = [plugin.app.vault.configDir, ...getConfigSyncCustomDirs(plugin)];
-  const configPaths = plugin.settings.configSyncEnabled && shouldSyncConfigs ? await configAllPaths(configDirs, plugin) : [];
+  const needsConfigs = plugin.settings.configSyncEnabled && shouldSyncConfigs;
+  const configRound = needsConfigs ? plugin.configHashManager?.beginInventory?.(isLoadLastTime) : undefined;
+  let listed = true;
+  const configPaths = configRound?.subset ?? (needsConfigs
+    ? await configAllPaths(configDirs, plugin, () => { listed = false; }) : []);
 
   let configCount = 0;
   const totalConfigs = configPaths.length;
-  const baseProcessedCount = plugin.settings.syncEnabled ? plugin.app.vault.getAllLoadedFiles().length : 0;
   const overallTotal = baseProcessedCount + totalConfigs;
 
   for (const path of configPaths) {
@@ -416,7 +436,7 @@ export async function scanVaultForSync(
       if (configIsPathExcluded(path, plugin)) continue;
       const fullPath = normalizePath(path);
       const stat = await plugin.app.vault.adapter.stat(fullPath);
-      if (!stat) continue;
+      if (!stat || stat.type === "folder") { listed = false; continue; }
       if (isLargeBinarySyncRisk(stat.size, plugin)) {
         dump(`Skip scanning large config file (${describeBinarySyncLimit(plugin)} limit): ${path}`, stat.size);
         continue;
@@ -424,11 +444,13 @@ export async function scanVaultForSync(
       if (
         isLoadLastTime &&
         stat.mtime < Number(plugin.localStorageManager.getMetadata("lastConfigSyncTime")) &&
+        plugin.configHashManager.getValidHash(path, stat.mtime, stat.size) !== null &&
         !plugin.pendingConfigModifies.has(path)
       ) {
         continue;
       }
 
+      configRound?.retry.add(path);
       if (stat.size > 2 * 1024 * 1024) {
         SyncLogManager.getInstance().addOrUpdateLog({
           id: hashingLogId,
@@ -460,6 +482,7 @@ export async function scanVaultForSync(
         size: stat.size,
       });
     } catch (e) {
+      listed = false;
       const errorMsg = e instanceof Error ? e.message : String(e);
       console.warn(`[FastNoteSync] skipping invalid config file ${path}: ${errorMsg}`);
       dump(`Error processing config file ${path}:`, e);
@@ -473,7 +496,9 @@ export async function scanVaultForSync(
     }
   }
 
-  if (plugin.settings.configSyncEnabled && shouldSyncConfigs && plugin.settings.offlineDeleteSyncEnabled) {
+  // Partial listings can prove presence only. / 不完整清单只能证明存在，不能判断删除。
+  const canCompare = () => listed && !configRound?.subset && (configRound?.current() ?? true);
+  if (needsConfigs && canCompare() && plugin.settings.offlineDeleteSyncEnabled) {
     if (plugin.configHashManager && plugin.configHashManager.isReady()) {
       const trackedConfigPaths = plugin.configHashManager.getAllPaths();
       const localConfigPathsSet = new Set(configPaths);
@@ -488,7 +513,7 @@ export async function scanVaultForSync(
         }
       }
     }
-  } else if (plugin.settings.configSyncEnabled && shouldSyncConfigs && isLoadLastTime) {
+  } else if (needsConfigs && canCompare() && isLoadLastTime) {
     if (plugin.configHashManager && plugin.configHashManager.isReady()) {
       const trackedConfigPaths = plugin.configHashManager.getAllPaths();
       const localConfigPathsSet = new Set(configPaths);
@@ -504,6 +529,10 @@ export async function scanVaultForSync(
       }
     }
   }
+
+  if (!canCompare()) { delConfigs.length = 0; missingConfigs.length = 0; }
+  configRound?.finish(configPaths, listed && !delConfigs.length && !missingConfigs.length &&
+    plugin.syncState.activeSyncContext === context);
 
   let fileTime = 0,
     noteTime = 0,
