@@ -2,30 +2,44 @@ import { App, Modal, Setting } from "obsidian";
 import { DebugLogManager } from "../lib/utils/debug_log_manager";
 import { $ } from "../i18n/lang";
 
-/**
- * Modal that displays, copies and clears debug logs.
- * 展示、复制和清空调试日志的弹窗。
- */
 export class DebugLogModal extends Modal {
-    /**
-     * Create the debug log modal.
-     * 创建调试日志弹窗。
-     * @param app Obsidian app instance / Obsidian 应用实例
-     */
-    constructor(app: App) {
+    private unsubscribe: (() => void) | null = null;
+
+    constructor(app: App, private readonly file?: { path: string; read: () => Promise<string> }) {
         super(app);
     }
 
-    /**
-     * Render the log list and action buttons when the modal opens.
-     * 弹窗打开时渲染日志列表和操作按钮。
-     */
     onOpen() {
         const { contentEl, titleEl, modalEl } = this;
         modalEl.addClass("fns-debug-log-modal");
         titleEl.setText($("ui.log.debug_title"));
 
         const container = contentEl.createDiv({ cls: "fns-debug-log-container" });
+
+        const file = this.file;
+        if (file) {
+            titleEl.setText($("ui.log.file_setting"));
+            const location = contentEl.createEl("small", { text: file.path });
+            container.before(location);
+            let contents = "";
+            const refresh = () => {
+                void file.read().then(text => {
+                    contents = text;
+                    container.setText(text || $("ui.log.empty"));
+                    container.scrollTop = container.scrollHeight;
+                }).catch(() => {
+                    contents = "";
+                    container.setText($("ui.log.file_read_error"));
+                });
+            };
+            refresh();
+            new Setting(contentEl)
+                .addButton(btn => btn.setButtonText($("ui.common.refresh")).onClick(refresh))
+                .addButton(btn => btn.setButtonText($("ui.log.copy_all")).onClick(() => {
+                    if (contents) void navigator.clipboard.writeText(contents).catch(err => console.error("Copy failed", err));
+                }));
+            return;
+        }
 
         const refreshLogs = () => {
             container.empty();
@@ -40,18 +54,20 @@ export class DebugLogModal extends Modal {
                 item.setText(log);
             });
             // Scroll to bottom
-            // 滚动到底部
             container.scrollTop = container.scrollHeight;
         };
 
         refreshLogs();
+        this.unsubscribe = DebugLogManager.getInstance().subscribe(() => refreshLogs());
 
         new Setting(contentEl)
             .addButton(btn => btn
                 .setButtonText($("ui.log.copy_all"))
-                .onClick(async () => {
+                .onClick(() => {
                     const logs = DebugLogManager.getInstance().getRedactedLogs().join("\n");
-                    await navigator.clipboard.writeText(logs);
+                    void navigator.clipboard.writeText(logs).catch((err) => {
+                        console.error("Failed to copy debug logs:", err);
+                    });
                 })
             )
             .addButton(btn => btn
@@ -67,11 +83,11 @@ export class DebugLogModal extends Modal {
             );
     }
 
-    /**
-     * Clear modal content when closed.
-     * 弹窗关闭时清空内容。
-     */
     onClose() {
+        if (this.unsubscribe) {
+            this.unsubscribe();
+            this.unsubscribe = null;
+        }
         const { contentEl } = this;
         contentEl.empty();
     }

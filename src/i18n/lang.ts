@@ -254,3 +254,66 @@ zh 简体中文
 zh-TW 繁體中文
 
 */
+const COMMIT_ACTION_ALIASES: Record<string, string> = {
+    NoteCommit: "NoteModify",
+    NoteCommitAck: "NoteModifyAck",
+    NoteCommitDelete: "NoteDelete",
+    NoteCommitDeleteAck: "NoteDeleteAck",
+    NoteCommitRename: "NoteRename",
+    NoteCommitRenameAck: "NoteRenameAck",
+    FileCommit: "FileModify",
+    FileCommitAck: "FileUploadAck",
+    FileCommitDelete: "FileDelete",
+    FileCommitDeleteAck: "FileDeleteAck",
+    FileCommitRename: "FileRename",
+    FileCommitRenameAck: "FileRenameAck",
+    SettingCommit: "SettingModify",
+    SettingCommitAck: "SettingModifyAck",
+    SettingCommitDelete: "SettingDelete",
+    SettingCommitDeleteAck: "SettingDeleteAck",
+    FolderCommit: "FolderModify",
+    FolderCommitAck: "FolderModifyAck",
+    FolderCommitDelete: "FolderDelete",
+    FolderCommitDeleteAck: "FolderDeleteAck",
+    FolderCommitRename: "FolderRename",
+    FolderCommitRenameAck: "FolderRenameAck",
+};
+
+export function logActionLabel(action: string, developer: boolean): string {
+    const name = action.replace(/^ui\.log\.(?:action|technical)\./, "");
+    const locale = (localeMap[getLocale()] || en) as Partial<LangMap>;
+    if (developer) {
+        const original = locale[`ui.log.technical.${name}`];
+        if (original) return original;
+    }
+    const page = /^(?:Note|File|Folder|Setting)(SyncPageAck|SyncPage|SyncBatchAck)$/.exec(name);
+    const aliased = COMMIT_ACTION_ALIASES[name];
+    const key = `ui.log.action.${page?.[1] ?? (developer ? name : (aliased ?? name))}` as keyof typeof en;
+    const title = locale[key] || en[key];
+    if (title && title !== key) return title;
+    const aliasedKey = aliased ? (`ui.log.action.${aliased}` as keyof typeof en) : null;
+    const fallback = (aliasedKey && (locale[aliasedKey] || en[aliasedKey])) || $("ui.log.action.Other");
+    return developer && /^[A-Za-z][A-Za-z0-9_]*$/.test(name) ? fallback + " · " + name : fallback;
+}
+
+// Keep structured conflict payloads and filenames untouched.
+export function logMessageLabel(text: string): string {
+    if (!text.includes("ui.")) return text;
+    if (/^\s*[[{]/.test(text) && /[\]}]\s*$/.test(text)) {
+        try { JSON.parse(text); return text; } catch { /* bracketed status prefix */ }
+    }
+    return text.replace(/(^|[\s:：·,，;；(（【[="'「])ui\.[\w-]+(?:\.[\w-]+)+(?=$|[\s,，:：;；!?。！？)）】\]"'·」]|\.(?:\s|$))/g,
+        (match: string, prefix: string) => {
+            const key = match.slice(prefix.length);
+            if (/\.(?:md|json|canvas|css|js|txt|pdf|png|jpe?g|svg|webp|yaml|yml)$/i.test(key)) return match;
+            return prefix + resolveLogKey(key);
+        });
+}
+
+function resolveLogKey(key: string): string {
+    if (key.startsWith("ui.log.action.") || key.startsWith("ui.log.technical.")) return logActionLabel(key, false);
+    const code = /^ui\.log\.error_code\.(\d+)$/.exec(key)?.[1];
+    const title = $(key as keyof typeof en, code ? { code } : undefined);
+    if (title && title !== key && !title.includes("${")) return title;
+    return code ? $("ui.log.error_code.unknown", { code }) : $("ui.log.action.MessageUnavailable");
+}
