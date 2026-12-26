@@ -23,6 +23,53 @@ interface HashCache {
  * 负责管理配置文件路径与哈希值的映射关系，存储在 localStorage 中。
  */
 export class ConfigHashManager {
+    private listening = false;
+    private revision = 0;
+    private manifest?: { paths: Set<string>; time: number; scope: string; cursor: number };
+    private changed = new Set<string>();
+
+    /** Invalidate independently of the note/attachment inventory. / 配置与笔记附件清单独立失效。 */
+    resetInventory(active = this.listening): void {
+        this.revision++;
+        this.listening = active;
+        this.manifest = undefined;
+        this.changed.clear();
+    }
+
+    /** Never admit unknown paths past the directory whitelist. / 未知路径必须重新走目录白名单。 */
+    observeConfig(path: string): void {
+        this.revision++;
+        if (!this.manifest?.paths.has(path)) this.resetInventory();
+        else this.changed.add(path);
+        const hash = this.getPathHash(path);
+        if (hash && this.hashMap.get(path)?.mtime) this.setBaselineHash(path, hash);
+    }
+
+    beginInventory(incremental: boolean) {
+        if (!this.listening) return;
+        const scope = JSON.stringify(this.plugin.settings);
+        const cursor = Number(this.plugin.localStorageManager.getMetadata("lastConfigSyncTime"));
+        const now = Date.now();
+        const manifest = this.manifest;
+        const pending = this.plugin.pendingConfigModifies;
+        const generation = ++this.revision;
+        const current = () => generation === this.revision;
+        const subset = incremental && manifest && scope === manifest.scope && cursor >= manifest.cursor &&
+            now >= manifest.time && now - manifest.time < 300_000 && pending.size === 0
+            ? Array.from(this.changed) : undefined;
+        const retry = new Set<string>();
+        return {
+            subset, retry, current,
+            finish: (paths: string[], complete: boolean) => {
+                if (!current()) return;
+                if (!complete || retry.size > 4096) { this.resetInventory(); return; }
+                this.manifest = subset && manifest ? manifest : { paths: new Set(paths), scope, cursor, time: now };
+                this.manifest.cursor = cursor;
+                this.changed = retry;
+            },
+        };
+    }
+
     private plugin: FastSync;
     private hashMap: Map<string, HashCache> = new Map();
     private storageKey: string;
@@ -299,6 +346,8 @@ export class ConfigHashManager {
      * @param hash Confirmed baseline hash / 已确认的基准哈希
      */
     setBaselineHash(path: string, hash: string): void {
+        if (this.manifest?.paths.has(path)) this.changed.add(path);
+        this.revision++;
         this.hashMap.set(path, { hash, mtime: 0, size: 0 });
         this.scheduleSave();
     }
@@ -485,6 +534,7 @@ export class ConfigHashManager {
      * 清理哈希表内容。
      */
     clearAll(): void {
+        this.resetInventory();
         this.hashMap.clear();
         this.saveToStorage();
     }

@@ -94,6 +94,22 @@ class ScanIndex {
 export class FileHashManager {
   private plugin: FastSync;
   readonly scanIndex = new ScanIndex();
+  private auditCursor?: IterableIterator<string>;
+
+  /** Bounded idle stat audit, retaining its iterator across pauses. / 空闲分片巡检文件属性，暂停后从原位置继续。 */
+  auditSlice(): void {
+    if (!this.isReady() || !this.plugin.settings.syncEnabled || this.plugin.isSyncing) return;
+    this.auditCursor ??= this.hashMap.keys();
+    const deadline = Date.now() + 4;
+    for (let n = 0; n < 64 && Date.now() < deadline; n++) {
+      const next = this.auditCursor.next();
+      if (next.done) { this.auditCursor = undefined; return; }
+      const file = this.plugin.app.vault.getFileByPath(next.value);
+      if (!file) this.scanIndex.reset();
+      else if (this.getValidHash(file.path, file.stat.mtime, file.stat.size) === null) this.scanIndex.touch(file.path);
+    }
+  }
+
   private readonly edits = new WeakMap<TFile, number>();
   private hashMap: Map<string, HashCache> = new Map();
   // Mapping from file path to acknowledged base hash.

@@ -822,7 +822,7 @@ export const receiveConfigDeleteAck = function (data: { lastTime?: number; path?
  * @param plugin Plugin instance / 插件实例
  * @returns List of config file paths / 配置文件路径列表
  */
-export const configAllPaths = async function (configDirs: string[], plugin: FastSync): Promise<string[]> {
+export const configAllPaths = async function (configDirs: string[], plugin: FastSync, incomplete?: () => void): Promise<string[]> {
     const paths: string[] = []
     const adapter = plugin.app.vault.adapter
     const isExcluded = (p: string) => configIsPathExcluded(p, plugin)
@@ -845,6 +845,7 @@ export const configAllPaths = async function (configDirs: string[], plugin: Fast
                 await scanDirRecursive(folder)
             }
         } catch (e) {
+            incomplete?.()
             dump(`Error scanning directory ${dirPath}:`, e)
         }
     }
@@ -923,6 +924,7 @@ export const configAllPaths = async function (configDirs: string[], plugin: Fast
                 await scanDirRecursive(configDir)
             }
         } catch (e) {
+            incomplete?.()
             dump(`Error processing config dir ${configDir}:`, e)
         }
     }

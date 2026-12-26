@@ -142,3 +142,18 @@ plugin.fileHashManager.scanIndex.listen(false);
 await scan();
 await scan();
 assert.equal(inventories, 8, "a vault without listeners always enumerates");
+
+// Bounded stat audits must not compete with foreground sync and must resume.
+plugin.settings.syncEnabled = true;
+plugin.fileHashManager.isInitialized = true;
+let inspected = 0;
+vault.getFileByPath = () => { inspected++; return null; };
+for (let i = 0; i < 100; i++) plugin.fileHashManager.setFileHash("idle-" + i, "base", 1, 1);
+plugin.isSyncing = true;
+plugin.fileHashManager.auditSlice();
+assert.equal(inspected, 0);
+plugin.isSyncing = false;
+plugin.fileHashManager.auditSlice();
+assert.ok(inspected > 0 && inspected <= 64);
+for (let i = 0; i < 10 && plugin.fileHashManager.auditCursor; i++) plugin.fileHashManager.auditSlice();
+assert.equal(inspected, plugin.fileHashManager.getStats().totalFiles);
