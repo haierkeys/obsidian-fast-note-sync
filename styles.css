@@ -1226,6 +1226,32 @@
   cursor: pointer;
 }
 
+.conflict-resolve-modal .fns-conflict-find {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.conflict-resolve-modal .fns-conflict-find input[type=search] {
+  min-width: 0;
+  flex: 1 1 12rem;
+  max-width: 24rem;
+}
+.conflict-resolve-modal ::highlight(fns-conflict-find) {
+  color: var(--text-on-accent);
+  background-color: var(--interactive-accent);
+  text-decoration: underline;
+}
+.conflict-resolve-modal .fns-find-match {
+  background-color: var(--text-highlight-bg);
+  text-decoration: underline;
+}
+.conflict-resolve-modal .conflict-col-header button.conflict-source-choice[aria-pressed=true] {
+  outline: 1px solid var(--interactive-accent);
+  color: var(--text-accent);
+}
+
 /* Note history modal & view styles / 笔记历史弹窗与视图样式 */
 .note-history-modal .modal {
   width: 900px;
