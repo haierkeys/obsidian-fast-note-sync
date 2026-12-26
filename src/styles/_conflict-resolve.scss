@@ -497,3 +497,35 @@
 .fns-conflict-notice-text {
   cursor: pointer;
 }
+
+.conflict-resolve-modal {
+  .fns-conflict-find {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-variant-numeric: tabular-nums;
+
+    input[type="search"] {
+      min-width: 0;
+      flex: 1 1 12rem;
+      max-width: 24rem;
+    }
+  }
+
+  ::highlight(fns-conflict-find) {
+    color: var(--text-on-accent);
+    background-color: var(--interactive-accent);
+    text-decoration: underline;
+  }
+
+  .fns-find-match {
+    background-color: var(--text-highlight-bg);
+    text-decoration: underline;
+  }
+
+  .conflict-col-header button.conflict-source-choice[aria-pressed="true"] {
+    outline: 1px solid var(--interactive-accent);
+    color: var(--text-accent);
+  }
+}
