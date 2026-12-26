@@ -1,3 +1,4 @@
+import type { TFile } from "obsidian";
 import { hashContentAsync, dump, isPathExcluded, showSyncNotice, isLargeBinarySyncRisk, describeBinarySyncLimit, logMemorySnapshot, hashFileAsync, debounce, LocalStateFileMirror } from "../utils/helpers";
 import { $ } from "../../i18n/lang";
 import type FastSync from "../../main";
@@ -14,6 +15,77 @@ interface HashCache {
 }
 
 /**
+ * Session-only scan hints. Never infer absence from a subset of paths.
+ * 仅保存本次会话的扫描提示，不能从局部列表判断文件缺失。
+ */
+class ScanIndex {
+  private active = false;
+  private generation = 0;
+  private scope = "";
+  private surveyed = 0;
+  private cursors: number[] = [];
+  private paths = new Set<string>();
+
+  listen(active: boolean): void {
+    this.active = active;
+    this.reset();
+  }
+
+  reset(): void {
+    this.generation++;
+    this.scope = "";
+    this.paths.clear();
+  }
+
+  touch(path: string): void {
+    this.generation++;
+    if (this.scope) this.paths.add(path);
+    if (this.paths.size > 4096) this.reset();
+  }
+
+  /** A cold start, clock jump, scope change or missed path requires a real inventory.
+   * 冷启动、时钟跳变、范围变更或路径缺失时强制重新枚举。
+   */
+  begin(plugin: FastSync, incremental: boolean) {
+    if (!this.active) return;
+    const now = Date.now();
+    const scope = JSON.stringify(plugin.settings);
+    const cursors = (["lastNoteSyncTime", "lastFileSyncTime", "lastFolderSyncTime"] as const)
+      .map(key => Number(plugin.localStorageManager.getMetadata(key)));
+    if (cursors.some((cursor, i) => !Number.isFinite(cursor) || cursor < this.cursors[i])) this.reset();
+    const age = now - this.surveyed;
+    let subset: TFile[] | undefined;
+    if (incremental && this.scope === scope && age >= 0 && age < 300_000) {
+      const paths = new Set([...this.paths, ...plugin.pendingNoteModifies.keys(),
+        ...plugin.pendingUploadHashes.keys(), ...plugin.syncState.conflictedPaths]);
+      if (paths.size <= 4096) {
+        subset = [];
+        for (const path of paths) {
+          const file = plugin.app.vault.getFileByPath(path);
+          if (!file) { subset = undefined; break; }
+          subset.push(file);
+        }
+      }
+    }
+    if (!subset) this.reset();
+    const generation = ++this.generation;
+    const retry = new Set<string>();
+    return {
+      subset,
+      retry,
+      finish: (complete: boolean) => {
+        if (generation !== this.generation) return;
+        if (!complete || retry.size > 4096) { this.reset(); return; }
+        this.scope = scope;
+        this.cursors = cursors;
+        this.paths = retry;
+        if (!subset) this.surveyed = now;
+      },
+    };
+  }
+}
+
+/**
  * File hash manager.
  * Manages the mapping between file paths and content hashes, persisted in localStorage.
  * 文件哈希管理器。
@@ -21,6 +93,8 @@ interface HashCache {
  */
 export class FileHashManager {
   private plugin: FastSync;
+  readonly scanIndex = new ScanIndex();
+  private readonly edits = new WeakMap<TFile, number>();
   private hashMap: Map<string, HashCache> = new Map();
   // Mapping from file path to acknowledged base hash.
   // 文件路径到已确认基准哈希的映射。
@@ -311,6 +385,27 @@ export class FileHashManager {
   }
 
   /**
+   * A missing local cache entry is the persistent dirty marker. Keep the acknowledged
+   * hash for conflict detection and offline deletes, even before authentication.
+   * 通过本地缓存缺项持久化脏路径，离线修改仍保留冲突检测和删除判断所需的确认基准。
+   */
+  markDirty(file: TFile): void {
+    this.scanIndex.touch(file.path);
+    this.edits.set(file, (this.edits.get(file) ?? 0) + 1);
+    this.plugin.scannedNoteHashes.delete(file.path);
+    this.plugin.scannedFileHashes.delete(file.path);
+    if (this.hashMap.delete(file.path)) this.scheduleSave();
+  }
+
+  /** Discard reads overtaken by edits, even with identical stats. / 即使文件属性相同，也丢弃编辑前开始的读取。 */
+  scanGuard(file: TFile): () => boolean {
+    const generation = this.edits.get(file);
+    const { path, stat: { mtime, size } } = file;
+    return () => file.path === path && file.stat.mtime === mtime && file.stat.size === size &&
+      this.edits.get(file) === generation;
+  }
+
+  /**
    * Get the valid cached hash.
    * Returns the cached hash if present and both mtime and size match; otherwise returns null.
    * 获取有效的哈希值。
@@ -369,6 +464,7 @@ export class FileHashManager {
    * @param hash Content hash / 内容哈希
    */
   setBaselineHash(path: string, hash: string): void {
+    this.scanIndex.touch(path);
     const cacheDeleted = this.hashMap.delete(path);
     const changed = this.syncHashMap.get(path) !== hash;
     if (changed) this.syncHashMap.set(path, hash);
@@ -386,6 +482,7 @@ export class FileHashManager {
   setFileHashes(entries: Iterable<[string, string]>, getStat?: (path: string) => { mtime?: number; size?: number } | null | undefined): void {
     let changed = false;
     for (const [path, hash] of entries) {
+      this.scanIndex.touch(path);
       const stat = getStat?.(path);
       this.hashMap.set(path, { hash, mtime: stat?.mtime || 0, size: stat?.size || 0 });
       changed = true;
@@ -399,6 +496,7 @@ export class FileHashManager {
    * @param path File path / 文件路径
    */
   removeFileHash(path: string): void {
+    this.scanIndex.touch(path);
     const deleted1 = this.hashMap.delete(path);
     const deleted2 = this.syncHashMap.delete(path);
     if (deleted1 || deleted2) {
@@ -412,6 +510,7 @@ export class FileHashManager {
    * @param paths Iterable of file paths to remove / 要删除的文件路径集合
    */
   removeFileHashes(paths: Iterable<string>): void {
+    this.scanIndex.reset();
     let changed = false;
     for (const path of paths) {
       changed = this.hashMap.delete(path) || changed;
@@ -588,6 +687,7 @@ export class FileHashManager {
    * 清理所有哈希表内容。
    */
   clearAll(): void {
+    this.scanIndex.reset();
     this.hashMap.clear();
     this.syncHashMap.clear();
     this.saveToStorage();
@@ -627,6 +727,7 @@ export class FileHashManager {
    * 当同步排除设置变更时调用。
    */
   cleanupExcludedHashes(): void {
+    this.scanIndex.reset();
     let deletedCount = 0;
     for (const path of this.hashMap.keys()) {
       if (isPathExcluded(path, this.plugin)) {
