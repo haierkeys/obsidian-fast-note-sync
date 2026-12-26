@@ -3,6 +3,7 @@ import $protobuf from "protobufjs/minimal.js";
 
 // Common aliases
 const $Reader = $protobuf.Reader, $Writer = $protobuf.Writer, $util = $protobuf.util;
+const $RangeError = $util.global.RangeError;
 const $Object = $util.global.Object, $undefined = $util.global.undefined, $Error = $util.global.Error, $TypeError = $util.global.TypeError, $String = $util.global.String, $Array = $util.global.Array, $Number = $util.global.Number, $Boolean = $util.global.Boolean, $parseInt = $util.global.parseInt, $BigInt = $util.global.BigInt;
 
 // Exported root namespace
@@ -3678,6 +3679,7 @@ export const proto = $root.proto = (() => {
              * @property {boolean|null} [createOnly] NoteModifyOrCreateRequest createOnly
              * @property {string|null} [context] NoteModifyOrCreateRequest context
              * @property {boolean|null} [isConflictResolved] NoteModifyOrCreateRequest isConflictResolved
+             * @property {string|null} [clientOpId] NoteModifyOrCreateRequest clientOpId
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -3806,6 +3808,14 @@ export const proto = $root.proto = (() => {
             NoteModifyOrCreateRequest.prototype.isConflictResolved = false;
 
             /**
+             * NoteModifyOrCreateRequest clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.NoteModifyOrCreateRequest
+             * @instance
+             */
+            NoteModifyOrCreateRequest.prototype.clientOpId = "";
+
+            /**
              * Creates a new NoteModifyOrCreateRequest instance using the specified properties.
              * @function create
              * @memberof proto.v1.NoteModifyOrCreateRequest
@@ -3861,6 +3871,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 11, wireType 2 =*/90).string(message.context);
                 if (message.isConflictResolved != null && $Object.hasOwnProperty.call(message, "isConflictResolved") && message.isConflictResolved !== false)
                     writer.uint32(/* id 12, wireType 0 =*/96).bool(message.isConflictResolved);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 13, wireType 2 =*/106).string(message.clientOpId);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -3898,7 +3910,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteModifyOrCreateRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteModifyOrCreateRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -4016,12 +4038,26 @@ export const proto = $root.proto = (() => {
                                 delete message.isConflictResolved;
                             continue;
                         }
+                    case 13: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -4041,7 +4077,7 @@ export const proto = $root.proto = (() => {
             NoteModifyOrCreateRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -4095,6 +4131,9 @@ export const proto = $root.proto = (() => {
                 if (message.isConflictResolved != null && $Object.hasOwnProperty.call(message, "isConflictResolved"))
                     if (typeof message.isConflictResolved !== "boolean")
                         return "isConflictResolved: boolean expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
                 return null;
             };
 
@@ -4166,6 +4205,9 @@ export const proto = $root.proto = (() => {
                 if (object.isConflictResolved != null)
                     if (object.isConflictResolved)
                         message.isConflictResolved = $Boolean(object.isConflictResolved);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
                 return message;
             };
 
@@ -4207,6 +4249,7 @@ export const proto = $root.proto = (() => {
                     object.createOnly = false;
                     object.context = "";
                     object.isConflictResolved = false;
+                    object.clientOpId = "";
                 }
                 if (message.vault != null && $Object.hasOwnProperty.call(message, "vault"))
                     object.vault = message.vault;
@@ -4242,6 +4285,8 @@ export const proto = $root.proto = (() => {
                     object.context = message.context;
                 if (message.isConflictResolved != null && $Object.hasOwnProperty.call(message, "isConflictResolved"))
                     object.isConflictResolved = message.isConflictResolved;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
                 return object;
             };
 
@@ -8561,6 +8606,7 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [lastTime] NoteModifyAckMessage lastTime
              * @property {string|null} [path] NoteModifyAckMessage path
              * @property {string|null} [pathHash] NoteModifyAckMessage pathHash
+             * @property {string|null} [clientOpId] NoteModifyAckMessage clientOpId
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -8617,6 +8663,14 @@ export const proto = $root.proto = (() => {
             NoteModifyAckMessage.prototype.pathHash = "";
 
             /**
+             * NoteModifyAckMessage clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.NoteModifyAckMessage
+             * @instance
+             */
+            NoteModifyAckMessage.prototype.clientOpId = "";
+
+            /**
              * Creates a new NoteModifyAckMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.NoteModifyAckMessage
@@ -8654,6 +8708,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 2, wireType 2 =*/18).string(message.path);
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash") && message.pathHash !== "")
                     writer.uint32(/* id 3, wireType 2 =*/26).string(message.pathHash);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 4, wireType 2 =*/34).string(message.clientOpId);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -8691,7 +8747,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteModifyAckMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteModifyAckMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -8728,12 +8794,26 @@ export const proto = $root.proto = (() => {
                                 delete message.pathHash;
                             continue;
                         }
+                    case 4: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -8753,7 +8833,7 @@ export const proto = $root.proto = (() => {
             NoteModifyAckMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -8780,6 +8860,9 @@ export const proto = $root.proto = (() => {
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     if (!$util.isString(message.pathHash))
                         return "pathHash: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
                 return null;
             };
 
@@ -8817,6 +8900,9 @@ export const proto = $root.proto = (() => {
                 if (object.pathHash != null)
                     if (typeof object.pathHash !== "string" || object.pathHash.length)
                         message.pathHash = $String(object.pathHash);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
                 return message;
             };
 
@@ -8845,6 +8931,7 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.path = "";
                     object.pathHash = "";
+                    object.clientOpId = "";
                 }
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
@@ -8857,6 +8944,8 @@ export const proto = $root.proto = (() => {
                     object.path = message.path;
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     object.pathHash = message.pathHash;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
                 return object;
             };
 

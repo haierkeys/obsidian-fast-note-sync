@@ -206,6 +206,27 @@ async function flushMicrotasks(count = 20) {
 }
 
 (async () => {
+  { // vNext: delayed and duplicate receipts must not consume another upload.
+    const f = fixture("a.md", "first");
+    await notes.noteModify(f.file, f.plugin);
+    f.edit("second", 200);
+    await notes.noteModify(f.file, f.plugin);
+    const [first, second] = f.sent.map(s => s.data.clientOpId);
+    assert.ok(first && second && first !== second);
+    const ack = clientOpId => notes.receiveNoteModifyAck({path:"a.md",clientOpId}, f.plugin);
+    await ack("unrelated");
+    assert.equal(f.released.length, 0);
+    await ack(second);
+    assert.equal(f.valid("a.md"), hash("second"));
+    await ack(second);
+    assert.equal(f.released.length, 1);
+    await ack(first);
+    assert.equal(f.released.length, 2);
+    assert.equal(f.base.get("a.md"), hash("second"));
+    assert.equal(f.plugin.pendingNoteModifies.has("a.md"), false);
+    assert.equal(timers.size, 0);
+  }
+
   { // Normal Ack: content unchanged, cache keeps the sent hash with its frozen stat
     const f = fixture("a.md", "v1");
     await notes.noteModify(f.file, f.plugin);
