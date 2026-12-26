@@ -533,9 +533,9 @@ export const isPathInConfigSyncDirs = function (path: string, plugin: FastSync):
 
   // 2. Check localStorage virtual directory prefix.
   // 2. 检查是否为 localStorage 虚拟目录。
-  const storagePrefix = plugin.localStorageManager.syncPathPrefix
+  const storagePrefix = plugin.localStorageManager?.syncPathPrefix
 
-  if (normalizedPath === storagePrefix || normalizedPath.startsWith(storagePrefix)) return true
+  if (storagePrefix && (normalizedPath === storagePrefix || normalizedPath.startsWith(storagePrefix))) return true
 
   // 3. Check user-defined custom config sync directories.
   // 3. 检查是否为用户定义的自定义同步目录。

@@ -3,8 +3,9 @@ import { TAbstractFile, Platform, TFile, TFolder, Menu, MenuItem, normalizePath 
 import { noteModify, noteDelete, noteRename, noteDeleteByPath } from "../sync/operator_note";
 import { fileModify, fileDelete, fileRename, fileDeleteByPath } from "../sync/operator_file";
 import { folderModify, folderDelete, folderRename } from "../sync/operator_folder";
+import { isWatchableConfigPath } from "../sync/operator_config";
 import { NoteHistoryModal } from "../../views/note-history/history-modal";
-import { dump, isPathInConfigSyncDirs } from "./helpers";
+import { dump, configIsPathExcluded, isPathInConfigSyncDirs } from "./helpers";
 import { ShareModal } from "../../views/share-modal";
 import type FastSync from "../../main";
 import { $ } from "../../i18n/lang";
@@ -57,6 +58,28 @@ export class EventManager {
     this.plugin.registerEvent(app.vault.on("raw", this.watchRaw))
 
     this.plugin.fileHashManager.scanIndex.listen(true)
+    this.plugin.configHashManager.resetInventory(true)
+
+    // Give startup and editing priority over idle audits. / 后台巡检让路给启动和编辑。
+    let resume = Date.now() + 30_000
+    let expected = Date.now() + 2000
+    this.plugin.registerEvent(app.workspace.on("editor-change", () => {
+      resume = Math.max(resume, Date.now() + 3000)
+    }))
+    this.plugin.registerInterval(window.setInterval(() => {
+      const now = Date.now()
+      const delay = now - expected
+      expected = now + 2000
+      if (
+        now >= resume &&
+        delay <= 36 &&
+        activeDocument.visibilityState === "visible" &&
+        !this.plugin.isSyncing &&
+        !this.plugin.syncState?.activeSyncContext
+      ) {
+        this.plugin.fileHashManager.auditSlice()
+      }
+    }, 2000))
 
     // Workspace events
     // 工作区事件
@@ -96,6 +119,7 @@ export class EventManager {
    */
   public stop() {
     this.plugin.fileHashManager?.scanIndex?.listen(false)
+    this.plugin.configHashManager?.resetInventory(false)
     this.rawEventTimers.forEach((timer) => window.clearTimeout(timer))
     this.rawEventTimers.clear()
     this.pendingRenamePaths.clear()
@@ -175,6 +199,7 @@ export class EventManager {
 
   private onVisibilityChange = () => {
     if (activeDocument.visibilityState === "hidden") {
+      this.plugin.configHashManager.resetInventory()
       this.plugin.fileHashManager.scanIndex.reset()
       if (this.plugin.settings.autoPauseMinimized) {
         dump("Obsidian minimized, auto-pausing sync")
@@ -323,6 +348,15 @@ export class EventManager {
 
   private watchRaw = (path: string, ctx?: unknown) => {
     if (!path) return
+    const normalizedPath = normalizePath(path)
+    if (
+      this.plugin.settings.configSyncEnabled &&
+      !this.plugin.ignoredConfigFiles.has(normalizedPath) &&
+      isWatchableConfigPath(normalizedPath, this.plugin) &&
+      !configIsPathExcluded(normalizedPath, this.plugin)
+    ) {
+      this.plugin.configHashManager.observeConfig(normalizedPath)
+    }
 
     // Verify WebSocket authentication status.
     // 检查 WebSocket 认证状态。

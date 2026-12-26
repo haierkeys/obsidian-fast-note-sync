@@ -404,7 +404,61 @@ export async function scanVaultForSync(
   }
 
   const configDirs = [plugin.app.vault.configDir, ...getConfigSyncCustomDirs(plugin)];
-  const configPaths = plugin.settings.configSyncEnabled && shouldSyncConfigs ? await configAllPaths(configDirs, plugin) : [];
+  const needsConfigs = plugin.settings.configSyncEnabled && shouldSyncConfigs;
+  const configRound = needsConfigs ? plugin.configHashManager?.beginInventory?.(isLoadLastTime) : undefined;
+  let listed = true;
+  let usingConfigSubset = Boolean(configRound?.subset);
+  let configPaths: string[] = [];
+  const preStatedConfigs = new Map<string, NonNullable<Awaited<ReturnType<typeof plugin.app.vault.adapter.stat>>>>();
+
+  if (needsConfigs) {
+    if (configRound?.subset) {
+      let subsetValid = true;
+      let preStatCount = 0;
+      for (const path of configRound.subset) {
+        if (++preStatCount % 20 === 0) {
+          await sleep(0);
+          if (isPluginUnloading) {
+            plugin.syncState.activeSyncContext = null;
+            return { aborted: true };
+          }
+          if (plugin.syncState.activeSyncContext !== context) {
+            dump(`[SyncContext] Scan (context=${context}) superseded, aborting config scan.`);
+            return { aborted: true };
+          }
+        }
+        if (configIsPathExcluded(path, plugin)) continue;
+        try {
+          const stat = await plugin.app.vault.adapter.stat(normalizePath(path));
+          if (!stat || stat.type === "folder") {
+            subsetValid = false;
+            break;
+          }
+          preStatedConfigs.set(path, stat);
+        } catch {
+          subsetValid = false;
+          break;
+        }
+      }
+      if (subsetValid) {
+        configPaths = configRound.subset;
+      } else {
+        usingConfigSubset = false;
+        preStatedConfigs.clear();
+        if (isPluginUnloading) {
+          plugin.syncState.activeSyncContext = null;
+          return { aborted: true };
+        }
+        if (plugin.syncState.activeSyncContext !== context) {
+          dump(`[SyncContext] Scan (context=${context}) superseded, aborting config scan.`);
+          return { aborted: true };
+        }
+        configPaths = await configAllPaths(configDirs, plugin, () => { listed = false; });
+      }
+    } else {
+      configPaths = await configAllPaths(configDirs, plugin, () => { listed = false; });
+    }
+  }
 
   let configCount = 0;
   const totalConfigs = configPaths.length;
@@ -436,8 +490,8 @@ export async function scanVaultForSync(
     try {
       if (configIsPathExcluded(path, plugin)) continue;
       const fullPath = normalizePath(path);
-      const stat = await plugin.app.vault.adapter.stat(fullPath);
-      if (!stat) continue;
+      const stat = preStatedConfigs.get(path) ?? await plugin.app.vault.adapter.stat(fullPath);
+      if (!stat || stat.type === "folder") { listed = false; continue; }
       if (isLargeBinarySyncRisk(stat.size, plugin)) {
         dump(`Skip scanning large config file (${describeBinarySyncLimit(plugin)} limit): ${path}`, stat.size);
         continue;
@@ -445,11 +499,13 @@ export async function scanVaultForSync(
       if (
         isLoadLastTime &&
         stat.mtime < Number(plugin.localStorageManager.getMetadata("lastConfigSyncTime")) &&
+        plugin.configHashManager.getValidHash(path, stat.mtime, stat.size) !== null &&
         !plugin.pendingConfigModifies.has(path)
       ) {
         continue;
       }
 
+      configRound?.retry.add(path);
       if (stat.size > 2 * 1024 * 1024) {
         SyncLogManager.getInstance().addOrUpdateLog({
           id: hashingLogId,
@@ -481,6 +537,7 @@ export async function scanVaultForSync(
         size: stat.size,
       });
     } catch (e) {
+      listed = false;
       const errorMsg = e instanceof Error ? e.message : String(e);
       console.warn(`[FastNoteSync] skipping invalid config file ${path}: ${errorMsg}`);
       dump(`Error processing config file ${path}:`, e);
@@ -494,7 +551,9 @@ export async function scanVaultForSync(
     }
   }
 
-  if (plugin.settings.configSyncEnabled && shouldSyncConfigs && plugin.settings.offlineDeleteSyncEnabled) {
+  // Partial listings can prove presence only. / 不完整清单只能证明存在，不能判断删除。
+  const canCompare = () => listed && !usingConfigSubset && (configRound?.current() ?? true);
+  if (needsConfigs && canCompare() && plugin.settings.offlineDeleteSyncEnabled) {
     if (plugin.configHashManager && plugin.configHashManager.isReady()) {
       const trackedConfigPaths = plugin.configHashManager.getAllPaths();
       const localConfigPathsSet = new Set(configPaths);
@@ -509,7 +568,7 @@ export async function scanVaultForSync(
         }
       }
     }
-  } else if (plugin.settings.configSyncEnabled && shouldSyncConfigs && isLoadLastTime) {
+  } else if (needsConfigs && canCompare() && isLoadLastTime) {
     if (plugin.configHashManager && plugin.configHashManager.isReady()) {
       const trackedConfigPaths = plugin.configHashManager.getAllPaths();
       const localConfigPathsSet = new Set(configPaths);
@@ -525,6 +584,10 @@ export async function scanVaultForSync(
       }
     }
   }
+
+  if (!canCompare()) { delConfigs.length = 0; missingConfigs.length = 0; }
+  configRound?.finish(configPaths, listed && !delConfigs.length && !missingConfigs.length &&
+    plugin.syncState.activeSyncContext === context, !usingConfigSubset);
 
   let fileTime = 0,
     noteTime = 0,

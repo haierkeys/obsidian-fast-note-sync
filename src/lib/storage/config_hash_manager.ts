@@ -1,7 +1,7 @@
 import { normalizePath } from "obsidian";
 
 import { hashContentAsync, dump, dumpError, configIsPathExcluded, getConfigSyncCustomDirs, showSyncNotice, hashFileAsync, debounce, LocalStateFileMirror } from "../utils/helpers";
-import { configAllPaths } from "../sync/operator_config";
+import { configAllPaths, isWatchableConfigPath } from "../sync/operator_config";
 import { $ } from "../../i18n/lang";
 import type FastSync from "../../main";
 
@@ -23,6 +23,67 @@ interface HashCache {
  * 负责管理配置文件路径与哈希值的映射关系，存储在 localStorage 中。
  */
 export class ConfigHashManager {
+    private listening = false;
+    private revision = 0;
+    private manifest?: { paths: Set<string>; time: number; scope: string; cursor: number };
+    private changed = new Set<string>();
+
+    private isVirtualPath(path: string): boolean {
+        const prefix = this.plugin.localStorageManager?.syncPathPrefix;
+        return typeof prefix === "string" && prefix.length > 0 && path.startsWith(prefix);
+    }
+
+    /** Invalidate independently of the note/attachment inventory. / 配置与笔记附件清单独立失效。 */
+    resetInventory(active = this.listening): void {
+        this.revision++;
+        this.listening = active;
+        this.manifest = undefined;
+        this.changed.clear();
+    }
+
+    /** Never admit unknown paths past the directory whitelist. / 未知路径必须重新走目录白名单。 */
+    observeConfig(path: string): void {
+        const normalizedPath = normalizePath(path);
+        if (
+            typeof isWatchableConfigPath === "function" &&
+            (!isWatchableConfigPath(normalizedPath, this.plugin) || configIsPathExcluded(normalizedPath, this.plugin))
+        ) {
+            return;
+        }
+        this.revision++;
+        if (!this.manifest?.paths.has(normalizedPath)) this.resetInventory();
+        else this.changed.add(normalizedPath);
+        const hash = this.getPathHash(normalizedPath);
+        if (hash && this.hashMap.get(normalizedPath)?.mtime) this.setBaselineHash(normalizedPath, hash);
+    }
+
+    beginInventory(incremental: boolean) {
+        if (!this.listening) return;
+        const scope = JSON.stringify(this.plugin.settings);
+        const cursor = Number(this.plugin.localStorageManager.getMetadata("lastConfigSyncTime"));
+        const now = Date.now();
+        const manifest = this.manifest;
+        const pending = this.plugin.pendingConfigModifies;
+        const generation = ++this.revision;
+        const current = () => generation === this.revision;
+        const subset = incremental && manifest && scope === manifest.scope && cursor >= manifest.cursor &&
+            now >= manifest.time && now - manifest.time < 300_000 && pending.size === 0
+            ? Array.from(this.changed) : undefined;
+        const retry = new Set<string>();
+        return {
+            subset, retry, current,
+            finish: (paths: string[], complete: boolean, isFull = !subset) => {
+                if (!current()) return;
+                if (!complete || retry.size > 4096) { this.resetInventory(); return; }
+                this.manifest = !isFull && manifest
+                    ? manifest
+                    : { paths: new Set(paths.map((p) => normalizePath(p))), scope, cursor, time: now };
+                this.manifest.cursor = cursor;
+                this.changed = retry;
+            },
+        };
+    }
+
     private plugin: FastSync;
     private hashMap: Map<string, HashCache> = new Map();
     private storageKey: string;
@@ -284,7 +345,24 @@ export class ConfigHashManager {
      * @param size File size in bytes / 文件大小（字节）
      */
     setFileHash(path: string, hash: string, mtime: number = 0, size: number = 0): void {
+        const normalizedPath = normalizePath(path);
+        const existed = this.hashMap.has(path);
         this.hashMap.set(path, { hash, mtime, size });
+        if (mtime === 0 && size === 0) {
+            if (this.manifest?.paths.has(normalizedPath)) {
+                this.changed.add(normalizedPath);
+                this.revision++;
+            } else if (this.manifest && !this.isVirtualPath(normalizedPath)) {
+                this.resetInventory();
+            } else {
+                this.revision++;
+            }
+        } else if (
+            !this.isVirtualPath(normalizedPath) &&
+            (!existed || (this.manifest && !this.manifest.paths.has(normalizedPath)))
+        ) {
+            this.resetInventory();
+        }
         this.scheduleSave();
     }
 
@@ -299,6 +377,15 @@ export class ConfigHashManager {
      * @param hash Confirmed baseline hash / 已确认的基准哈希
      */
     setBaselineHash(path: string, hash: string): void {
+        const normalizedPath = normalizePath(path);
+        if (this.manifest?.paths.has(normalizedPath)) {
+            this.changed.add(normalizedPath);
+            this.revision++;
+        } else if (this.manifest && !this.isVirtualPath(normalizedPath)) {
+            this.resetInventory();
+        } else {
+            this.revision++;
+        }
         this.hashMap.set(path, { hash, mtime: 0, size: 0 });
         this.scheduleSave();
     }
@@ -311,12 +398,26 @@ export class ConfigHashManager {
      */
     async setFileHashes(entries: Iterable<[string, string]>, getStat?: (path: string) => Promise<{ mtime?: number; size?: number } | null | undefined> | { mtime?: number; size?: number } | null | undefined): Promise<void> {
         let changed = false;
+        let needsReset = false;
         for (const [path, hash] of entries) {
+            const normalizedPath = normalizePath(path);
+            const existed = this.hashMap.has(path);
             const stat = await getStat?.(path);
             this.hashMap.set(path, { hash, mtime: stat?.mtime || 0, size: stat?.size || 0 });
             changed = true;
+            if (!this.isVirtualPath(normalizedPath)) {
+                if (this.manifest?.paths.has(normalizedPath)) {
+                    this.changed.add(normalizedPath);
+                } else if (this.manifest || !existed) {
+                    needsReset = true;
+                }
+            }
         }
-        if (changed) this.saveToStorage();
+        if (changed) {
+            if (needsReset) this.resetInventory();
+            else this.revision++;
+            this.saveToStorage();
+        }
     }
 
     /**
@@ -344,7 +445,14 @@ export class ConfigHashManager {
      * @param path Config path / 配置路径
      */
     removeFileHash(path: string): void {
-        const deleted = this.hashMap.delete(path);
+        const normalizedPath = normalizePath(path);
+        const deleted = this.hashMap.delete(path) || (normalizedPath !== path && this.hashMap.delete(normalizedPath));
+        const removedFromManifest = (this.manifest?.paths.delete(path) ?? false) ||
+            (normalizedPath !== path && (this.manifest?.paths.delete(normalizedPath) ?? false));
+        const removedFromChanged = this.changed.delete(path) || (normalizedPath !== path && this.changed.delete(normalizedPath));
+        if (deleted || removedFromManifest || removedFromChanged) {
+            this.revision++;
+        }
         if (deleted) {
             this.scheduleSave();
         }
@@ -357,8 +465,18 @@ export class ConfigHashManager {
      */
     removeFileHashes(paths: Iterable<string>): void {
         let changed = false;
+        let inventoryChanged = false;
         for (const path of paths) {
-            changed = this.hashMap.delete(path) || changed;
+            const normalizedPath = normalizePath(path);
+            const deleted = this.hashMap.delete(path) || (normalizedPath !== path && this.hashMap.delete(normalizedPath));
+            const removedFromManifest = (this.manifest?.paths.delete(path) ?? false) ||
+                (normalizedPath !== path && (this.manifest?.paths.delete(normalizedPath) ?? false));
+            const removedFromChanged = this.changed.delete(path) || (normalizedPath !== path && this.changed.delete(normalizedPath));
+            changed = deleted || changed;
+            inventoryChanged = deleted || removedFromManifest || removedFromChanged || inventoryChanged;
+        }
+        if (inventoryChanged) {
+            this.revision++;
         }
         if (changed) this.scheduleSave();
     }
@@ -485,6 +603,7 @@ export class ConfigHashManager {
      * 清理哈希表内容。
      */
     clearAll(): void {
+        this.resetInventory();
         this.hashMap.clear();
         this.saveToStorage();
     }
@@ -496,6 +615,7 @@ export class ConfigHashManager {
      * 当配置排除设置变更时调用。
      */
     cleanupExcludedHashes(): void {
+        this.resetInventory();
         let deletedCount = 0;
         for (const path of this.hashMap.keys()) {
             if (configIsPathExcluded(path, this.plugin)) {
