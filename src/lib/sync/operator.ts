@@ -597,6 +597,7 @@ export const handleSync = async function (
       plugin.configSyncEnd = true;
     }
 
+    const floors = plugin.websocket?.prepareReplay?.();
     const scanResult = await scanVaultForSync(plugin, {
       context,
       isLoadLastTime,
@@ -607,6 +608,11 @@ export const handleSync = async function (
     if (scanResult.aborted) return;
 
     const { noteData, fileData, configData, folderData } = scanResult;
+    if (floors) {
+      for (const [kind, payload] of [["note", noteData], ["file", fileData], ["setting", configData], ["folder", folderData]] as const) {
+        payload.lastTime = Math.min(payload.lastTime || 0, floors.get(kind) ?? Infinity);
+      }
+    }
 
     if (plugin.settings.syncEnabled || plugin.settings.configSyncEnabled) {
       SyncLogManager.getInstance().addOrUpdateLog({

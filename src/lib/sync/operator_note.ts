@@ -25,18 +25,20 @@ export {
   clearEmptyNoteProbes,
 };
 
-// 笔记上传在途发送记录：每个路径一条 FIFO 队列，保存真正发出时使用的 {hash, mtime, size}。
-// Ack 按到达顺序消费队首，只确认那次发送的内容，避免把旧哈希配到新 stat 上（#325 / #304）。
-// In-flight note upload snapshots: one FIFO queue per path holding the {hash, mtime, size}
-// actually sent. Acks consume the head in arrival order and confirm only that sent content, so
-// an old hash is never paired with a newer file stat (#325 / #304).
+// Match echoed operation IDs first. Older servers still use per-path FIFO.
+// 新服务端按操作 ID 确认，旧服务端仍按路径顺序确认。
+let nextNoteOp = 0;
 interface NoteUploadSnapshot {
+  clientOpId: string;
+  pageIndex?: number;
+  superseded?: boolean;
   hash: string;
   mtime: number;
   size: number;
 }
 
 interface NoteUploadGuard {
+  verifying: Map<string, NoteUploadSnapshot>;
   snapshots: Map<string, NoteUploadSnapshot[]>;
   reuploadTimers: Map<string, number>;
   epoch: number;
@@ -52,7 +54,7 @@ function noteUploadGuardKey(path: string): string {
 function noteUploadGuard(plugin: FastSync): NoteUploadGuard {
   let guard = noteUploadGuards.get(plugin);
   if (!guard) {
-    guard = { snapshots: new Map<string, NoteUploadSnapshot[]>(), reuploadTimers: new Map<string, number>(), epoch: 0 };
+    guard = { verifying: new Map(), snapshots: new Map<string, NoteUploadSnapshot[]>(), reuploadTimers: new Map<string, number>(), epoch: 0 };
     noteUploadGuards.set(plugin, guard);
   }
   return guard;
@@ -74,12 +76,17 @@ function recordNoteUploadSnapshot(plugin: FastSync, path: string, snapshot: Note
   while (queue.length > MAX_NOTE_UPLOAD_SNAPSHOTS) queue.shift();
 }
 
-function consumeNoteUploadSnapshot(plugin: FastSync, path: string): NoteUploadSnapshot | undefined {
+function consumeNoteUploadSnapshot(plugin: FastSync, path: string, id?: string): NoteUploadSnapshot | undefined {
   const guard = noteUploadGuard(plugin);
   const key = noteUploadGuardKey(path);
   const queue = guard.snapshots.get(key);
   if (!queue || queue.length === 0) return undefined;
-  const snapshot = queue.shift();
+  const index = id ? queue.findIndex(entry => entry.clientOpId === id) : 0;
+  if (index < 0) return undefined;
+  const [snapshot] = queue.splice(index, 1);
+  // A late receipt can finish accounting but must not roll back a newer baseline.
+  // 迟到的回执仅用于完成计数，不能覆盖更新的基准。
+  for (let i = 0; i < index; i++) queue[i].superseded = true;
   if (queue.length === 0) guard.snapshots.delete(key);
   return snapshot;
 }
@@ -89,6 +96,7 @@ function clearNoteUploadPathGuard(plugin: FastSync, path: string): void {
   if (!guard) return;
   const key = noteUploadGuardKey(path);
   guard.snapshots.delete(key);
+  guard.verifying.delete(key);
   const timer = guard.reuploadTimers.get(key);
   if (timer !== undefined) {
     window.clearTimeout(timer);
@@ -110,6 +118,7 @@ export function cleanupNoteUploadGuards(plugin: FastSync): void {
   guard.epoch++;
   for (const timer of guard.reuploadTimers.values()) window.clearTimeout(timer);
   guard.reuploadTimers.clear();
+  guard.verifying.clear();
   guard.snapshots.clear();
 }
 
@@ -240,8 +249,9 @@ export const noteModify = async function (file: TAbstractFile, plugin: FastSync,
         plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
       }
       if (!await plugin.concurrencyLimiter.waitForSlot(file.path)) return
-      recordNoteUploadSnapshot(plugin, file.path, { hash: contentHash, mtime: sentMtime, size: sentSize })
-      void plugin.websocket.SendMessage("NoteModify", data)
+      const clientOpId = "n-" + Date.now().toString(36) + "-" + (++nextNoteOp).toString(36)
+      recordNoteUploadSnapshot(plugin, file.path, { clientOpId, hash: contentHash, mtime: sentMtime, size: sentSize })
+      void plugin.websocket.SendMessage("NoteModify", { ...data, clientOpId })
       dump(`Note modify send`, data.path, data.contentHash, data.mtime, data.pathHash)
     } finally {
       plugin.removeIgnoredFile(file.path)
@@ -563,6 +573,7 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
         // 服务端推送内容覆盖本地，清掉该路径残留的发送快照与补传 timer
         clearNoteUploadPathGuard(plugin, data.path)
         plugin.pendingNoteDeleteAcks.delete(data.path)
+        if (data.receipt) plugin.websocket.confirmApplied(data.receipt)
       } finally {
         window.setTimeout(() => {
           plugin.removeIgnoredFile(normalizedPath)
@@ -682,8 +693,9 @@ export const receiveNoteUpload = async function (data: ReceivePathMessage, plugi
     plugin.removeIgnoredFile(file.path)
     return
   }
-  recordNoteUploadSnapshot(plugin, file.path, { hash: contentHash, mtime: sentMtime, size: sentSize })
-  void plugin.websocket.SendMessage("NoteModify", sendData, undefined, () => {
+  const clientOpId = "n-" + Date.now().toString(36) + "-" + (++nextNoteOp).toString(36)
+  recordNoteUploadSnapshot(plugin, file.path, { clientOpId, pageIndex: data.pageIndex, hash: contentHash, mtime: sentMtime, size: sentSize })
+  void plugin.websocket.SendMessage("NoteModify", { ...sendData, clientOpId }, undefined, () => {
     plugin.removeIgnoredFile(file.path)
   }, (data as ReceivePathMessage & { context?: string }).context)
   dump(`Note modify send`, sendData.path, sendData.contentHash, sendData.mtime, sendData.pathHash)
@@ -1009,19 +1021,20 @@ export const receiveNoteSyncRename = async function (data: { path: string, oldPa
 }
 
 /**
- * Receive NoteModifyAck: consume the matching send snapshot FIFO, verify current disk content,
+ * Receive NoteModifyAck: match the operation ID or fall back to FIFO, verify current disk content,
  * then cache safely, advance only the baseline, or schedule a re-upload.
- * 收到 NoteModifyAck：按 FIFO 取出对应发送快照，校验当前磁盘内容后再决定写缓存、只推进基准或补传。
+ * 收到 NoteModifyAck：按操作 ID 或旧版 FIFO 取出发送快照，校验当前磁盘内容后再决定写缓存、只推进基准或补传。
  * @param data NoteModifyAck payload / NoteModifyAck 消息载荷
  * @param plugin Plugin instance / 插件实例
  */
-export const receiveNoteModifyAck = async function (data: { lastTime?: number; path?: string }, plugin: FastSync) {
+export const receiveNoteModifyAck = async function (data: { clientOpId?: string; lastTime?: number; path?: string }, plugin: FastSync) {
   // Server confirmed the write: never pair the sent hash with the Ack-time disk stat directly (#325 / #304)
   // 服务端确认笔记写入成功：不再把发送时哈希直接配到 Ack 时刻的磁盘 stat 上（#325 / #304）
   const path = data.path
   const key = path ? noteUploadGuardKey(path) : ""
   const epoch = noteUploadGuard(plugin).epoch
-  const snapshot = path ? consumeNoteUploadSnapshot(plugin, path) : undefined
+  const snapshot = path ? consumeNoteUploadSnapshot(plugin, path, data.clientOpId) : undefined
+  if (data.clientOpId && !snapshot) return
   const pendingHash = path ? plugin.pendingNoteModifies.get(path) : undefined
   const ackedHash = snapshot?.hash ?? pendingHash
 
@@ -1039,15 +1052,18 @@ export const receiveNoteModifyAck = async function (data: { lastTime?: number; p
   // triggered it — doesn't belong to any page, falls back to the legacy path (unchanged semantics)
   // 该 Ack 若对应服务端 NeedPush 驱动的上传，查表取回其所属下载页归账（供 ack 水位线推进）；
   // 查不到说明是本地用户自发编辑触发的 Ack，不属于任何页，走旧路径（现状语义不变）
-  const pushPageIndex = path ? plugin.syncState.pendingNotePushPageIndex.get(path) : undefined;
-  if (path) plugin.syncState.pendingNotePushPageIndex.delete(path)
+  const page = path ? plugin.syncState.pendingNotePushPageIndex.get(path) : undefined
+  const pushPageIndex = data.clientOpId ? snapshot?.pageIndex : page
+  if (path && page === pushPageIndex) plugin.syncState.pendingNotePushPageIndex.delete(path)
   plugin.recordSyncCompleted('note', pushPageIndex)
+  if (snapshot?.superseded) return
 
   if (ackedHash === undefined) {
     if (path) dump(`NoteModifyAck received for non-pending path: ${path}`)
     return
   }
   if (!path) return
+  if (snapshot) noteUploadGuard(plugin).verifying.set(key, snapshot)
 
   const file = plugin.app.vault.getFileByPath(normalizePath(path))
   let currentHash: string | null = null
@@ -1074,7 +1090,9 @@ export const receiveNoteModifyAck = async function (data: { lastTime?: number; p
   // timers and re-upload instead of rebuilding the guard for a dead lifecycle.
   if (!isNoteUploadGuardEpochActive(plugin, epoch)) return
   const guard = noteUploadGuards.get(plugin)
-  const hasLaterInFlight = (guard?.snapshots.get(key)?.length ?? 0) > 0
+  if (snapshot && guard?.verifying.get(key) !== snapshot) return
+  guard?.verifying.delete(key)
+  const hasLaterInFlight = guard?.snapshots.get(key)?.some(item => !item.superseded) ?? false
   // 重新读取 pending：await 期间同路径可能有新的上传把 pending 改成新哈希
   // Re-read pending after the await: a newer upload on this path may have replaced it
   const currentPending = plugin.pendingNoteModifies.get(path)

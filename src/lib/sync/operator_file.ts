@@ -1133,6 +1133,26 @@ export const receiveFileSyncChunkDownload = async function (data: FileSyncChunkD
     progress: isTotalChunksZero ? 100 : 0,
   });
 
+  if (data.window && data.totalChunks > 0) {
+    const fail = (error: unknown) => {
+      if (plugin.fileDownloadSessions.get(data.sessionId) !== session) return;
+      plugin.websocket.requestChunk(data.sessionId, -1);
+      void runtime.downloadStorage.failSession(plugin, session, formatDownloadError(error), s => runtime.downloadGuard.release(s));
+    };
+    if (!Number.isSafeInteger(data.chunkSize) || data.chunkSize < 65536 ||
+        !Number.isSafeInteger(data.size) || data.size <= 0 ||
+        Math.ceil(data.size / data.chunkSize) !== data.totalChunks) {
+      fail(new Error("Invalid download geometry"));
+      return;
+    }
+    const { DownloadWindow } = await import("./download_window");
+    session.credits = new DownloadWindow(data.size, data.chunkSize, Platform.isMobile,
+      () => Promise.resolve(undefined),
+      index => plugin.fileDownloadSessions.get(data.sessionId) === session && plugin.websocket.requestChunk(data.sessionId, index),
+      fail, () => activeDocument.hidden || plugin.pendingNoteModifies.size > 0,
+      () => plugin.fileDownloadSessions.size);
+    void session.credits.pump();
+  }
   if (data.totalChunks === 0) {
     const finalSession = plugin.fileDownloadSessions.get(data.sessionId);
     if (finalSession) {
@@ -1217,7 +1237,7 @@ export const handleFileChunkDownload = async function (buf: ArrayBuffer | Blob, 
   const chunkIndexBytes = new Uint8Array(binaryData, 36, 4);
   const view = new DataView(chunkIndexBytes.buffer, chunkIndexBytes.byteOffset, 4);
   const chunkIndex = view.getUint32(0, false);
-  const chunkData = binaryData.slice(40);
+  let chunkData = binaryData.slice(40);
 
   const session = plugin.fileDownloadSessions.get(sessionId);
   if (!session) {
@@ -1243,6 +1263,8 @@ export const handleFileChunkDownload = async function (buf: ArrayBuffer | Blob, 
       return;
     }
 
+    const startedAt = performance.now();
+    if (session.credits) chunkData = session.credits.resolve(chunkIndex, chunkData);
     let isNewChunk = false;
     if (session.tempDir) {
       try {
@@ -1277,6 +1299,7 @@ export const handleFileChunkDownload = async function (buf: ArrayBuffer | Blob, 
     }
 
     if (isNewChunk) plugin.downloadedChunksCount++;
+    session.credits?.committed(chunkIndex, performance.now() - startedAt);
 
     const completedCount = runtime.downloadStorage.getCompletedDownloadChunks(session);
     SyncLogManager.getInstance().addOrUpdateLog({

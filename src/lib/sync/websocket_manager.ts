@@ -24,6 +24,77 @@ export { formatAuthorizationError } from "./websocket_error_handler";
  */
 export class WebSocketManager {
   public client: WebSocketClient;
+  private head?: { scope: string; epoch: string; seq: number; floors: Map<string, number> };
+  private roundHead?: typeof this.head;
+
+  public requestChunk(session: string, index: number) {
+    if (!this.isAuth || !this.isConnected()) return false;
+    this.client.Send("SyncChunk", { vault: this.plugin.settings.vault, session, index, cancel: index < 0 });
+    return true;
+  }
+
+  public confirmApplied(receipt: string) {
+    if (this.isAuth && receipt) this.client.Send("SyncApplied", { vault: this.plugin.settings.vault, receipt });
+  }
+
+  private cursorKey() {
+    return "fns-cursor:" + JSON.stringify([this.plugin.settings.api, this.plugin.settings.vault]);
+  }
+
+  private cursor(): {epoch: string; seq: number} | undefined {
+    const value: unknown = this.plugin.app.loadLocalStorage(this.cursorKey());
+    if (value && typeof value === "object" && "epoch" in value && "seq" in value &&
+        typeof value.epoch === "string" && typeof value.seq === "number" && Number.isSafeInteger(value.seq)) {
+      return { epoch: value.epoch, seq: value.seq };
+    }
+  }
+
+  private watch(caps: Record<string, unknown>) {
+    this.head = this.roundHead = undefined;
+    if (!caps.syncSequence && !caps.syncReceipts && !caps.syncWindow) return;
+    const cursor = caps.syncReplay === true ? this.cursor() : undefined;
+    this.client.Send("SyncWatch", {vault: this.plugin.settings.vault, sequence: caps.syncSequence === true,
+      window: caps.syncWindow === true, receipts: caps.syncReceipts === true,
+      ...(cursor ? { replay: true, epoch: cursor.epoch, after: cursor.seq } : {})});
+  }
+
+  private observeHead(data: Record<string, unknown>) {
+    const { epoch, seq, changes } = data;
+    if (typeof epoch !== "string" || !epoch || typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) return;
+    const cursor = this.cursor();
+    const floors = new Map<string, number>();
+    let next = cursor?.seq ?? 0;
+    let inventory = data.inventory === true || cursor?.epoch !== epoch || seq < next;
+    if (!inventory && seq !== next && Array.isArray(changes) && changes.length <= 256) {
+      for (const item of changes as Record<string, unknown>[]) {
+        if (!item || item.seq !== ++next || typeof item.kind !== "string" ||
+            !["note","file","folder","setting"].includes(item.kind) ||
+            typeof item.stamp !== "number" || !Number.isSafeInteger(item.stamp) || item.stamp < 1) {
+          inventory = true;
+          break;
+        }
+        floors.set(item.kind, Math.min(floors.get(item.kind) ?? Infinity, item.stamp - 1));
+      }
+    }
+    if (inventory || next !== seq) for (const kind of ["note","file","folder","setting"]) floors.set(kind, 0);
+    this.head = { scope: this.cursorKey(), epoch, seq, floors };
+  }
+
+  // Only rewind an existing watermark. Never advance it on a server hint.
+  // 服务端提示只允许回退时间水位，不能替代已落盘的确认。
+  public prepareReplay() {
+    this.roundHead = this.head?.scope === this.cursorKey() ? this.head : undefined;
+    return this.roundHead?.floors;
+  }
+
+  public finishReplay(success: boolean) {
+    const head = this.roundHead;
+    this.roundHead = undefined;
+    if (!head || !success || head.scope !== this.cursorKey()) return;
+    try { this.plugin.app.saveLocalStorage(head.scope, {epoch: head.epoch, seq: head.seq}); }
+    catch { return; }
+    if (head === this.head) this.head = undefined;
+  }
   private plugin: FastSync;
   // Lazily initialized to stay compatible with prototype-based test doubles.
   // 懒初始化以兼容无构造调用（如 Object.create(WebSocketManager.prototype)）。
@@ -117,6 +188,7 @@ export class WebSocketManager {
         dump("Service authorization");
       },
       onClose: (_client, code, reason) => {
+        this.head = this.roundHead = undefined;
         SyncLogManager.getInstance().addLog("error", "ConnectionClosed",
           `WebSocket closed: ${code} ${reason}`, "error");
         if (this.plugin.isSyncing) {
@@ -373,6 +445,7 @@ export class WebSocketManager {
     if (msgAction === WSAction.ClientReceiveAuth) {
       this.getHandshakeCoordinator().handleAuthResponse(data, this.plugin, this.client, () => {
         this.sendClientInfo();
+        if (data.data) this.watch(data.data);
         void this.StartHandle();
       });
       return;
@@ -388,6 +461,10 @@ export class WebSocketManager {
       return;
     }
 
+    if (msgAction === "SyncHead" && this.isAuth && data.vault === this.plugin.settings.vault && data.data) {
+      this.observeHead(data.data);
+      return;
+    }
     const filter = this.getMessageFilter();
     if (!filter.shouldAcceptMessage(msgAction, data, this.plugin)) {
       return;

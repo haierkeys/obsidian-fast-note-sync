@@ -3,6 +3,7 @@
  * WebSocket 结构化消息信封定义与类型守卫。
  */
 export interface StructuredMessageData {
+  receipt?: string;
   code: number;
   status?: boolean;
   message?: string;
