@@ -115,6 +115,7 @@ const clearSentFileUploadsForPath = (plugin: FastSync, path: string): void => {
  */
 const clearFileUploadStateForPath = (plugin: FastSync, path: string): void => {
   clearSentFileUploadsForPath(plugin, path);
+  plugin.syncState?.announcedUploadHashes?.delete(path);
   if (!plugin.pendingUploadHashes) return;
   let removed = false;
   for (const key of new Set([path, normalizePath(path)])) {
@@ -311,6 +312,7 @@ export const fileModify = async function (
       // 将 hash 暂存到 pending map，等待服务端 FileUploadAck 后再写入 hashManager
       plugin.pendingFileDeleteAcks.delete(file.path);
       plugin.pendingUploadHashes.set(file.path, contentHash);
+      plugin.syncState?.announcedUploadHashes?.set(file.path, contentHash);
       plugin.localStorageManager.savePending("pendingUploadHashes", plugin.pendingUploadHashes);
       if (!await plugin.concurrencyLimiter.waitForSlot(file.path)) return;
       runtime.uploadTracker.setContext(file.path, plugin.syncState.activeSyncContext);
@@ -607,6 +609,31 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
       // 哈希直接取自即将上传的字节，避免读取与重新读盘之间文件被改导致字节与哈希不同源。
       const contentHash = await hashArrayBuffer(content);
       logMemorySnapshot(`after upload hash ${file.path}`);
+      // The server records the hash that was announced for this upload, but the content is only read now. If the
+      // file changed in between, or the cached hash that was announced was stale, drop this upload and announce
+      // the file again; otherwise the server would store these bytes under another version's hash.
+      // 服务端按询问时报上去的哈希记录这次上传，内容却在此刻才读取。两者不符（文件中途被改，或报上去的缓存哈希已过期）时
+      // 放弃这次上传并重新询问，否则服务端会把这份内容记在另一个版本的哈希下。
+      const announcedHash = plugin.syncState?.announcedUploadHashes?.get(data.path);
+      if (announcedHash !== undefined && announcedHash !== contentHash) {
+        dump(`File content differs from the announced hash, announcing it again: ${data.path}`);
+        content = null;
+        try {
+          plugin.app.saveLocalStorage(checkpointKey, null);
+        } catch {
+          /* ignore */
+        }
+        plugin.syncState?.announcedUploadHashes?.delete(data.path);
+        plugin.syncState.pendingFilePushPageIndex.delete(data.path);
+        // A stale cache entry would be announced again unchanged / 过期的缓存会被原样再报一次
+        plugin.fileHashManager.removeCachedHash(data.path);
+        runtime.uploadTracker.clearTracking(data.path);
+        plugin.totalChunksToUpload -= actualTotalChunks;
+        plugin.concurrencyLimiter.releaseSlot(data.path);
+        plugin.recordSyncCompleted("file", data.pageIndex);
+        void fileModify(file, plugin, false, true).catch((e) => dumpError(`Failed to announce changed file: ${data.path}`, e));
+        return;
+      }
       // Record the snapshot actually sent; FileUploadAck verifies local content against it.
       // 记录本次实际发送的快照，FileUploadAck 到达时据此校验本地内容是否仍等于上传内容。
       sentSnapshot = { hash: contentHash };
@@ -1687,6 +1714,7 @@ export const receiveFileUploadAck = async function (
     runtime.uploadTracker.clearTracking(path);
     runtime.uploadTracker.clearPathMeta(path);
     sent = runtime.uploadTracker.takeSentUpload(path);
+    plugin.syncState?.announcedUploadHashes?.delete(path);
     confirmedHash = sent?.hash ?? plugin.pendingUploadHashes?.get(path);
     plugin.concurrencyLimiter.releaseSlot(path);
   }

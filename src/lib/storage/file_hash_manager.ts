@@ -394,6 +394,16 @@ export class FileHashManager {
   }
 
   /**
+   * Drop only the local cache entry for a path, keeping its sync baseline (used when the cached hash turned out
+   * not to match the file's content).
+   * 仅丢弃该路径的本地缓存，保留同步基准（用于发现缓存的哈希与文件内容不符时）。
+   * @param path File path / 文件路径
+   */
+  removeCachedHash(path: string): void {
+    if (this.hashMap.delete(path)) this.scheduleSave();
+  }
+
+  /**
    * Remove both cached and baseline hashes for the specified path.
    * 删除指定路径的哈希。
    * @param path File path / 文件路径
