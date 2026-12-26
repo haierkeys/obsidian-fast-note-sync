@@ -1,3 +1,4 @@
+import type { TFile } from "obsidian";
 import { hashContentAsync, dump, isPathExcluded, showSyncNotice, isLargeBinarySyncRisk, describeBinarySyncLimit, logMemorySnapshot, hashFileAsync, debounce, LocalStateFileMirror } from "../utils/helpers";
 import { $ } from "../../i18n/lang";
 import type FastSync from "../../main";
@@ -21,6 +22,7 @@ interface HashCache {
  */
 export class FileHashManager {
   private plugin: FastSync;
+  private readonly edits = new WeakMap<TFile, number>();
   private hashMap: Map<string, HashCache> = new Map();
   // Mapping from file path to acknowledged base hash.
   // 文件路径到已确认基准哈希的映射。
@@ -308,6 +310,26 @@ export class FileHashManager {
       dump("FileHashManager: build failed", error);
       throw error;
     }
+  }
+
+  /**
+   * A missing local cache entry is the persistent dirty marker. Keep the acknowledged
+   * hash for conflict detection and offline deletes, even before authentication.
+   * 通过本地缓存缺项持久化脏路径，离线修改仍保留冲突检测和删除判断所需的确认基准。
+   */
+  markDirty(file: TFile): void {
+    this.edits.set(file, (this.edits.get(file) ?? 0) + 1);
+    this.plugin.scannedNoteHashes.delete(file.path);
+    this.plugin.scannedFileHashes.delete(file.path);
+    if (this.hashMap.delete(file.path)) this.scheduleSave();
+  }
+
+  /** Discard reads overtaken by edits, even with identical stats. / 即使文件属性相同，也丢弃编辑前开始的读取。 */
+  scanGuard(file: TFile): () => boolean {
+    const generation = this.edits.get(file);
+    const { path, stat: { mtime, size } } = file;
+    return () => file.path === path && file.stat.mtime === mtime && file.stat.size === size &&
+      this.edits.get(file) === generation;
   }
 
   /**
