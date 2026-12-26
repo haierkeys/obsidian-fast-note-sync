@@ -149,6 +149,60 @@ function captureDownloadGuard(plugin: FastSync, path: string): NonNullable<FileD
 }
 
 /**
+ * Get the lastFileSyncTime held back for the given sync round, starting a new record for a new round.
+ * 获取指定同步轮次暂存的 lastFileSyncTime，新的一轮从新记录开始。
+ * @param plugin Plugin instance / 插件实例
+ * @param context Sync round context / 同步轮次 context
+ * @returns The round's deferred record / 本轮的暂存记录
+ */
+const deferredFileSyncTime = (plugin: FastSync, context: string): { context: string; end?: number; item: number } => {
+  const current = plugin.syncState.deferredFileSyncTime;
+  if (current && current.context === context) return current;
+  const next = { context, item: 0 };
+  plugin.syncState.deferredFileSyncTime = next;
+  return next;
+};
+
+/**
+ * Advance lastFileSyncTime after an attachment change was applied or acknowledged. During a sync round the
+ * value is held back until the round has finished, because downloads with earlier times may still be queued
+ * or running; advancing past them would skip them on the next incremental sync if the client is killed.
+ * 附件变更落地或被确认后推进 lastFileSyncTime。同步轮次进行中时暂存到本轮结束：更早时间的下载可能仍在排队或进行，
+ * 若此时推进而客户端被杀，下一次增量同步就会跳过它们。
+ * @param plugin Plugin instance / 插件实例
+ * @param lastTime Server time of the change / 该变更的服务端时间
+ */
+const advanceFileSyncTime = (plugin: FastSync, lastTime: number | undefined): void => {
+  if (!lastTime) return;
+  const roundContext = plugin.syncState?.activeSyncContext;
+  if (roundContext) {
+    const deferred = deferredFileSyncTime(plugin, roundContext);
+    if (lastTime > deferred.item) deferred.item = lastTime;
+    return;
+  }
+  if (lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
+    plugin.localStorageManager.setMetadata("lastFileSyncTime", lastTime);
+  }
+};
+
+/**
+ * Apply the lastFileSyncTime held back for a sync round that has finished.
+ * 本轮同步结束后写入暂存的 lastFileSyncTime。
+ * @param plugin Plugin instance / 插件实例
+ * @param context Context of the finished round / 已结束轮次的 context
+ */
+export const applyDeferredFileSyncTime = (plugin: FastSync, context: string | null): void => {
+  const deferred = plugin.syncState.deferredFileSyncTime;
+  plugin.syncState.deferredFileSyncTime = null;
+  if (!deferred || !context || deferred.context !== context) return;
+  if (deferred.end !== undefined) {
+    plugin.localStorageManager.setMetadata("lastFileSyncTime", Math.max(deferred.end, deferred.item));
+  } else if (deferred.item > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
+    plugin.localStorageManager.setMetadata("lastFileSyncTime", deferred.item);
+  }
+};
+
+/**
  * Remove the pending download commit marker for a path.
  * 清除指定路径的未完成下载写盘标记。
  * @param plugin Plugin instance / 插件实例
@@ -855,6 +909,22 @@ export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdate
     }
   }
 
+  // Already have this version (for example a round that was cut off is offered again): don't download it again
+  // 本地已是这个版本（例如被打断的轮次重新下发）：不再重复下载
+  const localFile = plugin.app.vault.getFileByPath(normalizePath(data.path));
+  if (
+    localFile &&
+    data.contentHash &&
+    !runtime.downloadCommits.hasPending(plugin, data.path) &&
+    plugin.fileHashManager.getValidHash(localFile.path, localFile.stat.mtime, localFile.stat.size) === data.contentHash
+  ) {
+    dump(`Skip file download, local copy is already this version: ${data.path}`);
+    plugin.fileHashManager.setFileHash(localFile.path, data.contentHash, localFile.stat.mtime, localFile.stat.size);
+    advanceFileSyncTime(plugin, data.lastTime);
+    plugin.recordSyncCompleted("file", data.pageIndex);
+    return;
+  }
+
   const slotKey = `download_${data.path}`;
   if (!await plugin.concurrencyLimiter.waitForSlot(slotKey, false, -10)) return;
 
@@ -926,9 +996,7 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
     plugin.app.vault.getFileByPath(normalizedPath) instanceof TFile ||
     runtime.downloadCommits.hasPending(plugin, normalizedPath);
   if (hasLocalOrPending && await keepFileForVariantDelete(plugin, data.path, normalizedPath)) {
-    if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
-      plugin.localStorageManager.setMetadata("lastFileSyncTime", data.lastTime);
-    }
+    advanceFileSyncTime(plugin, data.lastTime);
     plugin.recordSyncCompleted("file", data.pageIndex);
     return;
   }
@@ -970,9 +1038,7 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
         // cannot rebuild a baseline for the deleted path.
         // 服务端已删除该路径：作废旧上传快照与待确认哈希，避免迟到旧 Ack 为已删路径重建基线。
         clearFileUploadStateForPath(plugin, data.path);
-        if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
-          plugin.localStorageManager.setMetadata("lastFileSyncTime", data.lastTime);
-        }
+        advanceFileSyncTime(plugin, data.lastTime);
       } finally {
         window.setTimeout(() => {
           plugin.removeIgnoredFile(normalizedPath);
@@ -1027,9 +1093,7 @@ export const receiveFileSyncMtime = async function (data: ReceiveMtimeMessage, p
       if (isLargeBinarySyncRisk(file.stat.size, plugin) || (Platform.isMobile && file.stat.size >= STREAM_COMMIT_MIN_BYTES)) {
         dump(`Skip binary mtime rewrite for large attachment: ${normalizedPath}`, file.stat.size);
         plugin.lastSyncMtime.set(data.path, data.mtime);
-        if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
-          plugin.localStorageManager.setMetadata("lastFileSyncTime", data.lastTime);
-        }
+        advanceFileSyncTime(plugin, data.lastTime);
         return;
       }
       plugin.addIgnoredFile(normalizedPath);
@@ -1037,9 +1101,7 @@ export const receiveFileSyncMtime = async function (data: ReceiveMtimeMessage, p
         const content = await plugin.app.vault.readBinary(file);
         await plugin.app.vault.modifyBinary(file, content, { ...(data.ctime > 0 && { ctime: data.ctime }), ...(data.mtime > 0 && { mtime: data.mtime }) });
         plugin.lastSyncMtime.set(data.path, data.mtime);
-        if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
-          plugin.localStorageManager.setMetadata("lastFileSyncTime", data.lastTime);
-        }
+        advanceFileSyncTime(plugin, data.lastTime);
       } finally {
         window.setTimeout(() => {
           plugin.removeIgnoredFile(normalizedPath);
@@ -1157,7 +1219,16 @@ export const receiveFileSyncEnd = async function (data: unknown, plugin: FastSyn
   plugin.fileSyncTasks.needSyncMtime = syncData.needSyncMtimeCount || 0;
   plugin.fileSyncTasks.needDelete = syncData.needDeleteCount || 0;
 
-  plugin.localStorageManager.setMetadata("lastFileSyncTime", syncData.lastTime);
+  // During a sync round, apply the round's lastTime only when the round has finished: the downloads it
+  // requested may still be queued, and a client killed before they finish must be offered them again.
+  // 同步轮次进行中时，等本轮结束才写入 lastTime：本轮请求的下载可能仍在排队，客户端在下载完成前被杀掉时，
+  // 下一轮必须重新收到这些文件。
+  const roundContext = plugin.syncState?.activeSyncContext;
+  if (roundContext) {
+    deferredFileSyncTime(plugin, roundContext).end = syncData.lastTime;
+  } else {
+    plugin.localStorageManager.setMetadata("lastFileSyncTime", syncData.lastTime);
+  }
   plugin.syncTypeCompleteCount++;
 };
 
@@ -1409,9 +1480,7 @@ export const receiveFileSyncRename = async function (
         clearFileUploadStateForPath(plugin, data.oldPath);
         clearFileUploadStateForPath(plugin, data.path);
 
-        if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
-          plugin.localStorageManager.setMetadata("lastFileSyncTime", data.lastTime);
-        }
+        advanceFileSyncTime(plugin, data.lastTime);
       } finally {
         window.setTimeout(() => {
           plugin.removeIgnoredFile(normalizedNewPath);
@@ -1577,9 +1646,7 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
         }, 500);
       }
 
-      if (Number(plugin.localStorageManager.getMetadata("lastFileSyncTime")) < session.lastTime) {
-        plugin.localStorageManager.setMetadata("lastFileSyncTime", session.lastTime);
-      }
+      advanceFileSyncTime(plugin, session.lastTime);
 
       let contentHash = session.contentHash;
       if (!contentHash) {
@@ -1656,10 +1723,7 @@ export const receiveFileRenameAck = function (data: { lastTime?: number }, plugi
       plugin.fileHashManager.setFileHash(pending.newPath, pending.contentHash, pending.mtime, pending.size);
     }
   }
-  if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
-    plugin.localStorageManager.setMetadata("lastFileSyncTime", data.lastTime);
-    dump(`FileRenameAck: lastFileSyncTime updated to`, data.lastTime);
-  }
+  advanceFileSyncTime(plugin, data.lastTime);
   plugin.concurrencyLimiter.releaseFifoSlot();
 };
 
@@ -1697,10 +1761,7 @@ export const receiveFileUploadAck = async function (
       // 忽略本地存储清理失败
     }
   }
-  if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
-    plugin.localStorageManager.setMetadata("lastFileSyncTime", data.lastTime);
-    dump(`FileUploadAck: lastFileSyncTime updated to`, data.lastTime);
-  }
+  advanceFileSyncTime(plugin, data.lastTime);
   const pushPageIndex = path ? plugin.syncState.pendingFilePushPageIndex.get(path) : undefined;
   if (path) plugin.syncState.pendingFilePushPageIndex.delete(path);
   plugin.recordSyncCompleted("file", pushPageIndex);
@@ -1759,9 +1820,7 @@ export const receiveFileDeleteAck = function (data: { lastTime?: number; path?: 
     plugin.fileHashManager.removeFileHash(data.path);
     plugin.pendingFileDeleteAcks.delete(data.path);
   }
-  if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"))) {
-    plugin.localStorageManager.setMetadata("lastFileSyncTime", data.lastTime);
-  }
+  advanceFileSyncTime(plugin, data.lastTime);
   if (data.path) {
     plugin.concurrencyLimiter.releaseSlot(data.path);
   }

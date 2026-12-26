@@ -342,6 +342,12 @@ export class SyncState {
   scannedNoteHashes = new Map<string, { hash: string; mtime: number; size: number }>();
   scannedFileHashes = new Map<string, { hash: string; mtime: number; size: number }>();
   scannedConfigHashes = new Map<string, { hash: string; mtime: number; size: number }>();
+  /**
+   * lastFileSyncTime held back during a sync round; applied when the round has finished. Not persisted, so a
+   * round that is cut off leaves the previous value and the next round offers its files again.
+   * 同步轮次进行中暂存的 lastFileSyncTime，本轮结束时写入。不持久化：中途被打断的轮次保留原值，下一轮会重新收到这些文件。
+   */
+  deferredFileSyncTime: { context: string; end?: number; item: number } | null = null;
 
   // ─── Watch / tracking sets ────────────────────────────────────────────────────
   // ─── 监听与追踪集合 ──────────────────────────────────────────────────────────
