@@ -187,6 +187,7 @@ export class EventManager {
   }
 
   private watchModify = (file: TAbstractFile, ctx?: unknown) => {
+    if (file instanceof TFile && !this.plugin.isIgnoredFile(file.path)) this.plugin.fileHashManager.markDirty(file)
     // Verify WebSocket authentication status.
     // 检查 WebSocket 认证状态。
     if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
@@ -236,6 +237,7 @@ export class EventManager {
   }
 
   private watchRename = (file: TAbstractFile, oldFile: string, ctx?: unknown) => {
+    if (file instanceof TFile && !this.plugin.isIgnoredFile(file.path)) this.plugin.fileHashManager.markDirty(file)
     // Verify WebSocket authentication status.
     // 检查 WebSocket 认证状态。
     if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
