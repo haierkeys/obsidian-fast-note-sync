@@ -128,11 +128,11 @@ function getLogBehavior(log: SyncLog): LogBehavior | "other" {
 
 function LogDevice({ log }: { log: SyncLog }) {
     const localName = React.useContext(LocalClientName);
-    const name = log.clientName?.trim();
+    const name = log.clientName?.trim() || log.latestDevice;
     if (!name) return null;
     const remote = localName && name !== localName;
     return <div className={remote ? "fns-log-device is-remote" : "fns-log-device"} title={name}>
-        <span className="fns-log-from">{$("ui.log.device_from")}</span>
+        <span className="fns-log-from">{log.clientName ? $("ui.log.device_from") : $("ui.log.device_latest")}</span>
         <LucideIcon icon="monitor-smartphone" size={12} /><bdi>{name}</bdi>
     </div>;
 }
@@ -920,7 +920,7 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
         const found: { id: string; index: number }[] = [];
         filteredLogs.forEach((log, index) => {
             const action = log.action === "SyncSummary" ? $("ui.status.completed") : rowTitle(log, developer);
-            const text = [log.path, log.clientName, log.message && logMessageLabel(log.message), action, log.status, log.resolvedAt ? $("ui.log.resolved") : "",
+            const text = [log.path, log.clientName, log.latestDevice, log.message && logMessageLabel(log.message), action, log.status, log.resolvedAt ? $("ui.log.resolved") : "",
                 ...(developer ? [log.action, log.type, $(`ui.log.type_${log.type}`)] : []), safeMoment(log.timestamp).format("HH:mm:ss")].join(" ");
             if (text.toLocaleLowerCase().includes(needle)) found.push({ id: log.id, index });
         });

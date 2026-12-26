@@ -176,15 +176,31 @@ export class HttpApiService {
             return e instanceof Error ? e.message : String(e);
         }
     }
+
+    // Older servers may not offer device hints. Avoid probing them on every sync.
+    private missingOrigins?: { server: string; until: number };
+
     async changeOrigins(kind: "note" | "file" | "setting" | "folder", paths: string[]) {
+        const server = this.plugin.runApi || this.plugin.settings.api;
+        if (this.missingOrigins?.server === server && this.missingOrigins.until > Date.now()) return null;
         const vault = this.plugin.settings.vault;
         const hashes = [...new Set(paths.map(path => hashContent(path)))].join(",");
-        const params = new URLSearchParams({vault, hashes});
-        const {status,json} = await this.request(`/api/${kind}/origins?${params.toString()}`, {method:"GET"});
-        type Result = {clientName:string;items:{path:string;clientName:string;action:string}[]};
-        const data = (json as ApiResponse<Result> | null)?.data;
-        if (status !== 200 || !this.isSuccess(json) || !Array.isArray(data?.items)) return null;
-        return data;
+        const params = new URLSearchParams({ vault, hashes });
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 10000);
+        try {
+            const { status, json } = await this.request(`/api/${kind}/origins?${params.toString()}`, {
+                method: "GET", signal: controller.signal
+            });
+            if (status === 404) this.missingOrigins = { server, until: Date.now() + 300000 };
+            const items = (json as ApiResponse<{ items: unknown }> | null)?.data?.items;
+            if (status !== 200 || !this.isSuccess(json) || !Array.isArray(items)) return null;
+            type Origin = { path: string; clientName: string; action: string };
+            return { items: items.filter((item: Partial<Origin> | null): item is Origin =>
+                typeof item?.path === "string" && typeof item.clientName === "string" && typeof item.action === "string") };
+        } finally {
+            window.clearTimeout(timer);
+        }
     }
 
     /**

@@ -118,6 +118,7 @@ export default {
   "ui.log.behavior_conflict": "Conflict",
   "ui.log.resolved": "解決済み",
   "ui.log.filter_only_abnormal": "異常のみ表示",
+  "ui.log.device_latest": "最終変更",
   "ui.log.device_from": "送信元",
   "ui.log.file_setting": "同期ログをファイルに保存",
   "ui.log.file_desc": "診断用に最新のログを端末内に 2 件（各 1 MiB）保存します。相対パスと端末名を含むため、共有前に確認してください。",

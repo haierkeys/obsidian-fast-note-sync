@@ -118,6 +118,7 @@ export default {
   "ui.log.behavior_conflict": "Conflict",
   "ui.log.resolved": "Resolved",
   "ui.log.filter_only_abnormal": "Show abnormal only",
+  "ui.log.device_latest": "Last change",
   "ui.log.device_from": "From",
   "ui.log.file_setting": "Save sync logs to a file",
   "ui.log.file_desc": "For diagnostics, keep the two latest local log files (1 MiB each). They include relative file paths and device names. Review before sharing.",

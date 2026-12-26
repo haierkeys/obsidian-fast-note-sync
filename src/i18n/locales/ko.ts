@@ -118,6 +118,7 @@ export default {
   "ui.log.behavior_conflict": "Conflict",
   "ui.log.resolved": "해결됨",
   "ui.log.filter_only_abnormal": "비정상 항목만 보기",
+  "ui.log.device_latest": "최근 변경",
   "ui.log.device_from": "보낸 기기",
   "ui.log.file_setting": "동기화 로그를 파일로 저장",
   "ui.log.file_desc": "진단을 위해 최근 로그 파일 2개(각 1 MiB)를 기기에만 보관합니다. 상대 경로와 기기 이름이 포함되므로 공유 전에 확인하세요.",

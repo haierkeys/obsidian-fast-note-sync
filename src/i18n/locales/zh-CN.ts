@@ -118,6 +118,7 @@ export default {
   "ui.log.behavior_conflict": "冲突",
   "ui.log.resolved": "已解决",
   "ui.log.filter_only_abnormal": "仅看非正常",
+  "ui.log.device_latest": "最近变更",
   "ui.log.device_from": "来自",
   "ui.log.file_setting": "将同步日志写入文件",
   "ui.log.file_desc": "用于诊断。仅在本机保留最近两份日志，每份 1 MiB。包含相对路径和设备名，分享前请检查。",

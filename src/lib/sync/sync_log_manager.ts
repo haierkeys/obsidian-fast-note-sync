@@ -64,6 +64,8 @@ export interface SyncLog {
     message?: string;
     vault?: string;
     clientName?: string;
+    // Latest audit entry for this path, not proof of authorship of this event.
+    latestDevice?: string;
 }
 
 // 外部跳转日志视图时携带的筛选条件（未提供的字段会重置为 all）
@@ -118,47 +120,60 @@ export class SyncLogManager {
     private notifyTimer: number | null = null;
     private notifyPending = false;
 
-    private originTimer: number | null = null;
-    private pendingOrigins = new Set<string>();
+    private originBatch?: { timer: number; current: () => boolean; rows: Map<string, SyncLog> };
 
-    // Audit rows are flushed in batches by the service. Resolve the exact path and
-    // resource type together, never infer the author from the latest vault activity.
-    private queueOrigin(log: SyncLog) {
-        if (!this.plugin || !log.path || log.clientName || log.type !== "receive" ||
-            log.status === "error" || log.category === "other" || log.category === "summary") return;
-        this.pendingOrigins.add(log.id);
-        if (this.originTimer === null) this.originTimer = window.setTimeout(() => {
-            this.originTimer = null;
-            void this.resolveOrigins().catch(() => { /* optional on older servers */ });
-        }, 900);
+    private cancelOrigins() {
+        if (this.originBatch) window.clearTimeout(this.originBatch.timer);
+        this.originBatch = undefined;
     }
 
-    private async resolveOrigins() {
+    // Keep the connection scope from enqueue time. A token or server change must
+    // never send a previous account's path hashes to the new account.
+    private queueOrigin(log: SyncLog) {
         const plugin = this.plugin;
-        if (!plugin) return;
-        const vault = plugin.settings.vault, server = plugin.runApi;
-        const ids = [...this.pendingOrigins].reverse();
-        this.pendingOrigins.clear();
-        const valid = () => this.plugin === plugin && plugin.settings.vault === vault && plugin.runApi === server;
-        for (const [category, kind] of [["note","note"],["attachment","file"],["folder","folder"],["config","setting"]] as const) {
-            const rows = ids.map(id => this.logs.get(id)).filter((row): row is SyncLog =>
-                !!row?.path && row.category === category && !row.clientName && row.vault === vault);
-            for (let i=0; i<rows.length; i+=96) {
-                if (!valid()) return;
-                const batch = rows.slice(i,i+96);
-                const data = await plugin.api.changeOrigins(kind,batch.map(row => row.path!));
-                if (!valid() || !data) break;
-                const byPath = new Map(data.items.map(item => [item.path,item]));
+        if (!plugin || !log.path || log.clientName || log.type !== "receive" ||
+            log.status !== "success" || log.vault !== plugin.settings.vault ||
+            !/^(Note|File|Setting|Config|Folder)(Sync)?(Modify|Update|Mtime|Delete|Rename|Download|AppliedLive|AppliedSync)$/.test(log.action)) return;
+
+        if (!this.originBatch?.current()) {
+            this.cancelOrigins();
+            const { vault, apiToken, api } = plugin.settings;
+            const server = plugin.runApi;
+            const current = () => this.plugin === plugin && plugin.runApi === server &&
+                plugin.settings.api === api && plugin.settings.vault === vault && plugin.settings.apiToken === apiToken;
+            const rows = new Map<string, SyncLog>();
+            const timer = window.setTimeout(() => {
+                this.originBatch = undefined;
+                if (current()) void this.resolveOrigins(plugin, [...rows.values()], current);
+            }, 900);
+            this.originBatch = { timer, current, rows };
+        }
+        // The API has no historical revision ID. Only ask about the newest row per path.
+        this.originBatch.rows.set(log.category + "\0" + log.path, log);
+    }
+
+    private async resolveOrigins(plugin: FastSync, pending: SyncLog[], current: () => boolean) {
+        for (const [category, kind] of [["note", "note"], ["attachment", "file"], ["folder", "folder"], ["config", "setting"]] as const) {
+            const rows = pending.filter(row => row.category === category && this.logs.get(row.id) === row);
+            for (let i = 0; i < rows.length; i += 96) {
+                if (!current()) return;
+                const batch = rows.slice(i, i + 96);
+                const data = await plugin.api.changeOrigins(kind, batch.map(row => row.path!)).catch(() => null);
+                if (!current()) return;
+                if (!data) break;
+                const byPath = new Map(data.items.map(item => [item.path, item]));
+                let changed = false;
                 for (const row of batch) {
-                    const current = this.logs.get(row.id);
-                    if (!current || current.clientName || current.path !== row.path) continue;
+                    if (this.logs.get(row.id) !== row) continue;
                     const origin = byPath.get(row.path!);
-                    if (!origin || typeof origin.clientName !== "string" || !origin.clientName.trim()) continue;
-                    if (/Delete/.test(row.action) !== /delete/.test(origin.action)) continue;
-                    if (/Rename/.test(row.action) && origin.action !== "rename") continue;
-                    this.logs.set(row.id,{...current,clientName:origin.clientName.trim()});
+                    if (!origin) continue;
+                    const matches = row.action.endsWith("Delete") ? ["delete", "soft_delete"] :
+                        row.action.endsWith("Rename") ? ["rename"] : ["create", "modify", "restore"];
+                    if (!matches.includes(origin.action) || !origin.clientName.trim()) continue;
+                    this.logs.set(row.id, { ...row, latestDevice: origin.clientName.trim() });
+                    changed = true;
                 }
-                this.notify();
+                if (changed) this.notify();
             }
         }
     }
@@ -178,9 +193,7 @@ export class SyncLogManager {
 
     public dispose(): void {
         void this.flushLogFile();
-        if (this.originTimer !== null) window.clearTimeout(this.originTimer);
-        this.originTimer = null;
-        this.pendingOrigins.clear();
+        this.cancelOrigins();
         if (this.notifyTimer !== null) {
             window.clearTimeout(this.notifyTimer);
             this.notifyTimer = null;
@@ -235,6 +248,9 @@ export class SyncLogManager {
                 ...existingLog,
                 ...log,
                 clientName, vault, category,
+                latestDevice: !clientName && targetStatus === "success" && log.action === existingLog.action &&
+                    vault === existingLog.vault && (log.path ?? existingLog.path) === existingLog.path
+                    ? existingLog.latestDevice : undefined,
                 status: targetStatus,
                 progress: targetProgress,
                 timestamp: existingLog.timestamp // Keep the original start time
@@ -264,6 +280,7 @@ export class SyncLogManager {
             if (updatedLog.status === "error" && !updatedLog.resolvedAt) this.track(updatedLog);
 
             if (statusChanged) {
+                this.queueOrigin(updatedLog);
                 this.onStatusTransition(log.id, existingLog.status, targetStatus);
                 mirrorSyncLog?.(updatedLog);
                 if (targetStatus === "error" && !this.isUnlimitedLogs()) this.enforceFailedCap();
@@ -640,7 +657,8 @@ export class SyncLogManager {
             code?: number; message?: string;
         };
 
-        const clientName = msgData.data?.clientName || msgData.clientName;
+        const source = msgData.data?.clientName || msgData.clientName;
+        const clientName = typeof source === "string" ? source.trim() : undefined;
         // 提取路径信息
         const logPath = msgData.data?.Path || msgData.Path || msgData.path || msgData.data?.path;
         // 提取 Vault 信息
@@ -740,6 +758,7 @@ export class SyncLogManager {
 
 
     public async clearLogs() {
+        this.cancelOrigins();
         this.logs.clear();
         this.failedCount = 0;
         this.unreadFailures.clear();
@@ -793,7 +812,7 @@ export class SyncLogManager {
             const normalized = log.path.replace(/\\/g, "/").replace(/\/+$/, "");
             if (normalized !== from) continue;
             if (this.plugin && log.vault && log.vault !== this.plugin.settings.vault) continue;
-            const moved = { ...log, path: to };
+            const moved = { ...log, path: to, latestDevice: undefined };
             const server = this.openFailures.get(log.path)?.get(id);
             if (server !== undefined) {
                 this.untrack(log);
