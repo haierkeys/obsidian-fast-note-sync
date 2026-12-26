@@ -271,6 +271,7 @@ export async function scanVaultForSync(
             const cachedFileHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
             if (cachedFileHash !== null) {
               const baseHash = plugin.fileHashManager.getPathHash(file.path);
+              plugin.syncState?.announcedUploadHashes?.set(file.path, cachedFileHash);
               files.push({
                 path: file.path,
                 pathHash: hashContent(file.path),
@@ -294,6 +295,7 @@ export async function scanVaultForSync(
                     new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error(`Hash timeout`)), 15000)),
                   ]);
                   plugin.scannedFileHashes.set(attPath, { hash: contentHash, mtime: attMtime, size: attSize });
+                  plugin.syncState?.announcedUploadHashes?.set(attPath, contentHash);
                   const baseHash = plugin.fileHashManager.getPathHash(attPath);
                   files.push({
                     path: attPath,
