@@ -163,11 +163,13 @@ export async function scanVaultForSync(
         if (file instanceof TFolder) {
           if (file.path === "/") continue;
           if (isFolderSyncPathExcluded(file.path, plugin)) continue;
-          const mtime = plugin.folderSnapshotManager.getMtime(file.path) || Date.now();
+          // A folder missing from the snapshot is always reported, whatever the local clock says
+          // 快照里没有的文件夹一律上报，不受本机时钟影响
+          const mtime = plugin.folderSnapshotManager.getMtime(file.path);
           if (
             isLoadLastTime &&
-            mtime < Number(plugin.localStorageManager.getMetadata("lastFolderSyncTime")) &&
-            plugin.folderSnapshotManager.getMtime(file.path) !== undefined
+            mtime !== null &&
+            mtime < Number(plugin.localStorageManager.getMetadata("lastFolderSyncTime"))
           ) {
             continue;
           }
