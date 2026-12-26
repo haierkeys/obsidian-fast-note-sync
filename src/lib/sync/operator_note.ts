@@ -573,6 +573,7 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
         // 服务端推送内容覆盖本地，清掉该路径残留的发送快照与补传 timer
         clearNoteUploadPathGuard(plugin, data.path)
         plugin.pendingNoteDeleteAcks.delete(data.path)
+        if (data.receipt) plugin.websocket.confirmApplied(data.receipt)
       } finally {
         window.setTimeout(() => {
           plugin.removeIgnoredFile(normalizedPath)

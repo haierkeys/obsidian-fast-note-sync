@@ -119,6 +119,8 @@ export class WebSocketMessageFilter implements SyncLifecycleParticipant {
     let payload: unknown = data.data;
     if (typeof data.data === "object" && data.data !== null) {
       const merged = { ...data.data };
+      delete merged.receipt;
+      if (!data.context && typeof data.receipt === "string") merged.receipt = data.receipt;
       if (data.context) merged.context = data.context;
       if (pageIndex !== undefined) merged.pageIndex = pageIndex;
       payload = merged;

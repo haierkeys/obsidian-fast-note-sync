@@ -30,6 +30,7 @@ export interface PathHashFile {
 }
 
 export interface ReceiveMessage {
+    receipt?: string;
     vault: string;
     path: string;
     pathHash: string;
@@ -85,6 +86,7 @@ export interface FileUploadMessage {
 }
 
 export interface FileSyncChunkDownloadMessage {
+    window?: boolean;
     path: string;
     contentHash?: string;
     ctime: number;
@@ -96,6 +98,7 @@ export interface FileSyncChunkDownloadMessage {
 }
 
 export interface FileDownloadSession {
+    credits?: import("../sync/download_window").DownloadWindow;
     /**
      * Local state captured when the download was requested; checked before writing.
      * 请求下载时捕获的本地状态；在写盘前校验。

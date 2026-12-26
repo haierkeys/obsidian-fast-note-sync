@@ -507,7 +507,7 @@ export class WebSocketClient {
       return;
     }
 
-    if (this.useProtobuf && this.options.serializeMessage) {
+    if (this.useProtobuf && this.options.serializeMessage && !["SyncWatch", "SyncApplied", "SyncChunk"].includes(action)) {
       try {
         let payloadObj: unknown = data;
         if (typeof data === "string") {

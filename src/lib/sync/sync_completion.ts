@@ -119,6 +119,7 @@ export function checkSyncCompletion(
     });
 
     const offlineGuardSkippedThisRound = plugin.syncState.offlineGuardSkippedThisRound;
+    plugin.websocket?.finishReplay?.(totalFailed === 0 && !offlineGuardSkippedThisRound);
 
     plugin.syncState.activeSyncContext = null;
     plugin.isSyncing = false;
