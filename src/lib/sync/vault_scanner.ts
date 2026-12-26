@@ -86,9 +86,31 @@ export async function scanVaultForSync(
     shouldSyncNotes: boolean;
     shouldSyncConfigs: boolean;
     hashingLogId: string;
+    replayFloors?: ReadonlyMap<string, number>;
   },
 ): Promise<VaultScanResult> {
-  const { context, isLoadLastTime, shouldSyncNotes, shouldSyncConfigs, hashingLogId } = options;
+  const { context, isLoadLastTime, shouldSyncNotes, shouldSyncConfigs, hashingLogId, replayFloors } = options;
+
+  const effectiveTime = (
+    metaKey: "lastNoteSyncTime" | "lastFileSyncTime" | "lastConfigSyncTime" | "lastFolderSyncTime",
+    kind: "note" | "file" | "folder" | "setting",
+  ): number => {
+    if (!isLoadLastTime) return 0;
+    const raw = Number(plugin.localStorageManager.getMetadata(metaKey));
+    const stored = Number.isFinite(raw) && raw > 0 ? raw : 0;
+    const floor = replayFloors?.get(kind);
+    return floor !== undefined && Number.isFinite(floor) ? Math.max(0, Math.min(stored, floor)) : stored;
+  };
+
+  // Compute per-domain scan floors up front so replay rewinds (including floor=0 inventory
+  // rewinds) widen the local manifest scan itself rather than lowering payload.lastTime after
+  // skipping local files.
+  // 扫描前先计算各域的有效时间下限，确保 replay 回退（含 floor=0 全量盘点）能真正放宽本地扫描范围，
+  // 而不是跳过本地文件后才压低 payload.lastTime。
+  const noteTime = effectiveTime("lastNoteSyncTime", "note");
+  const fileTime = effectiveTime("lastFileSyncTime", "file");
+  const configTime = effectiveTime("lastConfigSyncTime", "setting");
+  const folderTime = effectiveTime("lastFolderSyncTime", "folder");
 
   const notes: SnapFile[] = [],
     files: SnapFile[] = [],
@@ -166,10 +188,14 @@ export async function scanVaultForSync(
           // A folder missing from the snapshot is always reported, whatever the local clock says
           // 快照里没有的文件夹一律上报，不受本机时钟影响
           const mtime = plugin.folderSnapshotManager.getMtime(file.path);
+          const folderFloor = Math.min(
+            Number(plugin.localStorageManager.getMetadata("lastFolderSyncTime")),
+            typeof replayFloors !== "undefined" ? (replayFloors.get("folder") ?? Infinity) : Infinity,
+          );
           if (
             isLoadLastTime &&
             mtime !== null &&
-            mtime < Number(plugin.localStorageManager.getMetadata("lastFolderSyncTime"))
+            mtime < folderFloor
           ) {
             continue;
           }
@@ -185,7 +211,8 @@ export async function scanVaultForSync(
           if (file.extension === "md") {
             if (
               isLoadLastTime &&
-              file.stat.mtime < Number(plugin.localStorageManager.getMetadata("lastNoteSyncTime")) &&
+              noteTime > 0 &&
+              file.stat.mtime < noteTime &&
               plugin.fileHashManager.getPathHash(file.path) !== null &&
               !plugin.pendingNoteModifies.has(file.path) &&
               !plugin.syncState.conflictedPaths.has(file.path)
@@ -263,7 +290,8 @@ export async function scanVaultForSync(
 
             if (
               isLoadLastTime &&
-              file.stat.mtime < Number(plugin.localStorageManager.getMetadata("lastFileSyncTime")) &&
+              fileTime > 0 &&
+              file.stat.mtime < fileTime &&
               plugin.fileHashManager.getPathHash(file.path) !== null &&
               !plugin.pendingUploadHashes.has(file.path)
             ) {
@@ -427,7 +455,8 @@ export async function scanVaultForSync(
       }
       if (
         isLoadLastTime &&
-        stat.mtime < Number(plugin.localStorageManager.getMetadata("lastConfigSyncTime")) &&
+        configTime > 0 &&
+        stat.mtime < configTime &&
         !plugin.pendingConfigModifies.has(path)
       ) {
         continue;
@@ -507,17 +536,6 @@ export async function scanVaultForSync(
         }
       }
     }
-  }
-
-  let fileTime = 0,
-    noteTime = 0,
-    configTime = 0,
-    folderTime = 0;
-  if (isLoadLastTime) {
-    fileTime = Number(plugin.localStorageManager.getMetadata("lastFileSyncTime"));
-    noteTime = Number(plugin.localStorageManager.getMetadata("lastNoteSyncTime"));
-    configTime = Number(plugin.localStorageManager.getMetadata("lastConfigSyncTime"));
-    folderTime = Number(plugin.localStorageManager.getMetadata("lastFolderSyncTime"));
   }
 
   dump(`[Sync] Arrays ready: notes=${notes.length}, files=${files.length}, folders=${folders.length}, configs=${configs.length}`);

@@ -120,6 +120,9 @@ export function checkSyncCompletion(
     });
 
     const offlineGuardSkippedThisRound = plugin.syncState.offlineGuardSkippedThisRound;
+    const replayCursorEligible = plugin.syncState.replayCursorEligibleThisRound === true;
+    plugin.syncState.replayCursorEligibleThisRound = false;
+    plugin.websocket?.finishReplay?.(replayCursorEligible && totalFailed === 0 && !offlineGuardSkippedThisRound);
 
     // The round's downloads have all finished: now its lastTime may be recorded
     // 本轮的下载已全部完成，此时才记录本轮的 lastTime
@@ -206,6 +209,8 @@ export function cancelSync(plugin: FastSync): void {
     plugin.syncState.progressCheckIntervalId = null;
   }
 
+  plugin.syncState.replayCursorEligibleThisRound = false;
+  plugin.websocket?.finishReplay?.(false);
   plugin.syncState.activeSyncContext = null;
   plugin.isSyncRequesting = false;
   plugin.syncTypeCompleteCount = 0;

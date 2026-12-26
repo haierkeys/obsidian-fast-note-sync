@@ -149,6 +149,13 @@ export class SyncState {
    * 导致离线时长被清零、下一轮保护形同虚设。
    */
   offlineGuardSkippedThisRound = false;
+  /**
+   * Whether the active sync round covers the full enabled vault scope (`syncMode === "auto"`)
+   * and is eligible to advance the vault-wide replay cursor on clean completion.
+   * 本轮同步是否覆盖了全部已启用的库范围（`syncMode === "auto"`），
+   * 仅覆盖完整启用范围且无失败、无跳过时才允许推进库级 replay 游标。
+   */
+  replayCursorEligibleThisRound = false;
 
   // ─── Per-type sync task statistics ───────────────────────────────────────────
   // ─── 各类型同步任务统计 ──────────────────────────────────────────────────────
@@ -422,6 +429,7 @@ export class SyncState {
     this.configSyncEnd = false;
     this.folderSyncEnd = false;
     this.offlineGuardSkippedThisRound = false;
+    this.replayCursorEligibleThisRound = false;
     // Note: scannedXxxHashes are intentionally NOT cleared here. They are real computed hashes
     // carrying their own mtime/size for validation, so they stay valid for the next commit.
     // Clearing them here threw away work from a round that was still finishing, forcing the same
