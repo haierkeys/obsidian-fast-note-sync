@@ -387,13 +387,15 @@ const privateMessage = `GET ${PRIVATE_SERVER_URL}?access_token=${PRIVATE_TOKEN}&
   const { diagnostics } = createDiagnostics();
   const syncLogModule = load('src/lib/sync/sync_log_manager.ts', {
     '../utils/sync_diagnostics': diagnostics,
+    '../utils/redact_log': { redactDiagnosticText: text => text },
     '../utils/helpers': { dumpError: () => {} },
-    '../../i18n/lang': { $: () => '' },
+    '../../i18n/lang': { $: () => '', logMessageLabel: text => text },
     '../../main': {},
   }, {
     window: { setTimeout: () => 0, clearTimeout: () => {} },
   });
   const manager = syncLogModule.SyncLogManager.getInstance();
+  plugin.getClientName = () => "test";
   manager.init(plugin);
 
   manager.addLog('receive', 'NoteModify', privateMessage, 'error', PRIVATE_RELATIVE_PATH, PRIVATE_VAULT_NAME);
@@ -445,13 +447,15 @@ const privateMessage = `GET ${PRIVATE_SERVER_URL}?access_token=${PRIVATE_TOKEN}&
   const { diagnostics } = createDiagnostics();
   const syncLogModule = load('src/lib/sync/sync_log_manager.ts', {
     '../utils/sync_diagnostics': diagnostics,
+    '../utils/redact_log': { redactDiagnosticText: text => text },
     '../utils/helpers': { dumpError: () => {} },
-    '../../i18n/lang': { $: () => '' },
+    '../../i18n/lang': { $: () => '', logMessageLabel: text => text },
     '../../main': {},
   }, {
     window: { setTimeout: () => 0, clearTimeout: () => {} },
   });
   const manager = syncLogModule.SyncLogManager.getInstance();
+  plugin.getClientName = () => "test";
   manager.init(plugin);
 
   manager.addOrUpdateLog({

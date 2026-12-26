@@ -153,6 +153,40 @@ export interface ApiResponse<T = unknown> {
  * 统一的 HTTP API 服务类。
  */
 export class HttpApiService {
+    async renameRemote(kind: "note" | "attachment", oldPath: string, newPath: string): Promise<string | null> {
+        const endpoint = kind === "note" ? "/api/note/rename" : "/api/file/rename";
+        try {
+            const { status, json } = await this.request(endpoint, {
+                method: "POST",
+                body: JSON.stringify({
+                    vault: this.plugin.settings.vault,
+                    oldPath,
+                    oldPathHash: hashContent(oldPath),
+                    path: newPath,
+                    pathHash: hashContent(newPath)
+                })
+            });
+            if (status !== 200 || !this.isSuccess(json)) {
+                const res = json as ApiResponse<unknown>;
+                return typeof res?.message === "string" && res.message ? res.message : `HTTP ${status}: Failed to rename`;
+            }
+            return null;
+        } catch (e) {
+            dumpError("renameRemote error:", e);
+            return e instanceof Error ? e.message : String(e);
+        }
+    }
+    async changeOrigins(kind: "note" | "file" | "setting" | "folder", paths: string[]) {
+        const vault = this.plugin.settings.vault;
+        const hashes = [...new Set(paths.map(path => hashContent(path)))].join(",");
+        const params = new URLSearchParams({vault, hashes});
+        const {status,json} = await this.request(`/api/${kind}/origins?${params.toString()}`, {method:"GET"});
+        type Result = {clientName:string;items:{path:string;clientName:string;action:string}[]};
+        const data = (json as ApiResponse<Result> | null)?.data;
+        if (status !== 200 || !this.isSuccess(json) || !Array.isArray(data?.items)) return null;
+        return data;
+    }
+
     /**
      * Creates an HttpApiService instance.
      * 创建 HttpApiService 实例。
