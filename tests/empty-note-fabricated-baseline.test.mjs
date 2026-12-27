@@ -43,6 +43,7 @@ const helpers = loadModule("src/lib/utils/helpers.ts", helpersRequireStub, {
 });
 const { FileHashManager } = loadModule("src/lib/storage/file_hash_manager.ts", (id) => {
   if (id === "../utils/helpers") return helpers;
+  if (id === "./hash_partitions") return undefined;
   if (id === "../../i18n/lang") return { $: (k) => k };
   if (id === "../../main") return {};
   throw new Error(`Unexpected require in file_hash_manager: ${id}`);

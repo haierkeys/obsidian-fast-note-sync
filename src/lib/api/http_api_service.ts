@@ -160,6 +160,30 @@ export class HttpApiService {
      */
     constructor(private plugin: FastSync) { }
 
+    /** Only accept explicit mirror replies for this vault and domain.
+     * 仅接受当前库、当前资源类型的明确镜像响应。
+     */
+    async mirrorBuckets(kind: "note" | "file", buckets: number[]) {
+        if (!buckets.length || buckets.some(id => !Number.isInteger(id) || id < 0 || id >= 64)) {
+            throw Error("Invalid mirror bucket");
+        }
+        const vault = this.plugin.settings.vault;
+        const query = new URLSearchParams({ vault, mirror: "1", buckets: buckets.join(",") });
+        const { status, json } = await this.request(`/api/${kind}s?${query.toString()}`, { method: "GET" });
+        type Item = { path: string; contentHash: string; revision: number; size: number };
+        const data = (json as ApiResponse<{ mirror: number; vault: string; kind: string; items: Item[] }> | null)?.data;
+        if (status !== 200 || !this.isSuccess(json) || data?.mirror !== 1 || data.vault !== vault ||
+            data.kind !== kind || !Array.isArray(data.items)) throw Error("Mirror unavailable");
+        const seen = new Set<string>();
+        for (const row of data.items) {
+            if (!row || !row.path || typeof row.path !== "string" || seen.has(row.path) ||
+                typeof row.contentHash !== "string" || !row.contentHash || !Number.isSafeInteger(row.revision) || row.revision < 0 ||
+                !Number.isSafeInteger(row.size) || row.size < 0) throw Error("Invalid mirror entry");
+            seen.add(row.path);
+        }
+        return data.items;
+    }
+
     /**
      * Checks whether the API response indicates success (`code > 0 && code < 300`).
      * 判断响应是否成功（`code > 0 && code < 300`）。

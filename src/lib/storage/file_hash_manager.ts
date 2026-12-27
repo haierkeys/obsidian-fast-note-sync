@@ -1,5 +1,6 @@
+import { HashPartitions, mirrorBucket, isVaultPath } from "./hash_partitions";
 import type { TFile } from "obsidian";
-import { hashContentAsync, dump, isPathExcluded, showSyncNotice, isLargeBinarySyncRisk, describeBinarySyncLimit, logMemorySnapshot, hashFileAsync, debounce, LocalStateFileMirror } from "../utils/helpers";
+import { hashContentAsync, hashArrayBuffer, dump, isPathExcluded, showSyncNotice, isLargeBinarySyncRisk, describeBinarySyncLimit, logMemorySnapshot, hashFileAsync, debounce, LocalStateFileMirror } from "../utils/helpers";
 import { $ } from "../../i18n/lang";
 import type FastSync from "../../main";
 
@@ -94,11 +95,102 @@ class ScanIndex {
 export class FileHashManager {
   private plugin: FastSync;
   readonly scanIndex = new ScanIndex();
+  private partitions?: HashPartitions;
+  private recovering = false;
+  private retryAfter = 0;
+  private recoveryEpoch = 0;
+
+  private partitionIfLarge(): void {
+    if (this.partitions || Math.max(this.hashMap.size, this.syncHashMap.size) < 1024) return;
+    this.partitions = new HashPartitions(this.plugin, this.hashMap, this.syncHashMap);
+    this.partitions.reindex();
+    if (this.partitions.persist()) {
+      // Retire old snapshots only after the new keys have been saved successfully.
+      // 新分片全部写入成功后才能淘汰旧快照。
+      try {
+        this.plugin.app.saveLocalStorage(this.storageKey, "{}");
+        this.plugin.app.saveLocalStorage(this.syncStorageKey, "{}");
+      } catch (error) { dump("Could not retire old hash snapshots", error); }
+      this.mirror.scheduleWrite("{}");
+      this.syncMirror.scheduleWrite("{}");
+    }
+    this.partitions.flush();
+  }
+
+  /** Rebuild only equal, stable local bytes. Missing remote entries never imply deletion.
+   * 仅重建本地内容稳定且与远端相同的基准。远端缺项不代表删除。
+   */
+  private async recoverBuckets(parts: HashPartitions): Promise<void> {
+    const p = this.plugin;
+    const ids = [...parts.repair];
+    const epoch = this.recoveryEpoch;
+    const { api, vault, apiToken } = p.settings;
+    const endpoint = p.runApi;
+    const valid = () => this.recoveryEpoch === epoch && p.settings.syncEnabled && !p.isSyncing &&
+      !p.syncState.activeSyncContext && p.websocket?.isAuth &&
+      p.runApi === endpoint && p.settings.api === api && p.settings.vault === vault && p.settings.apiToken === apiToken;
+    const eligible = (path: string) => !this.syncHashMap.has(path) && !isPathExcluded(path, p) &&
+      !p.syncState.conflictedPaths.has(path) && !p.pendingUploadHashes.has(path) && !p.pendingNoteModifies.has(path);
+    this.recovering = true;
+    try {
+      for (const kind of ["note", "file"] as const) {
+        if (!valid()) return;
+        const rows = await p.api.mirrorBuckets(kind, ids);
+        const note = kind === "note";
+        let index = 0;
+        for (const { path, contentHash, size } of rows) {
+          if (++index % 64 === 0) await new Promise<void>(resolve => window.setTimeout(resolve, 0));
+          if (!valid()) return;
+          if (!isVaultPath(path) || !parts.repair.has(mirrorBucket(path)) ||
+              path.toLowerCase().endsWith(".md") !== note || !eligible(path) ||
+              size <= 0 || size > 10 * 1024 * 1024 ||
+              (note ? size > (p.settings.noteSyncLimit ?? 20) * 1048576 : isLargeBinarySyncRisk(size, p))) continue;
+          const file = p.app.vault.getFileByPath(path);
+          if (!file || file.path !== path || file.stat.size !== size) continue;
+          const unchanged = this.scanGuard(file);
+          try {
+            const bytes = await p.app.vault.readBinary(file);
+            if (bytes.byteLength !== size) continue;
+            let hash: string;
+            if (note) {
+              const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+              if (!text) continue;
+              hash = await hashContentAsync(text);
+            } else {
+              hash = await hashArrayBuffer(bytes);
+            }
+            if (!valid()) return;
+            if (hash === contentHash && unchanged() && p.app.vault.getFileByPath(path) === file && eligible(path)) {
+              this.setFileHash(path, hash, file.stat.mtime, size);
+            }
+          } catch (error) {
+            // An unreadable file stays unconfirmed and does not block its neighbors.
+            // 不可读的文件保留未确认状态，不阻塞同桶其他文件。
+            dump("Skipping unreadable file during mirror verification", error);
+          }
+          await new Promise<void>(resolve => window.setTimeout(resolve, 0));
+        }
+      }
+      // All unmatched paths keep the normal baseHashMissing conflict protections.
+      // 未匹配的路径继续走原有的基准缺失保护。
+      if (valid()) parts.repaired(ids);
+    } catch (error) {
+      this.retryAfter = Date.now() + 300_000;
+      dump("Mirror buckets unavailable", error);
+    } finally {
+      this.recovering = false;
+    }
+  }
+
   private auditCursor?: IterableIterator<string>;
 
   /** Bounded idle stat audit, retaining its iterator across pauses. / 空闲分片巡检文件属性，暂停后从原位置继续。 */
   auditSlice(): void {
     if (!this.isReady() || !this.plugin.settings.syncEnabled || this.plugin.isSyncing || this.plugin.syncState?.activeSyncContext) return;
+    const parts = this.partitions;
+    if (parts?.repair.size && !this.recovering && Date.now() >= this.retryAfter && this.plugin.websocket?.isAuth) {
+      void this.recoverBuckets(parts);
+    }
     this.auditCursor ??= this.hashMap.keys();
     const deadline = Date.now() + 4;
     for (let n = 0; n < 64 && Date.now() < deadline; n++) {
@@ -144,6 +236,7 @@ export class FileHashManager {
     this.storageKey = `fns-fileHashMap`;
     this.syncStorageKey = `fns-syncHashMap`;
     this.debouncedFlush = debounce(() => this.flush(), 500);
+    plugin.register?.(() => { this.recoveryEpoch++; });
     this.mirror = new LocalStateFileMirror(plugin, "fileHashMap.json");
     this.syncMirror = new LocalStateFileMirror(plugin, "syncHashMap.json");
   }
@@ -171,6 +264,7 @@ export class FileHashManager {
     // 最后冲镜像：既包含 saveToStorage 刚安排的一份，也包含与 isDirty 无关的防抖中镜像写。
     this.mirror.flush();
     this.syncMirror.flush();
+    this.partitions?.flush();
   }
 
   /**
@@ -184,6 +278,12 @@ export class FileHashManager {
    */
   async initialize(): Promise<void> {
     dump("FileHashManager: starting init");
+    const parts = new HashPartitions(this.plugin, this.hashMap, this.syncHashMap);
+    if (await parts.restore()) {
+      this.partitions = parts;
+      this.isInitialized = true;
+      return;
+    }
 
     // 1. Restore the acknowledged sync baseline (syncHashMap) first: restoring the computed cache
     // below may call saveToStorage(), which also persists syncHashMap. Saving before this step
@@ -243,6 +343,7 @@ export class FileHashManager {
       this.saveSyncToStorage();
     }
 
+    this.partitionIfLarge();
     this.isInitialized = true;
   }
 
@@ -410,7 +511,10 @@ export class FileHashManager {
     this.edits.set(file, (this.edits.get(file) ?? 0) + 1);
     this.plugin.scannedNoteHashes.delete(file.path);
     this.plugin.scannedFileHashes.delete(file.path);
-    if (this.hashMap.delete(file.path)) this.scheduleSave();
+    if (this.hashMap.delete(file.path)) {
+      this.partitions?.touch(file.path);
+      this.scheduleSave();
+    }
   }
 
   /** Discard reads overtaken by edits, even with identical stats. / 即使文件属性相同，也丢弃编辑前开始的读取。 */
@@ -470,6 +574,7 @@ export class FileHashManager {
     if (mtime === 0 && size === 0) this.scanIndex.touch(path);
     this.hashMap.set(path, { hash, mtime, size });
     this.syncHashMap.set(path, hash);
+    this.partitions?.touch(path);
     this.scheduleSave();
   }
 
@@ -485,7 +590,10 @@ export class FileHashManager {
     const cacheDeleted = this.hashMap.delete(path);
     const changed = this.syncHashMap.get(path) !== hash;
     if (changed) this.syncHashMap.set(path, hash);
-    if (changed || cacheDeleted) this.scheduleSave();
+    if (changed || cacheDeleted) {
+      this.partitions?.touch(path);
+      this.scheduleSave();
+    }
   }
 
   /**
@@ -502,6 +610,7 @@ export class FileHashManager {
       this.scanIndex.touch(path);
       const stat = getStat?.(path);
       this.hashMap.set(path, { hash, mtime: stat?.mtime || 0, size: stat?.size || 0 });
+      this.partitions?.touch(path);
       changed = true;
     }
     if (changed) this.saveHashMapToStorage();
@@ -515,7 +624,10 @@ export class FileHashManager {
    */
   removeCachedHash(path: string): void {
     this.scanIndex.touch(path);
-    if (this.hashMap.delete(path)) this.scheduleSave();
+    if (this.hashMap.delete(path)) {
+      this.partitions?.touch(path);
+      this.scheduleSave();
+    }
   }
 
   /**
@@ -528,6 +640,7 @@ export class FileHashManager {
     const deleted1 = this.hashMap.delete(path);
     const deleted2 = this.syncHashMap.delete(path);
     if (deleted1 || deleted2) {
+      this.partitions?.touch(path);
       this.scheduleSave();
     }
   }
@@ -543,6 +656,7 @@ export class FileHashManager {
     for (const path of paths) {
       changed = this.hashMap.delete(path) || changed;
       changed = this.syncHashMap.delete(path) || changed;
+      this.partitions?.touch(path);
     }
     if (changed) this.scheduleSave();
   }
@@ -635,6 +749,8 @@ export class FileHashManager {
    * 仅将本地哈希缓存表 (hashMap) 保存到 localStorage 并镜像写入文件，不触碰同步基准表 (syncHashMap)。
    */
   private saveHashMapToStorage(): void {
+    if (this.isInitialized) this.partitionIfLarge();
+    if (this.partitions) { this.partitions.persist(); return; }
     let data: string;
     try {
       const obj = Object.fromEntries(this.hashMap);
@@ -674,6 +790,7 @@ export class FileHashManager {
    * 将云端确认同步基准表 (syncHashMap) 保存到 localStorage 并镜像写入文件。
    */
   private saveSyncToStorage(): void {
+    if (this.partitions) { this.partitions.persist(); return; }
     let data: string;
     try {
       const obj = Object.fromEntries(this.syncHashMap);
@@ -707,6 +824,7 @@ export class FileHashManager {
     for (const [path, cache] of this.hashMap.entries()) {
       this.syncHashMap.set(path, cache.hash);
     }
+    this.partitions?.reindex();
     this.saveSyncToStorage();
   }
 
@@ -718,6 +836,10 @@ export class FileHashManager {
     this.scanIndex.reset();
     this.hashMap.clear();
     this.syncHashMap.clear();
+    this.recoveryEpoch++;
+    this.retryAfter = 0;
+    this.auditCursor = undefined;
+    this.partitions?.reindex();
     this.saveToStorage();
   }
 
@@ -738,6 +860,7 @@ export class FileHashManager {
       const existing = this.hashMap.get(path);
       if (!existing || existing.mtime <= cache.mtime) {
         this.hashMap.set(path, { hash: cache.hash, mtime: cache.mtime, size: cache.size });
+        this.partitions?.touch(path);
         changed = true;
       }
     }
@@ -761,6 +884,7 @@ export class FileHashManager {
       if (isPathExcluded(path, this.plugin)) {
         this.hashMap.delete(path);
         this.syncHashMap.delete(path);
+        this.partitions?.touch(path);
         deletedCount++;
       }
     }

@@ -24,11 +24,12 @@ const helpers = {
   isLargeBinarySyncRisk: () => false, getConfigSyncCustomDirs: () => [],
   hashContent: path => path, hashContentAsync: async value => value,
   hashFileAsync: async (_, path) => { reads.push(path); return "data"; },
-  LocalStateFileMirror: class { scheduleWrite() {} flush() {} },
+  LocalStateFileMirror: class { async read() { return null; } scheduleWrite() {} flush() {} },
 };
 const loader = createTsLoader({
   globals: { window: { setTimeout: noop } },
   mocks: id => {
+    if (id === "./hash_partitions") return undefined;
     if (id === "obsidian") return { TFile, TFolder: class {} };
     if (id.endsWith("/helpers")) return helpers;
     if (id.endsWith("/operator_file")) return { hasPendingDownloadCommit: () => false };
