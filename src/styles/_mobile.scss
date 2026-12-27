@@ -7,8 +7,10 @@
   right: 12px;
   z-index: 9999;
   min-width: 90px;
-  padding: 12px 10px;
-  border-radius: 999px;
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
+  padding: 10px 14px;
+  border-radius: 18px;
   background-color: var(--background-primary);
   opacity: 0.8;
   box-shadow: 0 2px 10px rgb(0 0 0 / 10%);
@@ -18,7 +20,7 @@
   display: flex;
   justify-content: center;
   align-items: center;
-  text-align: center;
+  text-align: left;
   pointer-events: none;
   animation: fns-toast-fade-in 0.2s ease-out;
 
@@ -79,4 +81,74 @@
 @keyframes fns-toast-fade-out {
   from { opacity: 0.85; transform: translateX(0); }
   to { opacity: 0; transform: translateX(20px); }
+}
+
+/* ===== 通知左侧图标 / Leading icon in notices ===== */
+.fns-notice-content {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.fns-notice-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1px;
+  color: var(--text-muted);
+}
+
+.fns-notice-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.fns-notice-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.fns-mobile-toast .fns-notice-content {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.fns-mobile-toast .fns-notice-text {
+  text-align: left;
+}
+
+.fns-notice-content.is-success .fns-notice-icon { color: var(--text-success, var(--color-green)); }
+.fns-notice-content.is-error .fns-notice-icon { color: var(--text-error, var(--color-red)); }
+.fns-notice-content.is-warning .fns-notice-icon { color: var(--text-warning, var(--color-orange)); }
+.fns-notice-content.is-info .fns-notice-icon { color: var(--color-blue, var(--text-accent)); }
+
+/* 手机横屏 / 矮视口：压缩弹窗高度与列表最小高度，避免内容被裁切 */
+
+/* Phone landscape / short viewport: compact modal & list heights so content is never clipped */
+@media (height <= 500px) {
+  .fns-mobile-toast {
+    top: min(var(--fns-toast-top, 110px), 56px);
+    padding: 8px 12px;
+  }
+
+  body.is-mobile .fns-modal-wide .modal {
+    max-height: 94dvh;
+
+    .modal-content {
+      padding: 8px 12px 12px;
+    }
+  }
+
+  body.is-mobile .fns-list-container {
+    min-height: min(180px, 42dvh);
+    max-height: calc(94dvh - 96px);
+    margin-top: 6px;
+  }
+
+  body.is-mobile .fns-empty-state-center {
+    min-height: 140px;
+  }
 }

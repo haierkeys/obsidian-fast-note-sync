@@ -490,3 +490,109 @@
   padding-bottom: 8px;
   border-bottom: 1px dashed var(--background-modifier-border-faint);
 }
+
+// Phone version modal: trim nested padding so changelogs don't collapse into a narrow column
+@media (width <= 640px) {
+  body.is-mobile .fns-about-modal-container .modal {
+    width: calc(100vw - 12px);
+    max-width: calc(100vw - 12px);
+
+    .modal-content { padding: 8px 10px 12px; }
+  }
+
+  .fns-about-modal-container {
+    .fns-about-view { padding: 0; }
+    .fns-version-section { gap: 12px; }
+
+    .fns-version-item {
+      padding: 14px 12px;
+      border-radius: 16px;
+    }
+
+    .fns-version-header {
+      margin-bottom: 10px;
+
+      h3 { margin: 0; font-size: 16px; line-height: 1.35; }
+    }
+
+    .fns-version-info { gap: 8px 12px; margin-bottom: 12px; }
+    .fns-version-uptodate { align-items: flex-start; font-size: 0.85em; line-height: 1.45; }
+
+    .fns-changelog-scroll-area {
+      margin-top: 10px;
+      padding-right: 2px;
+      max-height: 42vh;
+    }
+
+    .fns-changelog-container {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+    }
+
+    .modal-content .fns-changelog-content {
+      font-size: 0.86em;
+      overflow-wrap: anywhere;
+
+      p,
+      li {
+        line-height: 1.45;
+      }
+    }
+
+    .fns-changelog-history-list { gap: 10px; }
+    .fns-changelog-history-header { padding: 9px 12px; }
+    .fns-changelog-history-body { padding: 10px 12px; }
+    .fns-changelog-intermediate-title { margin-top: 14px; margin-bottom: 8px; }
+    .fns-changelog-scroll-hint { padding: 8px 10px; }
+
+    .fns-upgrade-actions { margin-top: 12px; padding-top: 12px; }
+    .fns-upgrade-btn { width: 100%; height: 38px; border-radius: 12px; font-size: 1em; }
+  }
+}
+
+// Phone landscape / short viewport: keep version modal and changelog scroll area within viewport height
+@media (height <= 500px) {
+  body.is-mobile .fns-about-modal-container .modal {
+    max-height: 94dvh;
+
+    .modal-content {
+      padding: 8px 12px 10px;
+    }
+  }
+
+  body.is-mobile .fns-about-modal-container {
+    .fns-about-view { padding: 0; }
+    .fns-version-section { gap: 10px; }
+    .fns-version-item { padding: 12px; }
+    .fns-version-header { margin-bottom: 8px; }
+    .fns-version-info { gap: 8px 14px; margin-bottom: 10px; }
+
+    .fns-changelog-container {
+      margin-top: 8px;
+      padding: 10px 12px;
+    }
+
+    .fns-changelog-scroll-area {
+      margin-top: 8px;
+      max-height: 36dvh;
+    }
+
+    .modal-content .fns-changelog-content {
+      max-height: 36dvh;
+    }
+
+    .modal-content .fns-changelog-scroll-area .fns-changelog-content {
+      max-height: none;
+    }
+
+    .fns-upgrade-actions {
+      margin-top: 10px;
+      padding-top: 10px;
+    }
+
+    .fns-upgrade-btn {
+      height: 36px;
+    }
+  }
+}

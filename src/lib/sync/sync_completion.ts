@@ -143,7 +143,7 @@ export function checkSyncCompletion(
         ? $("ui.status.completed_with_failures", { count: String(totalFailed) })
         : $("ui.status.completed");
     if (plugin.settings.isShowNotice) {
-      showSyncNotice(completionText);
+      showSyncNotice(completionText, 2500, { tone: totalFailed > 0 ? "warning" : "success" });
     }
     plugin.updateStatusBar(completionText);
 

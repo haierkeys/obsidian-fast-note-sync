@@ -1,4 +1,4 @@
-import { App, PluginSettingTab, Platform, SearchComponent, Component, type Setting, type SettingDefinitionGroup, type SettingDefinitionItem, type SettingGroup, } from "obsidian";
+import { setIcon, App, PluginSettingTab, Platform, SearchComponent, Component, type Setting, type SettingDefinitionGroup, type SettingDefinitionItem, type SettingGroup, } from "obsidian";
 import type { Root } from "react-dom/client";
 
 import { isCustomBlockDef, renderDescWithBreaks, renderRuleSetting, type SettingTabRenderContext, } from "./lib/settings/setting_helpers";
@@ -569,18 +569,36 @@ export class SettingTab extends PluginSettingTab {
    * @param headerEl Tab header container element / 选项卡头部容器元素
    */
   private updateHeaderSelection(headerEl: HTMLElement) {
-    const tabs = headerEl.querySelectorAll(".fns-setting-tab-item");
+    const tabs = headerEl.querySelectorAll(".fns-setting-tab-item")
     tabs.forEach((tabEl) => {
-      const el = tabEl as HTMLElement;
-      if (el.dataset.tabId === this.activeTab && !this.searchQuery) {
-        el.addClass("is-active");
-        // Ensure active tab is scrolled into view.
-        // 确保选中的 Tab 可见。
-        el.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+      const el = tabEl as HTMLElement
+      const isCurrentTab = el.dataset.tabId === this.activeTab
+      const selected = isCurrentTab && !this.searchQuery
+      el.setAttribute("aria-selected", String(selected))
+      // 搜索模式下保留当前 Tab 的键盘焦点入口 / Keep current tab keyboard-focusable while searching
+      el.tabIndex = selected || (this.searchQuery && isCurrentTab) ? 0 : -1
+      if (selected) {
+        el.addClass("is-active")
+        // 确保选中的 Tab 可见
+        if (el.offsetWidth) el.scrollIntoView({ inline: "nearest", block: "nearest" })
       } else {
-        el.removeClass("is-active");
+        el.removeClass("is-active")
       }
-    });
+    })
+    const picker = headerEl.querySelector<HTMLSelectElement>(".fns-setting-tab-picker")
+    if (picker) picker.value = this.searchQuery ? "" : this.activeTab
+  }
+
+  private getTabs(): { id: TabId; label: string; icon: string }[] {
+    return [
+      { id: "GENERAL", label: $("setting.tab.general"), icon: "settings" },
+      { id: "DISPLAY", label: $("setting.tab.display"), icon: "palette" },
+      { id: "REMOTE", label: $("setting.tab.remote"), icon: "server" },
+      { id: "SYNC", label: $("setting.tab.sync"), icon: "refresh-cw" },
+      { id: "SHORTCUT", label: $("setting.tab.shortcut"), icon: "keyboard" },
+      { id: "CLOUD", label: $("setting.tab.cloud"), icon: "cloud" },
+      { id: "DEBUG", label: $("setting.tab.debug"), icon: "bug" },
+    ]
   }
 
   /**
@@ -768,52 +786,80 @@ export class SettingTab extends PluginSettingTab {
    */
   private renderHeader(containerEl: HTMLElement, isDeclarative: boolean = false) {
     const headerEl = containerEl.createDiv("fns-setting-tab-header");
-
-    const tabs: { id: TabId; label: string }[] = [
-      { id: "GENERAL", label: $("setting.tab.general") },
-      { id: "DISPLAY", label: $("setting.tab.display") },
-      { id: "REMOTE", label: $("setting.tab.remote") },
-      { id: "SYNC", label: $("setting.tab.sync") },
-      { id: "SHORTCUT", label: $("setting.tab.shortcut") },
-      { id: "CLOUD", label: $("setting.tab.cloud") },
-      { id: "DEBUG", label: $("setting.tab.debug") },
-    ];
-
-    let activeTabEl: HTMLElement | null = null;
-
-    tabs.forEach((tab) => {
-      const tabEl = headerEl.createDiv("fns-setting-tab-item");
-      tabEl.setText(tab.label);
-      // Track tab id for selection sync.
-      // 设置标识用于后续更新状态。
-      tabEl.dataset.tabId = tab.id;
-      if (this.activeTab === tab.id && !this.searchQuery) {
-        tabEl.addClass("is-active");
-        activeTabEl = tabEl;
-      }
-      tabEl.onclick = () => {
-        // Clear search when switching tabs.
-        // 切换标签时清空搜索。
-        this.searchQuery = "";
-        if (this.searchComponent) this.searchComponent.setValue("");
-        this.activeTab = tab.id;
-        if (isDeclarative) {
-          this.syncDeclarativeView();
-        } else {
-          this.refresh();
-        }
-      };
+    const selectTab = (id: TabId) => {
+      this.searchQuery = "";
+      this.searchComponent?.setValue("");
+      this.activeTab = id;
+      if (isDeclarative) this.syncDeclarativeView();
+      else this.refresh();
+    };
+    const picker = headerEl.createEl("select", {
+      cls: "dropdown fns-setting-tab-picker",
+      attr: { "aria-label": $("ui.menu.settings") },
     });
-
-    headerEl.scrollLeft = this.headerScrollLeft;
-    headerEl.onscroll = () => {
-      this.headerScrollLeft = headerEl.scrollLeft;
+    // The placeholder lets users return to the current tab during search.
+    // 搜索时显示占位项，便于重新选择当前页退出搜索。
+    picker.createEl("option", {
+      text: $("setting.search.placeholder"), attr: { value: "", disabled: "disabled" },
+    });
+    picker.onchange = () => {
+      const tab = this.getTabs().find(({ id }) => id === picker.value);
+      if (tab) selectTab(tab.id);
     };
 
+    const tabListEl = headerEl.createDiv({
+      cls: "fns-setting-tab-list",
+      attr: { role: "tablist", "aria-label": $("ui.menu.settings") },
+    })
+
+    const tabs = this.getTabs()
+    let activeTabEl: HTMLElement | null = null
+
+    tabs.forEach((tab) => {
+      const tabEl = tabListEl.createEl("button", {
+        cls: "fns-setting-tab-item",
+        attr: { type: "button", role: "tab" },
+      })
+      picker.createEl("option", { text: tab.label, attr: { value: tab.id } })
+      const iconEl = tabEl.createSpan({ cls: "fns-setting-tab-icon", attr: { "aria-hidden": "true" } })
+      setIcon(iconEl, tab.icon)
+      tabEl.createSpan({ cls: "fns-setting-tab-label", text: tab.label })
+      const selected = this.activeTab === tab.id && !this.searchQuery
+      tabEl.setAttribute("aria-selected", String(selected))
+      tabEl.tabIndex = this.activeTab === tab.id ? 0 : -1
+      tabEl.dataset.tabId = tab.id // 设置标识用于后续更新状态
+      if (selected) {
+        tabEl.addClass("is-active")
+        activeTabEl = tabEl
+      }
+      tabEl.onclick = () => selectTab(tab.id)
+    })
+
+    // 方向键 / Home / End 在标签间切换，符合 tablist 键盘惯例
+    // Arrow keys / Home / End move between tabs following tablist keyboard conventions
+    tabListEl.addEventListener("keydown", (event) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return
+      const ids = this.getTabs().map((tab) => tab.id)
+      let index = Math.max(0, ids.indexOf(this.activeTab))
+      if (event.key === "ArrowLeft") index = (index - 1 + ids.length) % ids.length
+      else if (event.key === "ArrowRight") index = (index + 1) % ids.length
+      else if (event.key === "Home") index = 0
+      else index = ids.length - 1
+      event.preventDefault()
+      const next = ids[index]
+      selectTab(next)
+      tabListEl.querySelector<HTMLElement>(`.fns-setting-tab-item[data-tab-id="${next}"]`)?.focus()
+    })
+
+    tabListEl.scrollLeft = this.headerScrollLeft
+    tabListEl.onscroll = () => {
+      this.headerScrollLeft = tabListEl.scrollLeft
+    }
+
+    picker.value = this.searchQuery ? "" : this.activeTab;
     if (activeTabEl) {
-      window.requestAnimationFrame(() => {
-        if (!activeTabEl) return;
-        activeTabEl.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+      headerEl.win.requestAnimationFrame(() => {
+        if (activeTabEl?.offsetWidth) activeTabEl.scrollIntoView({ inline: "nearest", block: "nearest" });
       });
     }
   }

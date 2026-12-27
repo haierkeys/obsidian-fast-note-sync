@@ -362,3 +362,136 @@
     transform: scale(0.95);
   }
 }
+
+/* 移动端分享管理：条目卡片化，路径与元信息整行展示，操作按钮独立成排 */
+
+/* Mobile share manager: card-style rows with full-width path/meta and dedicated action row */
+body.is-mobile .fns-share-manage-modal {
+  .fns-list-container {
+    min-height: min(300px, 36dvh);
+    max-height: min(500px, 68dvh);
+    padding: 8px;
+    border-radius: 12px;
+  }
+
+  .fns-share-manage-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px;
+    margin-bottom: 8px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 16px;
+    background: var(--background-secondary);
+
+    &:last-child {
+      margin-bottom: 0;
+    }
+  }
+
+  .fns-share-manage-left {
+    align-items: flex-start;
+    gap: 10px;
+    width: 100%;
+    overflow: visible;
+  }
+
+  .fns-share-manage-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    background: var(--background-primary);
+    border: 1px solid var(--background-modifier-border);
+
+    svg {
+      width: 18px;
+      height: 18px;
+      color: var(--text-muted);
+    }
+  }
+
+  .fns-share-manage-info {
+    flex: 1;
+    min-width: 0;
+    overflow: visible;
+    gap: 4px;
+  }
+
+  .fns-share-manage-name {
+    overflow: visible;
+    white-space: normal;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+    line-height: 1.35;
+  }
+
+  .fns-share-manage-meta {
+    font-size: 12px;
+    line-height: 1.4;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .fns-share-manage-actions {
+    display: grid;
+    grid-template-columns: auto repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    width: 100%;
+
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 36px;
+      min-height: 36px;
+      min-width: 36px;
+      padding: 0 10px;
+      border-radius: 12px;
+      font-size: 12.5px;
+      white-space: nowrap;
+      box-shadow: none;
+    }
+  }
+}
+
+/* 手机横屏 / 矮视口：压缩分享弹窗与分享管理列表间距，防止内容裁切 */
+
+/* Phone landscape / short viewport: compact share modal and share manager list spacing */
+@media (height <= 500px) {
+  body.is-mobile .modal:has(> .fns-share-modal) {
+    max-height: 94dvh;
+  }
+
+  body.is-mobile .modal-content.fns-share-modal {
+    padding: 8px 12px 12px;
+  }
+
+  body.is-mobile .fns-share-modal {
+    .fns-share-container {
+      gap: 10px;
+    }
+
+    .fns-share-card {
+      padding: 12px;
+      gap: 14px;
+    }
+  }
+
+  body.is-mobile .fns-share-manage-modal {
+    .fns-list-container {
+      min-height: min(180px, 42dvh);
+      max-height: calc(94dvh - 96px);
+      padding: 6px;
+    }
+
+    .fns-share-manage-item {
+      gap: 8px;
+      padding: 10px;
+    }
+  }
+}
