@@ -144,12 +144,12 @@ function LogTime({ timestamp }: { timestamp: number }) {
 type SummaryCategory = "note" | "attachment" | "config" | "folder";
 
 function SummaryLabel({ category }: { category: SummaryCategory }) {
-    return <div className="fns-summary-label">
+    return <span className="fns-summary-label">
         <span aria-hidden="true" className={`fns-summary-icon is-${category}`}>
             <LucideIcon icon={CATEGORY_ICONS[category]} size={14} />
         </span>
         <span>{$(`ui.log.category_${category}`)}</span>
-    </div>;
+    </span>;
 }
 
 function TimelineMarker({ log }: { log: SyncLog }) {
@@ -283,8 +283,18 @@ const LogFileFooter = ({ log, plugin }: { log: SyncLog; plugin: FastSync }) => {
     );
 };
 
-const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
-    let stats: SyncSummaryStats | null;
+type LogJump = (filters: LogFilterRequest) => void;
+interface LogPosition {
+    filters: LogFilterRequest;
+    page: number;
+    scroll: number;
+    query: string;
+    target?: string;
+    expanded: Record<string, number>;
+}
+
+const SyncSummaryCard = ({ log, jump }: { log: SyncLog; jump: LogJump }) => {
+    let stats: SyncSummaryStats;
     try {
         stats = JSON.parse(log.message || '{}') as SyncSummaryStats;
     } catch {
@@ -305,37 +315,27 @@ const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
     // 辅助渲染每一行，如果该类别没有任何变更，则不显示它（符合“只展示有变化的行”）
     // Helper to render each row. If there are no changes in the category, do not display it (matching "only show changed rows")
     const renderRow = (category: SummaryCategory, counts: { upload: number; modify: number; delete: number }) => {
-        const total = counts.upload + counts.modify + counts.delete;
-        if (total === 0) return null;
-
+        if (!counts.upload && !counts.modify && !counts.delete) return null;
+        const name = $(`ui.log.category_${category}`);
+        const badge = (kind: "upload" | "modify" | "delete", count: number, icon: string) => {
+            if (!count) return null;
+            const behavior = kind === "modify" ? "download" : kind;
+            const action = $(`ui.log.behavior_${behavior}`);
+            const label = [name, action, count].join(" · ");
+            return <button type="button" className={`fns-summary-badge badge-${kind}`} title={label} aria-label={label}
+                onClick={() => jump({category, behavior})}>
+                <LucideIcon icon={icon} size={13} />{count}
+            </button>;
+        };
         return (
             <div className="fns-summary-row">
-                <SummaryLabel category={category} />
+                <button type="button" className="fns-summary-link" onClick={() => jump({category})}>
+                    <SummaryLabel category={category} />
+                </button>
                 <div className="fns-summary-badges">
-                    {counts.upload > 0 && (
-                        <span 
-                            className="fns-summary-badge badge-upload"
-                            title={`${$("ui.log.upload")}: ${counts.upload}`}
-                        >
-                            <LucideIcon icon="cloud-upload" size={12} />{counts.upload}
-                        </span>
-                    )}
-                    {counts.modify > 0 && (
-                        <span 
-                            className="fns-summary-badge badge-modify"
-                            title={`${$("ui.log.download")}: ${counts.modify}`}
-                        >
-                            <LucideIcon icon="cloud-download" size={12} />{counts.modify}
-                        </span>
-                    )}
-                    {counts.delete > 0 && (
-                        <span 
-                            className="fns-summary-badge badge-delete"
-                            title={`${($("ui.history.deleted") || $("ui.button.delete"))}: ${counts.delete}`}
-                        >
-                            <LucideIcon icon="trash-2" size={12} />{counts.delete}
-                        </span>
-                    )}
+                    {badge("upload", counts.upload, "cloud-upload")}
+                    {badge("modify", counts.modify, "cloud-download")}
+                    {badge("delete", counts.delete, "trash-2")}
                 </div>
             </div>
         );
@@ -363,7 +363,8 @@ const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
                 <TimelineMarker log={log} />
                 <LogTime timestamp={log.timestamp} />
                 <div className="fns-summary-title">
-                    <span>{isFailed ? failureText : stats.direction ? oneWayLabel(stats.direction, syncType === "incremental") + " · " + $(isCancelled ? "ui.status.cancelled" : "ui.status.completed") : titleText}</span>
+                    {isFailed ? <button type="button" className="fns-summary-link" onClick={() => jump({onlyFailed: true})}>{failureText}</button> :
+                    <span>{stats.direction ? oneWayLabel(stats.direction, syncType === "incremental") + " · " + $(isCancelled ? "ui.status.cancelled" : "ui.status.completed") : titleText}</span>}
                     {!hasChanges && !isCancelled && !isFailed && (
                         <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 'normal', marginLeft: '6px' }}>
                             ({$("ui.log.summary.no_changes") || "无内容变更"})
@@ -836,31 +837,21 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
         };
     }, [plugin,viewLeaf]);
 
+    const jumpRef = React.useRef<LogJump>(() => {});
     React.useEffect(() => {
         const event = "fns:log-view-set-filters";
-        // 累计统计胶囊等跳转：应用类别/上传下载筛选，未提供的字段重置为 all
-        // Cumulative pill jumps: apply category/direction filters; omitted fields reset to "all"
-        const applyFilterRequest = (request: LogFilterRequest) => {
+        const onJump: LogJump = request => {
             SyncLogManager.getInstance().consumePendingLogFilterRequest();
-            setCurrentPage(1);
-            setQuery("");
-            setTarget(undefined);
-            setCategoryFilter(request.category ?? 'all');
-            setBehaviorFilter(request.behavior ?? 'all');
-            setTypeFilter(request.type ?? 'all');
-            setOnlyFailed(!!request.onlyFailed);
-            setOnlyAbnormal(!!request.onlyAbnormal);
+            jumpRef.current(request);
         };
         const pending = SyncLogManager.getInstance().consumePendingLogFilterRequest();
-        if (pending) applyFilterRequest(pending);
+        if (pending) onJump(pending);
         const ws = plugin.app.workspace as unknown as {
-            on: (name: string, cb: (request: LogFilterRequest) => void) => void;
-            off: (name: string, cb: (request: LogFilterRequest) => void) => void;
+            on: (name: string, cb: LogJump) => void;
+            off: (name: string, cb: LogJump) => void;
         };
-        ws.on(event, applyFilterRequest);
-        return () => {
-            ws.off(event, applyFilterRequest);
-        };
+        ws.on(event, onJump);
+        return () => ws.off(event, onJump);
     }, [plugin]);
 
     React.useEffect(() => {
@@ -925,12 +916,6 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
         };
     }, [plugin.websocket]);
 
-    React.useEffect(() => {
-        if (scrollRef.current) {
-            scrollRef.current.scrollTop = 0; // 切换筛选/分页时回到顶部
-        }
-    }, [currentPage, categoryFilter, behaviorFilter, typeFilter, onlyFailed, onlyAbnormal]);
-
     // 筛选逻辑
     const developer = plugin.settings.developerLogOutput;
     const toggleDeveloper = () => { void plugin.setDeveloperLogOutput(!developer); };
@@ -940,14 +925,8 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
             const matchVault = !log.vault || log.vault === plugin.settings.vault;
             if (!matchVault) return false;
 
-            // "仅看非正常"/"仅看失败"独立于类别/方向筛选：直接按状态过滤，跳过正常成功项
-            // "Abnormal/Failed only" is independent of category/direction filters.
-            if (onlyAbnormal) {
-                return log.status !== 'success';
-            }
-            if (onlyFailed) {
-                return log.status === 'error';
-            }
+            if (onlyAbnormal && log.status === "success") return false;
+            if (onlyFailed && log.status !== "error") return false;
 
             if (behaviorFilter !== 'all' && getLogBehavior(log) !== behaviorFilter) {
                 return false;
@@ -977,9 +956,12 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
     const [query, setQuery] = React.useState("");
     const [target, setTarget] = React.useState<string>();
     const needle = query.trim().toLocaleLowerCase();
+    const [trail, setTrail] = React.useState<LogPosition[]>(() => initialFilter
+        ? [{filters: {}, page: 1, query: "", scroll: 0, expanded: {}}] : []);
+    const drilling = trail.length > 0;
     const filteredLogs = React.useMemo<LogGroup[]>(() =>
-        developer || onlyFailed || onlyAbnormal || needle ? matchingLogs : groupAutomatic(matchingLogs),
-        [matchingLogs, developer, onlyFailed, onlyAbnormal, needle]);
+        drilling || developer || onlyFailed || onlyAbnormal || needle ? matchingLogs : groupAutomatic(matchingLogs),
+        [matchingLogs, developer, onlyFailed, onlyAbnormal, needle, drilling]);
     const [expanded, setExpanded] = React.useState<Record<string, number>>({});
     const groups = React.useMemo(() => filteredLogs.filter(log => log.entries), [filteredLogs]);
     const allOpen = groups.length > 0 && groups.every(log => expanded[log.id] > 0);
@@ -1022,16 +1004,72 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
 
     const realtimeOnline = automatic && isConnected && plugin.websocket.isRegister;
     const displayLogs = React.useMemo(() => {
-        const showPinnedRealtime = realtimeOnline && currentPage === 1 && !developer && !onlyFailed && !onlyAbnormal && !needle;
+        const showPinnedRealtime = !drilling && realtimeOnline && currentPage === 1 && !developer && !onlyFailed && !onlyAbnormal && !needle;
         return pinRealtimeGroup(paginatedLogs, showPinnedRealtime);
-    }, [paginatedLogs, realtimeOnline, currentPage, developer, onlyFailed, onlyAbnormal, needle]);
+    }, [paginatedLogs, realtimeOnline, currentPage, developer, onlyFailed, onlyAbnormal, needle, drilling]);
 
     const totalPages = Math.ceil(filteredLogs.length / pageSize) || 1;
 
-    // 当筛选条件改变时重置页码
-    React.useEffect(() => {
+    const restoring = React.useRef<LogPosition>();
+    const restoredHit = React.useRef<string>();
+    const filters = {category: categoryFilter, behavior: behaviorFilter, type: typeFilter, onlyFailed, onlyAbnormal};
+    const applyFilters: LogJump = request => {
+        setCategoryFilter(request.category ?? "all");
+        setBehaviorFilter(request.behavior ?? "all");
+        setTypeFilter(developer ? request.type ?? "all" : "all");
+        setOnlyFailed(!!request.onlyFailed);
+        setOnlyAbnormal(!!request.onlyAbnormal);
+        setShowMobileFilters(false);
+    };
+    const jump: LogJump = request => {
+        const nextCategory = request.category ?? "all";
+        const nextBehavior = request.behavior ?? "all";
+        const nextType = developer ? request.type ?? "all" : "all";
+        const nextOnlyFailed = !!request.onlyFailed;
+        const nextOnlyAbnormal = !!request.onlyAbnormal;
+        if (
+            !query &&
+            nextCategory === filters.category &&
+            nextBehavior === filters.behavior &&
+            nextType === filters.type &&
+            nextOnlyFailed === filters.onlyFailed &&
+            nextOnlyAbnormal === filters.onlyAbnormal
+        ) {
+            setShowMobileFilters(false);
+            return;
+        }
+        const position = {filters, query, target, expanded, page: currentPage, scroll: scrollRef.current?.scrollTop ?? 0};
+        setTrail(prev => [...prev.slice(-9), position]);
+        setQuery("");
+        setTarget(undefined);
         setCurrentPage(1);
+        applyFilters(request);
+    };
+    React.useLayoutEffect(() => { jumpRef.current = jump; });
+    const goBack = () => {
+        const prev = trail[trail.length - 1];
+        if (!prev) return;
+        restoring.current = prev;
+        setTrail(trail.slice(0, -1));
+        setQuery(prev.query);
+        setTarget(prev.target);
+        setExpanded(prev.expanded);
+        setCurrentPage(prev.page);
+        applyFilters(prev.filters);
+    };
+    React.useLayoutEffect(() => {
+        if (!restoring.current) setCurrentPage(1);
     }, [categoryFilter, behaviorFilter, typeFilter, onlyFailed, onlyAbnormal, developer]);
+    React.useLayoutEffect(() => {
+        const prev = restoring.current;
+        if (prev && currentPage > totalPages) {
+            setCurrentPage(totalPages);
+            return;
+        }
+        if (scrollRef.current) scrollRef.current.scrollTop = prev?.scroll ?? 0;
+        restoredHit.current = prev?.target;
+        restoring.current = undefined;
+    }, [currentPage, categoryFilter, behaviorFilter, typeFilter, onlyFailed, onlyAbnormal, trail]);
 
     React.useEffect(() => {
         if (hitIndex === undefined || !hitId) return;
@@ -1043,7 +1081,8 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
         }
         const row = Array.from(scrollRef.current?.children ?? []).find(el => el.getAttribute("data-log-id") === hitId);
         row?.classList.add("is-find-match");
-        row?.scrollIntoView({ block: "nearest" });
+        if (restoredHit.current !== hitId) row?.scrollIntoView({ block: "nearest" });
+        restoredHit.current = undefined;
         return () => row?.classList.remove("is-find-match");
     }, [hitId, hitIndex, currentPage, target]);
 
@@ -1085,9 +1124,23 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
         { id: 'conflict', label: $("ui.log.behavior_conflict"), icon: 'git-merge' },
     ];
 
-    const counts = logFilterCounts({
-        category: categoryFilter, behavior: behaviorFilter, type: typeFilter, onlyFailed, onlyAbnormal,
-    });
+    const filterChips: Array<{ label: string; icon: string; tone: string }> = [];
+    const category = categories.find(item => item.id === categoryFilter);
+    const behavior = behaviors.find(item => item.id === behaviorFilter);
+    const type = types.find(item => item.id === typeFilter);
+    if (category && category.id !== "all") {
+        filterChips.push({ label: category.label, icon: CATEGORY_ICONS[category.id], tone: "cat-" + category.id });
+    }
+    if (behavior && behavior.id !== "all") {
+        filterChips.push({ label: behavior.label, icon: behavior.icon, tone: "beh-" + behavior.id });
+    }
+    if (type && type.id !== "all") {
+        filterChips.push({ label: type.label, icon: TYPE_ICONS[type.id], tone: "type-" + type.id });
+    }
+    if (onlyFailed) filterChips.push({ label: $("ui.log.filter_only_failed"), icon: "circle-x", tone: "error" });
+    if (onlyAbnormal) filterChips.push({ label: $("ui.log.filter_only_abnormal"), icon: "alert-triangle", tone: "warning" });
+    if (!filterChips.length) filterChips.push({ label: $("ui.log.filter_all"), icon: "list-filter", tone: "neutral" });
+    const counts = logFilterCounts(filters);
     const activeFilterCount = counts.total;
     const toggleOnlyFailed = () => setOnlyFailed(prev => {
         const next = !prev;
@@ -1424,6 +1477,22 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
                     <LucideIcon icon={allOpen ? "chevrons-down-up" : "chevrons-up-down"} size={16} />
                 </button>
             </div>
+            {drilling && <div className="fns-log-filter-return">
+                <button className="clickable-icon" type="button" aria-label={$("ui.log.rule_back")} title={$("ui.log.rule_back")} onClick={goBack}>
+                    <LucideIcon icon="arrow-left" size={16} />
+                </button>
+                <span className="fns-log-filter-return-indicator" aria-hidden="true">
+                    <LucideIcon icon="filter" size={13} />
+                </span>
+                <div className="fns-log-filter-return-chips" role="status">
+                    {filterChips.map(chip => (
+                        <span key={chip.tone} className={`fns-log-filter-return-chip is-${chip.tone}`}>
+                            <LucideIcon icon={chip.icon} size={12} />
+                            <span>{chip.label}</span>
+                        </span>
+                    ))}
+                </div>
+            </div>}
             <SyncProgressBanner plugin={plugin} />
             <div className="fns-sync-log-list" ref={scrollRef}>
                 {displayLogs.length === 0 ? (
@@ -1500,7 +1569,7 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
                         // 如果是同步小结卡片，则就地以卡片形式渲染，使其随时间线滚动
                         // If it is a sync summary card, render it as a card in place so it rolls with timeline
                         if (log.category === 'summary') {
-                            return <SyncSummaryCard key={log.id} log={log} />;
+                            return <SyncSummaryCard key={log.id} log={log} jump={jump} />;
                         }
                         // 如果是成功完成的哈希扫描，以卡片形式渲染
                         // If it is a successfully completed hash scan, render it as a card

@@ -1981,6 +1981,78 @@
     transform: translateY(0);
   }
 }
+.fns-sync-log-container .fns-log-filter-return {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  border-top: 1px solid var(--background-modifier-border);
+  padding: 5px 8px 5px 6px;
+  gap: 6px;
+}
+.fns-sync-log-container .fns-log-filter-return button {
+  flex: none;
+  min-width: 28px;
+  min-height: 28px;
+}
+.fns-sync-log-container .fns-log-filter-return .fns-log-filter-return-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--text-muted);
+  padding-left: 6px;
+  border-left: 1px solid var(--background-modifier-border);
+}
+.fns-sync-log-container .fns-log-filter-return .fns-log-filter-return-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: var(--font-ui-smaller);
+}
+.fns-sync-log-container .fns-log-filter-return .fns-log-filter-return-chip {
+  --chip-color: var(--interactive-accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--radius-s);
+  padding: 2px 8px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--chip-color) 82%, var(--text-normal));
+  background-color: color-mix(in srgb, var(--chip-color) 16%, var(--background-primary));
+  border: 1px solid color-mix(in srgb, var(--chip-color) 32%, transparent);
+  overflow-wrap: anywhere;
+}
+.fns-sync-log-container .fns-log-filter-return .fns-log-filter-return-chip svg {
+  flex: none;
+  color: var(--chip-color);
+}
+.fns-sync-log-container .fns-log-filter-return .fns-log-filter-return-chip.is-cat-note, .fns-sync-log-container .fns-log-filter-return .fns-log-filter-return-chip.is-beh-upload, .fns-sync-log-container .fns-log-filter-return .fns-log-filter-return-chip.is-type-send {
+  --chip-color: var(--color-blue, #3b82f6);
+}
+.fns-sync-log-container .fns-log-filter-return .fns-log-filter-return-chip.is-cat-attachment {
+  --chip-color: var(--color-purple, #8b5cf6);
+}
+.fns-sync-log-container .fns-log-filter-return .fns-log-filter-return-chip.is-cat-folder {
+  --chip-color: var(--color-yellow, #eab308);
+}
+.fns-sync-log-container .fns-log-filter-return .fns-log-filter-return-chip.is-cat-config {
+  --chip-color: var(--color-cyan, #06b6d4);
+}
+.fns-sync-log-container .fns-log-filter-return .fns-log-filter-return-chip.is-cat-other {
+  --chip-color: var(--text-muted);
+}
+.fns-sync-log-container .fns-log-filter-return .fns-log-filter-return-chip.is-beh-download, .fns-sync-log-container .fns-log-filter-return .fns-log-filter-return-chip.is-type-receive {
+  --chip-color: var(--color-green, #10b981);
+}
+.fns-sync-log-container .fns-log-filter-return .fns-log-filter-return-chip.is-beh-rename, .fns-sync-log-container .fns-log-filter-return .fns-log-filter-return-chip.is-beh-conflict, .fns-sync-log-container .fns-log-filter-return .fns-log-filter-return-chip.is-warning {
+  --chip-color: var(--color-orange, #f59e0b);
+}
+.fns-sync-log-container .fns-log-filter-return .fns-log-filter-return-chip.is-beh-delete, .fns-sync-log-container .fns-log-filter-return .fns-log-filter-return-chip.is-error {
+  --chip-color: var(--color-red, #ef4444);
+}
 .fns-sync-log-container .fns-sync-log-list {
   flex: 1;
   overflow-y: auto;
@@ -2308,6 +2380,20 @@
 }
 .fns-sync-log-container {
   /* 同步日志小结卡片 / Sync Log Summary Card */
+}
+.fns-sync-log-container .fns-sync-summary-card button.fns-summary-link, .fns-sync-log-container .fns-sync-summary-card button.fns-summary-badge {
+  min-height: 24px;
+  height: auto;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  cursor: pointer;
+}
+.fns-sync-log-container .fns-sync-summary-card button.fns-summary-link:hover, .fns-sync-log-container .fns-sync-summary-card button.fns-summary-link:focus-visible, .fns-sync-log-container .fns-sync-summary-card button.fns-summary-badge:hover, .fns-sync-log-container .fns-sync-summary-card button.fns-summary-badge:focus-visible {
+  box-shadow: inset 0 0 0 1px currentcolor;
 }
 .fns-sync-log-container .fns-sync-summary-card {
   padding: 5px 8px;
@@ -6154,3 +6240,5 @@ body .suggestion-container {
 .fns-clickable {
   cursor: pointer;
 }
+
+/*# sourceMappingURL=styles.css.map */

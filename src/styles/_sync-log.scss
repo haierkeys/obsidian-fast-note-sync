@@ -361,6 +361,99 @@
     to { opacity: 1; transform: translateY(0); }
   }
 
+  .fns-log-filter-return {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    border-top: 1px solid var(--background-modifier-border);
+    padding: 5px 8px 5px 6px;
+    gap: 6px;
+
+    button {
+      flex: none;
+      min-width: 28px;
+      min-height: 28px;
+    }
+
+    .fns-log-filter-return-indicator {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+      color: var(--text-muted);
+      padding-left: 6px;
+      border-left: 1px solid var(--background-modifier-border);
+    }
+
+    .fns-log-filter-return-chips {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      font-size: var(--font-ui-smaller);
+    }
+
+    .fns-log-filter-return-chip {
+      --chip-color: var(--interactive-accent);
+
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      border-radius: var(--radius-s);
+      padding: 2px 8px;
+      font-weight: 500;
+      line-height: 1.4;
+      color: color-mix(in srgb, var(--chip-color) 82%, var(--text-normal));
+      background-color: color-mix(in srgb, var(--chip-color) 16%, var(--background-primary));
+      border: 1px solid color-mix(in srgb, var(--chip-color) 32%, transparent);
+      overflow-wrap: anywhere;
+
+      svg {
+        flex: none;
+        color: var(--chip-color);
+      }
+
+      &.is-cat-note,
+      &.is-beh-upload,
+      &.is-type-send {
+        --chip-color: var(--color-blue, #3b82f6);
+      }
+
+      &.is-cat-attachment {
+        --chip-color: var(--color-purple, #8b5cf6);
+      }
+
+      &.is-cat-folder {
+        --chip-color: var(--color-yellow, #eab308);
+      }
+
+      &.is-cat-config {
+        --chip-color: var(--color-cyan, #06b6d4);
+      }
+
+      &.is-cat-other {
+        --chip-color: var(--text-muted);
+      }
+
+      &.is-beh-download,
+      &.is-type-receive {
+        --chip-color: var(--color-green, #10b981);
+      }
+
+      &.is-beh-rename,
+      &.is-beh-conflict,
+      &.is-warning {
+        --chip-color: var(--color-orange, #f59e0b);
+      }
+
+      &.is-beh-delete,
+      &.is-error {
+        --chip-color: var(--color-red, #ef4444);
+      }
+    }
+  }
+
   .fns-sync-log-list {
     flex: 1;
     overflow-y: auto;
@@ -702,6 +795,20 @@
 
   /* 同步日志小结卡片 / Sync Log Summary Card */
   .fns-sync-summary-card {
+    button.fns-summary-link, button.fns-summary-badge {
+      min-height: 24px;
+      height: auto;
+      padding: 0;
+      color: inherit;
+      font: inherit;
+      background: transparent;
+      border: 0;
+      box-shadow: none;
+      cursor: pointer;
+
+      &:hover, &:focus-visible { box-shadow: inset 0 0 0 1px currentcolor; }
+    }
+
     padding: 5px 8px;
     margin-bottom: 6px;
     border-radius: 6px;
