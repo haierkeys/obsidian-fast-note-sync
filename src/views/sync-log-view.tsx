@@ -1,3 +1,5 @@
+import { testConnection } from "../lib/ui/connection_test";
+import { recoveryFor } from "../lib/ui/log_recovery";
 import { eventIcon, oneWayLabel } from "../lib/ui/sync_labels";
 import { ItemView, WorkspaceLeaf, moment, Platform, MenuItem, Menu, TFile, FileView, normalizePath } from "obsidian";
 import { createRoot, Root } from "react-dom/client";
@@ -690,11 +692,22 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
             plugin.websocket.removeStatusListener(onStatus);
         };
     }, [hasRetrying, plugin, clearAllRetrying]);
-    const handleRetrySingleFile = React.useCallback((log: SyncLog) => {
+    const recoveryAction = (log: SyncLog) => {
+        if (!SyncLogManager.getInstance().canRecover(log)) return;
+        return recoveryFor(log, plugin);
+    };
+    const recover = (log: SyncLog, expected: ReturnType<typeof recoveryFor>) => {
+        // Revalidate the scope and intended action at click time.
+        const current = recoveryAction(log);
+        if (!current || current !== expected) return;
+        if (current === "settings") return plugin.activateSettings();
+        if (current === "probe") { void testConnection(plugin); return; }
+        if (current === "conflict") { void handleConflictLogClick(log); return; }
+        if (current === "recycle") { void plugin.activateRecycleBinView(); return; }
         const targetPath = log.path;
         if (!targetPath) return;
-        if (plugin.isSyncing || !plugin.websocket.isAuth) {
-            showSyncNotice($(plugin.isSyncing ? "ui.retry.sync_in_progress" : "setting.remote.disconnected"));
+        if (plugin.isSyncing || plugin.syncState.activeSyncContext) {
+            showSyncNotice($("ui.retry.sync_in_progress"));
             return;
         }
         setRetryingPaths(prev => ({ ...prev, [targetPath]: true }));
@@ -719,7 +732,7 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
         };
         const timer = window.setTimeout(clearWhenDone, 800);
         retryTimersRef.current.set(targetPath, timer);
-    }, [plugin]);
+    };
 
     const logContainer = React.useRef<HTMLDivElement>(null);
     // 动态采样当前所属 Obsidian 面板的真实渲染背景色，使过程串遮罩与吸顶栏在任意主题/侧边栏设置下都无缝融入页面背景
@@ -1578,6 +1591,12 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
                         }
                         // 判断是否为删除操作或配置日志。如果是，则点击时复制路径；否则打开文件。
                         // Determine if it is a delete operation or configuration log. If so, copy the path on click; otherwise, open the file.
+                        const recovery = recoveryAction(log);
+                        const recoveryLabel = recovery && {
+                            sync: $("ui.probe.retry"), settings: $("ui.menu.settings"), probe: $("ui.probe.title"),
+                            conflict: $("ui.menu.conflicts"), recycle: $("ui.recycle_bin.title"),
+                        }[recovery];
+                        const retrying = recovery === "sync" && !!log.path && retryingPaths[log.path] === true;
                         const isDeleteType = log.action.toLowerCase().includes('delete');
                         const isConfigType = log.category === 'config';
                         const isCopyable = isDeleteType || isConfigType;
@@ -1695,20 +1714,20 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
                                         {log.progress !== undefined && (log.status === 'pending' || (developer && log.status === 'success' && log.progress === 100)) && (
                                             <span className="fns-sync-log-progress-percentage">{log.action.startsWith("VaultScanning") ? $("ui.log.overall_progress") + " " : ""}{log.progress}%</span>
                                         )}
-                                        {!log.resolvedAt && log.status === "error" && log.path && (
+                                        {recovery && (
                                             <button
                                                 type="button"
-                                                className={`fns-log-retry-btn${retryingPaths[log.path] ? " is-retrying" : ""}`}
-                                                disabled={!!retryingPaths[log.path]}
-                                                title={`${$("ui.log.retry")} · ${log.path}`}
-                                                aria-label={`${$("ui.log.retry")} · ${log.path}`}
+                                                className={`fns-log-retry-btn${retrying ? " is-retrying" : ""}`}
+                                                disabled={retrying}
+                                                title={recoveryLabel}
+                                                aria-label={recoveryLabel}
                                                 onClick={(e) => {
                                                     e.stopPropagation();
-                                                    handleRetrySingleFile(log);
+                                                    recover(log, recovery);
                                                 }}
                                             >
-                                                <LucideIcon icon="refresh-cw" size={12} />
-                                                <span>{retryingPaths[log.path] ? $("ui.log.retrying") : $("ui.log.retry")}</span>
+                                                <LucideIcon icon={{sync: "refresh-cw", settings: "settings", probe: "wifi", conflict: "git-merge", recycle: "trash-2"}[recovery]} size={12} />
+                                                <span>{retrying ? $("ui.log.retrying") : recoveryLabel}</span>
                                             </button>
                                         )}
                                         {log.resolvedAt ? <ResolvedTag log={log} /> : (log.status === "error" || log.status === "cancelled") && (

@@ -38,7 +38,7 @@ function mount(logs, initialFilter = null) {
         obsidian: { ItemView: class {}, Platform: {}, moment: () => ({ format: () => "00:00" }) },
         "../lib/ui/log_rows": logRows,
         "../lib/sync/sync_log_manager": { SyncLogManager: {
-            getInstance: () => ({ consumePendingLogFilterRequest: () => initialFilter }),
+            getInstance: () => ({ canRecover: () => false, consumePendingLogFilterRequest: () => initialFilter }),
         } },
         "../i18n/lang": { $: key => key, logActionLabel: action => action, logMessageLabel: label => label },
     };

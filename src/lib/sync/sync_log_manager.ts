@@ -52,6 +52,7 @@ export type LogCategory = 'note' | 'attachment' | 'config' | 'folder' | 'summary
 export interface SyncLog {
     automatic?: boolean;
     resolvedAt?: number;
+    code?: number;
     failureIds?: readonly string[];
     id: string;
     timestamp: number;
@@ -321,6 +322,7 @@ export class SyncLogManager {
             const newLog: SyncLog = {
                 id: log.id,
                 failureIds: log.failureIds,
+                code: log.code,
                 timestamp: log.timestamp || Date.now(),
                 automatic: log.automatic ?? !(this.plugin?.isSyncing && this.plugin.manualLogRound),
                 type: log.type,
@@ -436,6 +438,12 @@ export class SyncLogManager {
             this.openFailures.set(path, rows);
         }
         rows.set(log.id, server);
+    }
+
+    public canRecover(log: SyncLog): boolean {
+        const settings = this.plugin?.settings;
+        return !!settings && log.status === "error" && !log.resolvedAt && this.logs.get(log.id) === log &&
+            log.vault === settings.vault && this.openFailures.get(log.path || "")?.get(log.id) === settings.api;
     }
 
     private untrack(log: SyncLog) {
@@ -634,7 +642,7 @@ export class SyncLogManager {
         }
     }
 
-    public addLog(type: LogType, action: string, message?: string, status: LogStatus = 'success', path?: string, vault?: string, opts?: { skipPersist?: boolean; clientName?: string }) {
+    public addLog(type: LogType, action: string, message?: string, status: LogStatus = 'success', path?: string, vault?: string, opts?: { skipPersist?: boolean; clientName?: string; code?: number }) {
         const id = Math.random().toString(36).substring(2, 11);
         this.addOrUpdateLog({
             id,
@@ -645,6 +653,7 @@ export class SyncLogManager {
             path,
             vault,
             clientName: opts?.clientName,
+            code: opts?.code,
             timestamp: Date.now()
         }, opts);
         return id;
@@ -706,7 +715,7 @@ export class SyncLogManager {
             const raw = msgData.message;
             const message = typeof raw === "string" && raw.includes("ui.") ? logMessageLabel(raw) : raw;
             this.addLog("receive", logAction, [reason, message !== reason && message].filter(Boolean).join(" · "),
-                "error", logPath, logVault, {clientName});
+                "error", logPath, logVault, {clientName, code});
             return;
         }
         if (sessionId) {

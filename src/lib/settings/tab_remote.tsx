@@ -1,3 +1,4 @@
+import { testConnection } from "../ui/connection_test";
 import { Setting, type SettingDefinitionRender } from "obsidian";
 import { createRoot } from "react-dom/client";
 import { showSyncNotice } from "../utils/helpers";
@@ -81,6 +82,18 @@ export function getRemoteSettingDefinitions(ctx: SettingTabRenderContext): Setti
       configure: (setting) => {
         const warningEl = setting.settingEl.createDiv("fns-setting-warning");
         warningEl.setText($("setting.remote.http_warning"));
+      },
+    }),
+    createSettingDef(ctx, "REMOTE", {
+      id: "remote-test-connection",
+      name: $("ui.probe.title"),
+      rawDesc: $("ui.probe.desc"),
+      configure: (setting) => {
+        setting.addButton(button => button.setButtonText($("ui.probe.title")).onClick(async () => {
+          button.setDisabled(true);
+          try { await testConnection(ctx.plugin); }
+          finally { button.setDisabled(false); }
+        }));
       },
     }),
     createSettingDef(ctx, "REMOTE", {
