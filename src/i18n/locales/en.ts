@@ -588,6 +588,7 @@ export default {
   "ui.conflict.diff_skipped": "File is large, line-by-line diff comparison skipped. You can click the buttons above to choose local/remote version, or edit directly in the editor on the right",
   "ui.conflict.action_failed": "Failed to resolve conflict. Please try again",
   "ui.conflict.resolved_notice": "Conflict resolved",
+  "ui.sync.transition_blocked": "Sync paused. The vault contains incompatible or unreadable sync state. Back up the vault and test migration in an isolated copy before enabling sync.",
   "ui.conflict.missing_local": "Local note ${path} no longer exists. Please choose the server version to restore, or remove it from the conflict list.",
   "ui.conflict.open_failed": "Unable to open the conflict resolution window for ${path}. Please try again.",
   "ui.conflict.remove_from_list": "Remove from Conflict List",

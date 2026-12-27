@@ -588,6 +588,7 @@ export default {
   "ui.conflict.diff_skipped": "ファイルが大きいため、行ごとの差分比較をスキップしました。上のボタンをクリックしてローカル/リモートバージョンを選択するか、右側のエディタで直接編集してください",
   "ui.conflict.action_failed": "競合の処理に失敗しました。再試行してください",
   "ui.conflict.resolved_notice": "競合は解決済みです",
+  "ui.sync.transition_blocked": "同期を一時停止しました。同期データに互換性がないか、読み取れません。バックアップを作成し、別のコピーで移行を確認してください。",
   "ui.conflict.missing_local": "ローカルノート ${path} は存在しません。サーバー側のバージョンを選択して復元するか、競合リストから削除してください。",
   "ui.conflict.open_failed": "${path} の競合解決ウィンドウを開けませんでした。再試行してください。",
   "ui.conflict.remove_from_list": "競合リストから削除",

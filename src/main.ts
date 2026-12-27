@@ -1,4 +1,5 @@
-import { Plugin, Platform, addIcon, normalizePath } from "obsidian";
+import { Notice, Plugin, Platform, addIcon, normalizePath } from "obsidian";
+import { incompatibleSyncState } from "./lib/storage/transition_guard";
 
 import { dump, dumpError, checkAndNotifyCaseConflict, setLogEnabled, isPathMatch, parseRules, stringifyRules, getPluginDir, showSyncNotice, loadApiToken, saveApiToken, loadApiUrl, saveApiUrl, loadVault, saveVault, loadAutoRedirect, saveAutoRedirect, loadWsPreProbe, saveWsPreProbe, obfuscateToken } from "./lib/utils/helpers";
 import { clearAllTempChunks, abortAllFileOperations, resetFileOperations } from "./lib/sync/operator_file";
@@ -55,6 +56,8 @@ interface LegacySettings extends Partial<PluginSettings> {
  * FastSync Obsidian 插件主类，负责协调各类同步管理器、状态、命令与生命周期钩子。
  */
 export default class FastSync extends Plugin {
+  private transitionBlocked = true;
+  private isUnloaded = false;
   // ─── Obsidian Plugin lifecycle + Manager instances ───────────────────────────
   // ─── Obsidian 插件生命周期与管理器实例 ───────────────────────────────────────
   // Settings tab.
@@ -938,6 +941,28 @@ export default class FastSync extends Plugin {
    * 初始化插件服务、协议处理器、设置项以及布局就绪后的启动任务。
    */
   async onload() {
+    this.isUnloaded = false;
+    this.transitionBlocked = true;
+    let rawPluginData: unknown;
+    try {
+      rawPluginData = typeof this.loadData === "function" ? await this.loadData() : undefined;
+    } catch {
+      rawPluginData = undefined;
+    }
+    if (this.isUnloaded) return;
+    const pluginDir = this.manifest && this.app?.vault?.configDir ? getPluginDir(this) : undefined;
+    if (await incompatibleSyncState(this.app, {
+      pluginDir,
+      pluginId: this.manifest?.id,
+      pluginData: rawPluginData,
+    })) {
+      if (!this.isUnloaded) {
+        new Notice($("ui.sync.transition_blocked"), 0);
+      }
+      return;
+    }
+    if (this.isUnloaded) return;
+    this.transitionBlocked = false;
     (window as Window & {
       FastSyncDebug?: {
         dumpError: typeof dumpError;
@@ -1300,6 +1325,8 @@ export default class FastSync extends Plugin {
    * 插件卸载时清理计时器、进行中的同步、监听器以及防抖累积的哈希/快照写入。
    */
   onunload() {
+    this.isUnloaded = true;
+    if (this.transitionBlocked) return;
     // Clear redaction context so the plugin reference is not retained after unload.
     // 清除脱敏上下文，避免卸载后继续持有插件引用。
     setDiagnosticRedactionContext(null)
@@ -1517,6 +1544,7 @@ export default class FastSync extends Plugin {
    * 在外部修改配置文件后重新加载设置，并避免触发无限保存循环。
    */
   async onExternalSettingsChange() {
+    if (this.transitionBlocked || this.isUnloaded) return;
     dump("onExternalSettingsChange")
     // Saving unconditionally rewrote data.json (and the token cache) on every external change.
     // With iCloud or config sync touching data.json, that write could raise another external

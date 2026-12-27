@@ -588,6 +588,7 @@ export default {
   "ui.conflict.diff_skipped": "檔案較大，已跳過逐行差異對比。可點擊上方按鈕選用本機/遠端版本，或在右側編輯器直接編輯",
   "ui.conflict.action_failed": "處理衝突失敗，請重試",
   "ui.conflict.resolved_notice": "衝突已解決",
+  "ui.sync.transition_blocked": "同步已暫停。目前的同步資料不相容或無法讀取。請先備份，在獨立副本中驗證移轉後再啟用同步。",
   "ui.conflict.missing_local": "本地筆記 ${path} 已不存在。請選擇伺服器版本恢復，或將其從衝突列表移除。",
   "ui.conflict.open_failed": "無法開啟 ${path} 的衝突解決視窗，請重試。",
   "ui.conflict.remove_from_list": "從衝突列表移除",
