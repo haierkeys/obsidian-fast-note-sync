@@ -189,6 +189,59 @@ export function getDisplaySettingDefinitions(ctx: SettingTabRenderContext): Sett
         );
       },
     }),
+    createSettingDef(ctx, "DISPLAY", {
+      id: "display-dashboard-floating",
+      name: $("ui.tools.ball"),
+      rawDesc: $("ui.tools.ballHint"),
+      configure: (setting) => {
+        setting.setClass("fns-setting-item-checkbox").addToggle((toggle) =>
+          toggle.setValue(ctx.plugin.dashboard?.preferences.floating ?? false).onChange((value) => {
+            ctx.plugin.dashboard?.configure({ floating: value });
+            ctx.refreshState();
+          }),
+        );
+      },
+    }),
+    createSettingDef(ctx, "DISPLAY", {
+      id: "display-dashboard-action",
+      name: $("ui.tools.clickAction"),
+      rawDesc: $("ui.tools.ballHint"),
+      visible: () => Boolean(ctx.plugin.dashboard?.preferences.floating),
+      configure: (setting) => {
+        setting.addDropdown((dropdown) =>
+          dropdown
+            .addOption("popup", $("ui.tools.popup"))
+            .addOption("panel", $("ui.tools.panel"))
+            .addOption("log", $("ui.log.title"))
+            .addOption("sync", $("ui.menu.default_sync"))
+            .setValue(ctx.plugin.dashboard?.preferences.action ?? "popup")
+            .onChange((value) => {
+              if (value === "popup" || value === "panel" || value === "log" || value === "sync") {
+                ctx.plugin.dashboard?.configure({ action: value });
+              }
+            }),
+        );
+      },
+    }),
+    ...(["panel", "sync"] as const).map((id) => {
+      const label = {
+        panel: $("ui.tools.panel"),
+        sync: $("ui.menu.default_sync"),
+      }[id];
+      return createSettingDef(ctx, "DISPLAY", {
+        id: "display-dashboard-" + id,
+        name: $("ui.tools.statusShortcuts") + " · " + label,
+        rawDesc: $("ui.tools.localOnly"),
+        visible: () => !Platform.isMobile,
+        configure: (setting) => {
+          setting.setClass("fns-setting-item-checkbox").addToggle((toggle) =>
+            toggle.setValue(ctx.plugin.dashboard?.preferences[id] ?? false).onChange((value) => {
+              ctx.plugin.dashboard?.configure({ [id]: value });
+            }),
+          );
+        },
+      });
+    }),
   ];
 }
 

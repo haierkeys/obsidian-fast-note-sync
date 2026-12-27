@@ -204,6 +204,34 @@ export class SettingTab extends PluginSettingTab {
   }
 
   /**
+   * Opens plugin settings on a specific tab, clearing any active search filter and forcing a view sync even if already open.
+   * 打开插件设置并跳转到指定选项卡，清除当前搜索词并在面板已打开时强制刷新视图。
+   * @param id Target settings tab identifier / 目标设置选项卡标识
+   */
+  navigateToTab(id: TabId): void {
+    this.searchQuery = "";
+    this.searchComponent?.setValue("");
+    this.activeTab = id;
+    const settingApi = (this.app as unknown as {
+      setting?: { open?: () => void; openTabById?: (tabId: string) => void };
+    })?.setting;
+    if (settingApi) {
+      settingApi.open?.();
+      const pluginId = this.plugin?.manifest?.id;
+      if (pluginId) {
+        settingApi.openTabById?.(pluginId);
+      }
+    } else {
+      this.plugin?.activateSettings?.();
+    }
+    if (this.declarativeMounted) {
+      this.syncDeclarativeView();
+    } else if (this.containerEl && this.containerEl.isConnected !== false) {
+      this.refresh();
+    }
+  }
+
+  /**
    * Builds the shared render context passed to individual tab renderers.
    * 构建传递给各个子选项卡渲染器的共享渲染上下文。
    * @returns Shared setting tab render context / 共享的设置面板渲染上下文
