@@ -6,7 +6,8 @@ class MockFile {}
 const helpers = { dump: noop, dumpError: noop, isPathExcluded: () => false,
   hashContent: x => x, hashContentAsync: async x => x, getPluginDir: () => '.plugin',
   checkAndNotifyCaseConflict: () => false, notifySyncFailureOnce: noop };
-const logs = { addLog: noop, addOrUpdateLog: noop, logReceivedMessage: noop };
+const summaryLogs = [];
+const logs = { addLog: noop, addOrUpdateLog: log => summaryLogs.push(log), logReceivedMessage: noop };
 function load(file, extra = {}, globals = {}) {
   return loadTsModule(file, {
     fallbackEmpty: true,
@@ -86,18 +87,24 @@ console.log('PASS: completed type stops stagnation timer');
   }, { WebSocket: { OPEN: 1 } });
   for (const failed of [0, 1]) {
     const metadata = new Map();
-    const stats = () => ({ needUpload: 0, needModify: 0, needSyncMtime: 0, needDelete: 0, failed: 0 });
+    const stats = () => ({ needUpload: 0, needModify: 0, needSyncMtime: 0, needDelete: 5, alreadyAbsent: 5, failed: 0 });
     const p = {
       syncState: { activeSyncContext: 'current', newConflictedPathsThisRound: new Set(), offlineGuardSkippedThisRound: false },
       settings: { syncEnabled: true, configSyncEnabled: true },
       websocket: { ws: { readyState: 1, bufferedAmount: 0 } },
       progressTracker: { isTypeFullyDone: () => true, getOverallPct: () => 100, forceComplete: noop },
       fileDownloadSessions: new Map(), syncPageStateMap: new Map(),
-      noteSyncTasks: stats(), fileSyncTasks: { ...stats(), failed }, configSyncTasks: stats(), folderSyncTasks: stats(),
+      noteSyncTasks: stats(), fileSyncTasks: { ...stats(), failed }, configSyncTasks: stats(),
+      folderSyncTasks: { ...stats(), deleted: failed },
       resetSyncTasks: noop, updateStatusBar: noop, statusBarManager: { updateConflictBadge: noop },
       expectedSyncCount: 4, localStorageManager: { getMetadata: key => metadata.get(key), setMetadata: (key,value) => metadata.set(key,value) }
     };
     checkSyncCompletion(p);
+    const summary = JSON.parse(summaryLogs.findLast(log => log.action === 'SyncSummary').message);
+    assert.equal(summary.alreadyAbsent, 20);
+    assert.equal(summary.note.delete + summary.file.delete + summary.config.delete, 0);
+    assert.equal(summary.folder.delete, failed);
+    assert.equal(summary.hasChanges, Boolean(failed));
     assert.equal(metadata.get('isInitSync'), true, 'a completed round enables incremental startup even with failures');
     assert.equal(metadata.has('lastSyncSuccessTime'), failed === 0);
   }

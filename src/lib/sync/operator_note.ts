@@ -775,7 +775,7 @@ export const receiveNoteSyncDelete = async function (data: ReceiveMessage, plugi
     plugin.recordSyncCompleted('note', data.pageIndex)
     return
   }
-  dump(`Receive note delete:`, data.path, data.mtime, data.pathHash)
+  dump(`Receive note deletion record:`, data.path, data.mtime, data.pathHash)
   const normalizedPath = normalizePath(data.path)
   let keptLocal: TFile | null = null
   // #205: this NoteSyncDelete may be the verdict of an empty-note probe (server doesn't have
@@ -829,6 +829,9 @@ export const receiveNoteSyncDelete = async function (data: ReceiveMessage, plugi
         plugin.lastSyncPathDeleted.add(normalizedPath)
         try {
           await plugin.app.fileManager.trashFile(file)
+          if (await plugin.app.vault.adapter.exists(normalizedPath)) throw new Error("Note still exists after trash")
+          plugin.noteSyncTasks.deleted = (plugin.noteSyncTasks.deleted ?? 0) + 1
+          SyncLogManager.getInstance().addLog('receive', 'NoteSyncDelete', undefined, 'success', data.path, undefined, { skipPersist: true })
           // Server pushed delete; remove path from hash table
           // 服务端推送删除，从哈希表中移除
           plugin.fileHashManager.removeFileHash(normalizedPath)
@@ -853,6 +856,8 @@ export const receiveNoteSyncDelete = async function (data: ReceiveMessage, plugi
             plugin.lastSyncPathDeleted.delete(normalizedPath)
           }, 500);
         }
+      } else if (!plugin.app.vault.getAbstractFileByPath(normalizedPath)) {
+        plugin.noteSyncTasks.alreadyAbsent = (plugin.noteSyncTasks.alreadyAbsent ?? 0) + 1
       }
     }, { maxRetries: 5, retryInterval: 100 });
   } catch (e) {

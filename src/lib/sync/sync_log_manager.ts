@@ -67,7 +67,11 @@ interface SyncSummaryStats {
     note?: { upload: number; modify: number; delete: number };
     file?: { upload: number; modify: number; delete: number };
     config?: { upload: number; modify: number; delete: number };
+    folder?: { delete: number };
+    alreadyAbsent?: number;
 }
+
+const REMOTE_DELETE_ACTIONS = new Set(["NoteSyncDelete", "FileSyncDelete", "FolderSyncDelete", "SettingSyncDelete"]);
 
 // High-frequency data-stream messages: fired once per synced note/file/config/folder during a
 // large-vault sync, scaling with vault size. notify() already has a 100ms throttle (doNotify's
@@ -431,6 +435,11 @@ export class SyncLogManager {
             code?: number; message?: string;
         };
 
+        // A successful message is a deletion request, not proof of a local deletion.
+        const isDeleteRequest = REMOTE_DELETE_ACTIONS.has(action);
+        if (isDeleteRequest && (msgData.code === undefined || (msgData.code > 0 && msgData.code < 300))) return;
+        const isError = msgData.code !== undefined && (msgData.code === 0 || msgData.code > 200 || (isDeleteRequest && msgData.code < 0));
+
         // Extract path information.
         // 提取路径信息。
         const logPath = msgData.data?.Path || msgData.Path || msgData.path || msgData.data?.path;
@@ -454,8 +463,6 @@ export class SyncLogManager {
             // Determine status from response code.
             // 根据 code 判断状态。
             const hasCode = msgData.code !== undefined;
-            const isError = hasCode && (msgData.code === 0 || (msgData.code as number) > 200);
-
             let targetStatus: LogStatus = 'pending';
             if (isError) {
                 targetStatus = 'error';
@@ -485,7 +492,7 @@ export class SyncLogManager {
         } else {
             // Message without a sessionId.
             // 没有 sessionId 的消息。
-            const status = (msgData.code !== undefined && (msgData.code === 0 || (msgData.code) > 200)) ? 'error' : 'success';
+            const status = isError ? 'error' : 'success';
             const message = msgData.message || (msgData.code !== undefined ? formatErrorCodeMessage(msgData.code) : undefined);
             const skipPersist = HIGH_FREQUENCY_RECEIVE_ACTIONS.has(action) && status === 'success';
             this.addLog('receive', logAction, message, status, logPath, logVault, { skipPersist });
@@ -661,6 +668,8 @@ export class SyncLogManager {
                     if (stats.note) parts.push(`Note(up:${stats.note.upload},recv:${stats.note.modify},del:${stats.note.delete})`);
                     if (stats.file) parts.push(`Attachment(up:${stats.file.upload},recv:${stats.file.modify},del:${stats.file.delete})`);
                     if (stats.config) parts.push(`Config(up:${stats.config.upload},recv:${stats.config.modify},del:${stats.config.delete})`);
+                    if (stats.folder?.delete) parts.push(`Folder(del:${stats.folder.delete})`);
+                    if (stats.alreadyAbsent) parts.push(`Already absent: ${stats.alreadyAbsent}`);
                     const kind = stats.syncType === 'full' ? 'Full' : 'Incremental';
                     msgStr = stats.stalled
                         ? ` [Msg: Sync stalled, restarted (${kind})]`

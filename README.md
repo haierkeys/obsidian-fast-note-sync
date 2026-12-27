@@ -65,6 +65,8 @@ For users in Mainland China, it is recommended to use the Tencent `cnb.cool` mir
     - Provides sync log functionality, making it easy to view detailed information for each synchronization.
 - **Cloud Backup**: Provides cloud backup functionality to protect your note data from being lost.
 
+The sync summary counts server-requested deletions only when a local item was removed. Paths that were already absent are grouped separately, and failed deletions remain visible as errors.
+
 ## 🗺️ Roadmap
 
 We are continuously improving, and the following are future development plans:

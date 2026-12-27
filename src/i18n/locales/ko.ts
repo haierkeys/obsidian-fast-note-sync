@@ -343,6 +343,7 @@ export default {
   "ui.log.summary.title_stalled_full": "동기화가 멈춰 다시 시작했습니다 (전체)",
   "ui.log.summary.title_stalled_inc": "동기화가 멈춰 다시 시작했습니다 (증분)",
   "ui.log.summary.no_changes": "변경 없음",
+  "ui.log.summary.already_absent": "로컬에 이미 없는 경로의 삭제 기록: ${count}건",
 
   // --- ui.log.action ---
   "ui.log.action.ConnectionClosed": "동기화 연결이 끊어졌습니다",

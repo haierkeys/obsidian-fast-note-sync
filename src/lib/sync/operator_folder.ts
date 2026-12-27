@@ -235,7 +235,7 @@ export const receiveFolderSyncDelete = async function (data: { path: string, las
         plugin.recordSyncCompleted('folder', data.pageIndex)
         return
     }
-    dump(`Receive folder delete:`, data.path, data.pathHash)
+    dump(`Receive folder deletion record:`, data.path, data.pathHash)
 
     const normalizedPath = normalizePath(data.path)
 
@@ -262,6 +262,7 @@ export const receiveFolderSyncDelete = async function (data: { path: string, las
                     // 等待期间父目录可能已被清理，不再使用过期的目录对象。
                     const currentFolder = plugin.app.vault.getAbstractFileByPath(normalizedPath)
                     if (!currentFolder) {
+                        plugin.folderSyncTasks.alreadyAbsent = (plugin.folderSyncTasks.alreadyAbsent ?? 0) + 1
                         plugin.folderSnapshotManager.removeFolder(normalizedPath)
                         return
                     }
@@ -270,6 +271,7 @@ export const receiveFolderSyncDelete = async function (data: { path: string, las
                     // 记录待删除路径
                     if (blockAliasedRemoteMutation(plugin, folder, data.path, "FolderDelete")) return
                     plugin.lastSyncPathDeleted.add(normalizedPath)
+                    let alreadyAbsent = false
                     try {
                         await plugin.app.fileManager.trashFile(folder)
                     } catch (e) {
@@ -278,6 +280,14 @@ export const receiveFolderSyncDelete = async function (data: { path: string, las
                         // Treat ENOENT as idempotent success only when the path is confirmed gone; rethrow other errors.
                         // 仅在确认路径已消失时将 ENOENT 视为成功，其余错误保留。
                         if (!missing || await plugin.app.vault.adapter.exists(normalizedPath)) throw e
+                        alreadyAbsent = true
+                    }
+                    if (alreadyAbsent) {
+                        plugin.folderSyncTasks.alreadyAbsent = (plugin.folderSyncTasks.alreadyAbsent ?? 0) + 1
+                    } else {
+                        if (await plugin.app.vault.adapter.exists(normalizedPath)) throw new Error("Folder still exists after trash")
+                        plugin.folderSyncTasks.deleted = (plugin.folderSyncTasks.deleted ?? 0) + 1
+                        SyncLogManager.getInstance().addLog('receive', 'FolderSyncDelete', undefined, 'success', data.path, undefined, { skipPersist: true })
                     }
                     plugin.folderSnapshotManager.removeFolder(normalizedPath)
                 } finally {
@@ -286,6 +296,8 @@ export const receiveFolderSyncDelete = async function (data: { path: string, las
                         plugin.lastSyncPathDeleted.delete(normalizedPath)
                     }, 500);
                 }
+            } else if (!folder) {
+                plugin.folderSyncTasks.alreadyAbsent = (plugin.folderSyncTasks.alreadyAbsent ?? 0) + 1
             }
         }, { maxRetries: 10, retryInterval: 200 });
     } catch (e) {

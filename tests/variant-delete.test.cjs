@@ -144,6 +144,8 @@ function fixture(options = {}) {
       },
       vault: {
         getFileByPath: (p) => files.get(p),
+        getAbstractFileByPath: (p) => files.get(p),
+        adapter: { exists: async (p) => files.has(p) },
         delete: async (f) => {
           deleted.push(f.path);
           files.delete(f.path);
