@@ -13,9 +13,12 @@ import {
 import { TFile, TAbstractFile, normalizePath } from "obsidian";
 
 import { ReceiveMessage, ReceiveMtimeMessage, ReceivePathMessage, SyncEndData } from "../utils/types";
-import { hashContent, hashContentAsync, dump, dumpError, isPathExcluded, getSafeCtime, checkAndNotifyCaseConflict, notifySyncFailureOnce } from "../utils/helpers";
+import { readVaultNoteText, hashContent, hashContentAsync, dump, dumpError, isPathExcluded, getSafeCtime, checkAndNotifyCaseConflict, notifySyncFailureOnce } from "../utils/helpers";
 import { SyncLogManager } from "./sync_log_manager";
 import type FastSync from "../../main";
+
+const readNote = (plugin: FastSync, file: TFile) =>
+  typeof readVaultNoteText === "function" ? readVaultNoteText(plugin.app, file) : plugin.app.vault.read(file);
 
 export {
   probeEmptyNoteInsteadOfUpload,
@@ -204,11 +207,14 @@ export const noteModify = async function (file: TAbstractFile, plugin: FastSync,
       } else {
         // Cache missing or stale; recompute content hash
         // 缓存失效或不存在，计算新哈希
-        content = await plugin.app.vault.read(file)
+        content = await readNote(plugin, file)
         contentHash = await hashContentAsync(content)
       }
 
-      if (content === null) content = await plugin.app.vault.read(file)
+      if (content === null) {
+        content = await readNote(plugin, file)
+        contentHash = await hashContentAsync(content)
+      }
 
       // #205: empty + never synced + not conflicted -> hold the upload, probe the server first
       // #205：空白 + 从未同步 + 非冲突 → 不上传，先探测服务端是否已有该笔记
@@ -393,7 +399,7 @@ export const noteRename = async function (file: TAbstractFile, oldfile: string, 
       // 基准哈希是上次同步的内容；本地若有未同步的修改，就不能和现在的时间、大小配对
       let isCurrent = contentHash != null && plugin.fileHashManager.getValidHash(oldfile, mtime, size) === contentHash
       if (contentHash == null) {
-        const content: string = await plugin.app.vault.read(file)
+        const content: string = await readNote(plugin, file)
         contentHash = await hashContentAsync(content)
         isCurrent = true
       }
@@ -460,7 +466,7 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
               const knownBaseHash = plugin.fileHashManager.getPathHash(normalizedPath)
               localContentHash = plugin.fileHashManager.getValidHash(normalizedPath, file.stat.mtime, file.stat.size)
               if (localContentHash === null) {
-                const localContent = await plugin.app.vault.read(file)
+                const localContent = await readNote(plugin, file)
                 localContentHash = await hashContentAsync(localContent)
               }
               hasDivergedSinceLastSync = localContentHash !== knownBaseHash
@@ -474,7 +480,7 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
             if (localContentHash === null) {
               localContentHash = plugin.fileHashManager.getValidHash(normalizedPath, file.stat.mtime, file.stat.size)
               if (localContentHash === null) {
-                const localContent = await plugin.app.vault.read(file)
+                const localContent = await readNote(plugin, file)
                 localContentHash = await hashContentAsync(localContent)
               }
             }
@@ -500,7 +506,7 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
                 normalizedPath,
                 {
                   remoteContent: data.content || "",
-                  createBaseIfMissing: () => plugin.app.vault.read(file),
+                  createBaseIfMissing: () => readNote(plugin, file),
                 },
                 `[FastSync] Failed to update remote backup file: ${normalizedPath}`,
               );
@@ -633,7 +639,7 @@ export const receiveNoteUpload = async function (data: ReceivePathMessage, plugi
   // Try to get from cache
   // 尝试从缓存获取
   let contentHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
-  const content = await plugin.app.vault.read(file);
+  const content = await readNote(plugin, file);
   if (contentHash === null) contentHash = await hashContentAsync(content);
 
   // #205: empty + never synced + not conflicted -> do not answer the NeedPush upload, probe the
@@ -713,7 +719,7 @@ export const receiveNoteSyncMtime = async function (data: ReceiveMtimeMessage, p
     await plugin.lockManager.withLock(normalizedPath, async () => {
       const file = plugin.app.vault.getFileByPath(normalizedPath)
       if (file) {
-        const content: string = await plugin.app.vault.read(file)
+        const content: string = await readNote(plugin, file)
         plugin.addIgnoredFile(normalizedPath)
         try {
           await plugin.app.vault.modify(file, content, { ...(data.ctime > 0 && { ctime: data.ctime }), ...(data.mtime > 0 && { mtime: data.mtime }) })
@@ -811,7 +817,7 @@ export const receiveNoteSyncDelete = async function (data: ReceiveMessage, plugi
             hasPendingEdit: plugin.pendingNoteModifies.has(normalizedPath),
             computeLocalHash: async () =>
               plugin.fileHashManager.getValidHash(normalizedPath, file.stat.mtime, file.stat.size)
-                ?? await hashContentAsync(await plugin.app.vault.read(file)),
+                ?? await hashContentAsync(await readNote(plugin, file)),
           })
           if (decision === "keep-only") {
             SyncLogManager.getInstance().addLog('receive', 'NoteDeleteConflict', `本地文件尚未同步且已重新上传，等待服务端确认，保留本地: ${normalizedPath}`, 'cancelled', data.path)
@@ -942,7 +948,7 @@ export const receiveNoteSyncRename = async function (data: { path: string, oldPa
           if (data.mtime) {
             const renamedFile = plugin.app.vault.getFileByPath(normalizedNewPath)
             if (renamedFile instanceof TFile) {
-              const content = await plugin.app.vault.read(renamedFile)
+              const content = await readNote(plugin, renamedFile)
               isCurrent = await hashContentAsync(content) === data.contentHash
               const options: { ctime?: number; mtime?: number } = {};
               if (data.ctime && data.ctime > 0) options.ctime = data.ctime;
@@ -974,7 +980,7 @@ export const receiveNoteSyncRename = async function (data: { path: string, oldPa
         // 找不到旧文件...
         const targetFile = plugin.app.vault.getFileByPath(normalizedNewPath)
         if (targetFile instanceof TFile) {
-          const content = await plugin.app.vault.read(targetFile)
+          const content = await readNote(plugin, targetFile)
           const localContentHash = await hashContentAsync(content)
           if (localContentHash === data.contentHash) {
             dump(`Target file already exists and matches hash, skipping rename: ${data.path}`)
@@ -1060,7 +1066,7 @@ export const receiveNoteModifyAck = async function (data: { lastTime?: number; p
     currentMtime = file.stat.mtime
     currentSize = file.stat.size
     try {
-      const content = await plugin.app.vault.read(file)
+      const content = await readNote(plugin, file)
       currentHash = await hashContentAsync(content)
     } catch (e) {
       currentMtime = 0

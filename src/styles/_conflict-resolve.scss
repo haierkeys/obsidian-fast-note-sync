@@ -497,3 +497,27 @@
 .fns-conflict-notice-text {
   cursor: pointer;
 }
+
+.conflict-resolve-modal {
+  .conflict-side-badge {
+    padding: 2px 6px;
+    border-radius: var(--radius-s);
+    font-size: var(--font-ui-smaller);
+  }
+
+  .conflict-side-badge.is-empty {
+    background: var(--background-secondary);
+    color: var(--text-muted);
+  }
+
+  .conflict-side-badge.is-unreadable,
+  .conflict-unreadable-banner {
+    color: var(--text-error);
+    background: var(--background-modifier-error);
+  }
+
+  .conflict-unreadable-banner {
+    padding: var(--size-4-2);
+    overflow-wrap: anywhere;
+  }
+}

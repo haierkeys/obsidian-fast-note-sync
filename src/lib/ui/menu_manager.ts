@@ -4,7 +4,7 @@ import { startupSync, startupFullSync, resetSettingSyncTime, rebuildAllHashes, c
 import { AppWithInternal, MenuItemWithDom, MenuWithHide, MenuItemWithInternal } from "../utils/types";
 import { NoteHistoryModal } from '../../views/note-history/history-modal';
 import { RecycleBinModal } from '../../views/recycle-bin-modal';
-import { showSyncNotice } from '../utils/helpers';
+import { isExternalDocumentPath, readConflictSide, readVaultNoteText, showSyncNotice } from '../utils/helpers';
 import { readConflictBackups } from '../sync/conflict_manager';
 import { ShareModal } from '../../views/share-modal';
 import { AboutModal } from '../../views/about-modal';
@@ -12,6 +12,9 @@ import { $ } from "../../i18n/lang";
 import FastSync from "../../main";
 import { StatusBarManager } from './status_bar_manager';
 import { SyncLogManager } from '../sync/sync_log_manager';
+
+const isExternalPath = (path: string) =>
+  typeof isExternalDocumentPath === "function" && isExternalDocumentPath(path);
 
 
 
@@ -858,6 +861,13 @@ export class MenuManager {
    * @param path Vault-relative note path / 库内相对笔记路径
    */
   async openConflictResolverForPath(path: string) {
+    if (isExternalPath(path)) {
+      this.plugin.syncState.dropConflict(path,
+        paths => this.plugin.localStorageManager.setConflictedPaths(paths),
+        () => this.plugin.statusBarManager.updateConflictBadge());
+      new Notice($("ui.conflict.external_skipped"));
+      return;
+    }
     const normalizedPath = normalizePath(path);
     if (!this.plugin.syncState.conflictedPaths.has(normalizedPath)) {
       new Notice($("ui.conflict.resolved_notice") || "冲突已解决");
@@ -882,9 +892,11 @@ export class MenuManager {
     }
 
     try {
-      let { baseContent, remoteContent: serverContent } = await readConflictBackups(this.plugin, normalizedPath);
+      const backup = await readConflictBackups(this.plugin, normalizedPath);
+      let { baseContent, remoteContent: serverContent } = backup;
+      let remoteAvailable = backup.remoteExists && !backup.remoteUnreadable;
 
-      const localContent = await this.plugin.app.vault.read(file);
+      const local = await readConflictSide(() => readVaultNoteText(this.plugin.app, file));
 
       interface SyncLogItem {
         path?: string;
@@ -898,8 +910,9 @@ export class MenuManager {
         try {
           const conflictData = JSON.parse(targetLog.message) as Record<string, unknown>;
           serverHash = typeof conflictData.serverHash === "string" ? conflictData.serverHash : "";
-          if (!serverContent && typeof conflictData.serverContent === "string") {
+          if (!backup.remoteExists && typeof conflictData.serverContent === "string") {
             serverContent = conflictData.serverContent;
+            remoteAvailable = true;
           }
           if (!baseContent && typeof conflictData.baseContent === "string") {
             baseContent = conflictData.baseContent;
@@ -911,7 +924,7 @@ export class MenuManager {
       }
 
       const { ConflictResolveModal } = await import("../../views/conflict-resolve-modal");
-      new ConflictResolveModal(this.plugin.app, this.plugin, file, localContent, serverContent, baseContent, serverHash).open();
+      new ConflictResolveModal(this.plugin.app, this.plugin, file, local.content, serverContent, baseContent, serverHash, local.unreadable, !remoteAvailable).open();
     } catch (e) {
       console.error("Failed to open conflict resolver for path:", e);
       new Notice($("ui.conflict.open_failed", { path: normalizedPath }));
