@@ -6,52 +6,50 @@ import type FastSync from "../../main";
 import { $ } from "../../i18n/lang";
 
 
-/**
- * Modal that displays the version history of a note.
- * 展示笔记版本历史的模态框。
- */
 export class NoteHistoryModal extends Modal {
     private root: Root | null = null;
 
-    /**
-     * Create the note history modal.
-     * 创建笔记历史模态框。
-     * @param app Obsidian app instance / Obsidian 应用实例
-     * @param plugin Plugin instance / 插件实例
-     * @param filePath Path of the note / 笔记路径
-     */
     constructor(app: App, private plugin: FastSync, private filePath: string) {
         super(app);
     }
 
-    /**
-     * Set up the title and mount the React history view.
-     * 设置标题并挂载 React 历史视图。
-     */
     onOpen() {
+        this.renderHistory();
+    }
+
+    onClose() {
+        if (this.root) {
+            this.root.unmount();
+            this.root = null;
+        }
+        this.contentEl.empty();
+    }
+
+    private renderHistory() {
         const { contentEl, titleEl } = this;
         this.containerEl.addClass("note-history-modal");
 
         titleEl.empty();
+        titleEl.removeClass("has-file-title");
         const iconSpan = titleEl.createSpan({ cls: "title-prefix" });
         setIcon(iconSpan, "history");
-        iconSpan.createSpan({ text: ` ${$("ui.history.title")}：` });
+        const title = $("ui.history.title");
+        iconSpan.createSpan({ text: this.filePath ? ` ${title}：` : title });
         titleEl.createSpan({ text: this.filePath, cls: "title-path" });
+        if (this.filePath) {
+            // 移动端标题只留图标与文件名 / Mobile title keeps only the icon and file name
+            titleEl.addClass("has-file-title");
+            const fileName = this.filePath.split(/[\\/]/).pop() || this.filePath;
+            titleEl.createSpan({ text: fileName, cls: "title-path title-file-mobile", attr: { title: this.filePath } });
+        }
 
+        if (this.root) {
+            this.root.unmount();
+            this.root = null;
+        }
         this.root = createRoot(contentEl);
         this.root.render(
             <HistoryView plugin={this.plugin} filePath={this.filePath} />
         );
-    }
-
-    /**
-     * Unmount the React root and clear content.
-     * 卸载 React 根节点并清空内容。
-     */
-    onClose() {
-        if (this.root) {
-            this.root.unmount();
-        }
-        this.contentEl.empty();
     }
 }
