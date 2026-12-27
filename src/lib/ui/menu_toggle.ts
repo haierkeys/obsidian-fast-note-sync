@@ -9,21 +9,25 @@ import type { Menu } from "obsidian";
 export class MenuToggleController {
   private activeMenu: Menu | null = null;
   private activeTrigger: HTMLElement | null = null;
+  private activeWin: Window | null = null;
   private suppressTrigger: HTMLElement | null = null;
   private suppressTimer: number | null = null;
+  private suppressWin: Window | null = null;
   private captureAttached = false;
 
   private readonly onWindowPointerDown = (event: Event): void => {
     if (!this.activeMenu || !this.activeTrigger) return;
+    const win = this.activeTrigger.win;
     const target = event.target;
-    if (target instanceof Node && this.activeTrigger.contains(target)) {
+    const NodeCtor = (win as Window & { Node?: typeof Node }).Node ?? Node;
+    if ((target instanceof NodeCtor || target instanceof Node) && this.activeTrigger.contains(target)) {
       this.suppressTrigger = this.activeTrigger;
-      if (this.suppressTimer !== null) {
-        window.clearTimeout(this.suppressTimer);
-      }
-      this.suppressTimer = window.setTimeout(() => {
+      this.clearSuppressTimer();
+      this.suppressWin = win;
+      this.suppressTimer = win.setTimeout(() => {
         this.suppressTrigger = null;
         this.suppressTimer = null;
+        this.suppressWin = null;
       }, 450);
       const menuToHide = this.activeMenu;
       this.clearActive();
@@ -31,18 +35,30 @@ export class MenuToggleController {
     }
   };
 
-  private attachCapture(): void {
-    if (this.captureAttached) return;
+  private clearSuppressTimer(): void {
+    if (this.suppressTimer !== null) {
+      (this.suppressWin ?? window).clearTimeout(this.suppressTimer);
+      this.suppressTimer = null;
+      this.suppressWin = null;
+    }
+  }
+
+  private attachCapture(win: Window): void {
+    if (this.captureAttached && this.activeWin === win) return;
+    this.detachCapture();
+    this.activeWin = win;
     this.captureAttached = true;
-    window.addEventListener("pointerdown", this.onWindowPointerDown, true);
-    window.addEventListener("mousedown", this.onWindowPointerDown, true);
+    win.addEventListener("pointerdown", this.onWindowPointerDown, true);
+    win.addEventListener("mousedown", this.onWindowPointerDown, true);
   }
 
   private detachCapture(): void {
     if (!this.captureAttached) return;
     this.captureAttached = false;
-    window.removeEventListener("pointerdown", this.onWindowPointerDown, true);
-    window.removeEventListener("mousedown", this.onWindowPointerDown, true);
+    const win = this.activeWin ?? window;
+    this.activeWin = null;
+    win.removeEventListener("pointerdown", this.onWindowPointerDown, true);
+    win.removeEventListener("mousedown", this.onWindowPointerDown, true);
   }
 
   private clearActive(): void {
@@ -63,10 +79,7 @@ export class MenuToggleController {
         trigger.contains(this.suppressTrigger))
     ) {
       this.suppressTrigger = null;
-      if (this.suppressTimer !== null) {
-        window.clearTimeout(this.suppressTimer);
-        this.suppressTimer = null;
-      }
+      this.clearSuppressTimer();
       return true;
     }
 
@@ -94,7 +107,7 @@ export class MenuToggleController {
     this.activeMenu = menu;
     this.activeTrigger = trigger ?? null;
     if (this.activeTrigger) {
-      this.attachCapture();
+      this.attachCapture(this.activeTrigger.win);
     }
     menu.onHide(() => {
       if (this.activeMenu === menu) {
@@ -125,9 +138,6 @@ export class MenuToggleController {
   public dispose(): void {
     this.close();
     this.suppressTrigger = null;
-    if (this.suppressTimer !== null) {
-      window.clearTimeout(this.suppressTimer);
-      this.suppressTimer = null;
-    }
+    this.clearSuppressTimer();
   }
 }

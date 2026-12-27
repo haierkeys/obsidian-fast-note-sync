@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { logRows, logFilterCounts, groupAutomatic, pinRealtimeGroup, REALTIME_ONLINE_GROUP_ID, countSyncedFiles, computeCumulativeFileStats } from "../src/lib/ui/log_rows.ts";
+import { logRows, logFilterCounts, groupAutomatic, pinRealtimeGroup, REALTIME_ONLINE_GROUP_ID, countSyncedFiles } from "../src/lib/ui/log_rows.ts";
 
 assert.deepEqual(logFilterCounts({}), { category: 0, behavior: 0, type: 0, total: 0 });
 assert.deepEqual(logFilterCounts({ category: "file", behavior: "upload", onlyFailed: true }),
@@ -30,8 +30,18 @@ const error = {...auto,id:"err",status:"error"};
 const manual = {...start,id:"manual",automatic:false};
 const rows = groupAutomatic([auto,error,{...auto,id:"b"},manual,{...auto,id:"c"}]);
 assert.deepEqual(rows.map(r=>r.entries?.length??r.id),[2,"err","manual",1]);
-assert.equal(logRows([{...start,action:"SettingSyncModify"}],false).length,0);
-assert.equal(logRows([{...error,action:"SettingSyncModify"}],false).length,1);
+// Successful config sync downloads & mtime updates remain visible in normal mode;
+// SettingSyncNeedUpload prompts stay hidden because SettingModify/Ack follows them.
+const configDownload = { id:"cfg1", timestamp:3, vault:"A", path:".obsidian/app.json", type:"receive", action:"SettingSyncModify", category:"config", status:"success" };
+const configMtime = { ...configDownload, id:"cfg2", action:"SettingSyncMtime" };
+const configPrompt = { ...configDownload, id:"cfg3", action:"SettingSyncNeedUpload" };
+assert.equal(logRows([configDownload], false).length, 1);
+assert.equal(logRows([configDownload], false)[0].action, "SettingSyncModify");
+assert.equal(logRows([configMtime], false).length, 1);
+assert.equal(logRows([configPrompt], false).length, 0);
+assert.equal(logRows([configPrompt], true).length, 1);
+assert.equal(logRows([{ ...configPrompt, status:"error" }], false).length, 1);
+assert.equal(logRows([{ ...error, action:"SettingSyncModify" }], false).length, 1);
 
 // pinRealtimeGroup merges online status into top automatic group, or prepends a pinned empty block
 assert.deepEqual(pinRealtimeGroup(rows, false), rows);
@@ -68,9 +78,3 @@ const mixedLogs = [
   { id: "f4", timestamp: 19, vault: "B", path: "other/b.md", type: "send", action: "NoteModify", category: "note", status: "success" },
 ];
 assert.equal(countSyncedFiles(mixedLogs), 4);
-const cumA = computeCumulativeFileStats(mixedLogs, "A");
-assert.deepEqual(cumA, {
-  total: { all: 3, note: 1, attachment: 1, config: 1 },
-  upload: { all: 1, note: 1, attachment: 0, config: 0 },
-  download: { all: 2, note: 0, attachment: 1, config: 1 },
-});

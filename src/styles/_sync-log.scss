@@ -1026,17 +1026,6 @@
   scroll-margin-block: var(--size-4-2);
 }
 
-@container fns-dashboard-shell (width >= 980px) {
-  .fns-dashboard-log .fns-sync-log-container {
-    height: calc(100vh - 160px);
-    min-height: 360px;
-    border: 1px solid var(--background-modifier-border);
-    border-radius: var(--radius-m);
-    padding: var(--size-4-3);
-    background: transparent;
-  }
-}
-
 .fns-fix-rename-modal .modal-content {
   display: flex;
   flex-direction: column;

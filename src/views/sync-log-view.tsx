@@ -446,37 +446,77 @@ const SyncProgressBanner = ({ plugin }: { plugin: FastSync }) => {
         pct: plugin.progressTracker.getOverallPct(), detail: plugin.progressTracker.getDetailText(),
         phase: plugin.progressTracker.getPhase(), visible: plugin.isSyncing && plugin.manualLogRound
     });
+    const sawActiveRoundRef = React.useRef<boolean>(plugin.isSyncing && plugin.manualLogRound);
 
     React.useEffect(() => {
         let hideTimer: number | null = null;
+        sawActiveRoundRef.current = plugin.isSyncing && plugin.manualLogRound;
+        const clearHideTimer = () => {
+            if (hideTimer !== null) {
+                window.clearTimeout(hideTimer);
+                hideTimer = null;
+            }
+        };
 
         const handler = (data: SyncProgressPayload) => {
-            if (hideTimer) window.clearTimeout(hideTimer);
-            if (!plugin.manualLogRound) {
+            clearHideTimer();
+            if (data.pct === 100) {
+                if (!sawActiveRoundRef.current && !plugin.manualLogRound) {
+                    setProgress(prev => prev.visible ? { ...prev, visible: false } : prev);
+                    return;
+                }
+                sawActiveRoundRef.current = false;
+                setProgress({ ...data, visible: true });
+                // Auto-hide 2s after completion / 完成后 2 秒自动隐藏
+                hideTimer = window.setTimeout(() => {
+                    hideTimer = null;
+                    setProgress(prev => ({ ...prev, visible: false }));
+                }, 2000);
+                return;
+            }
+            if (!plugin.manualLogRound || data.phase === "idle") {
+                sawActiveRoundRef.current = false;
                 setProgress(prev => prev.visible ? { ...prev, visible: false } : prev);
                 return;
             }
-            setProgress({ ...data, visible: data.phase !== "idle" || data.pct === 100 });
+            sawActiveRoundRef.current = true;
+            setProgress({ ...data, visible: true });
+        };
 
-            if (data.pct === 100) {
-                // Auto-hide 2s after completion / 完成后 2 秒自动隐藏
-                hideTimer = window.setTimeout(() => {
-                    setProgress(prev => ({ ...prev, visible: false }));
-                }, 2000);
+        const onStatus = (connected: boolean) => {
+            if (!connected && !plugin.isSyncing) {
+                clearHideTimer();
+                sawActiveRoundRef.current = false;
+                setProgress(prev => prev.visible ? { ...prev, visible: false } : prev);
             }
         };
 
         (plugin.app.workspace as unknown as { on: (name: string, cb: (data: SyncProgressPayload) => void) => void })
             .on('fns:sync-progress', handler);
+        plugin.websocket.addStatusListener(onStatus);
 
         return () => {
-            if (hideTimer) window.clearTimeout(hideTimer);
+            clearHideTimer();
             (plugin.app.workspace as unknown as { off: (name: string, cb: (data: SyncProgressPayload) => void) => void })
                 .off('fns:sync-progress', handler);
+            plugin.websocket.removeStatusListener(onStatus);
         };
     }, [plugin]);
 
-    if (!progress.visible || !plugin.manualLogRound) {
+    // Safety net: if a sync aborts via an error path that clears isSyncing without emitting
+    // forceComplete, hide the in-progress banner instead of leaving it stuck visible.
+    React.useEffect(() => {
+        if (!progress.visible || progress.pct >= 100) return;
+        const timer = window.setInterval(() => {
+            if (!plugin.manualLogRound) {
+                sawActiveRoundRef.current = false;
+                setProgress(prev => prev.visible && prev.pct < 100 ? { ...prev, visible: false } : prev);
+            }
+        }, 500);
+        return () => window.clearInterval(timer);
+    }, [progress.visible, progress.pct, plugin]);
+
+    if (!progress.visible || (progress.pct < 100 && !plugin.manualLogRound)) {
         return null;
     }
 
@@ -527,7 +567,6 @@ function ResolvedTag({log}: {log: SyncLog}) {
 }
 
 export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewLeaf?: WorkspaceLeaf }) => {
-    const embedded = !viewLeaf;
     const [logs, setLogs] = React.useState<SyncLog[]>([]);
 
     const handleConflictLogClick = async (log: SyncLog) => {
@@ -594,7 +633,7 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
     // Filter and pagination state; consume external jump filters once on mount (cumulative pills etc.)
     const initialFilterRef = React.useRef<LogFilterRequest | null | undefined>(undefined);
     if (initialFilterRef.current === undefined) {
-        initialFilterRef.current = embedded ? null : SyncLogManager.getInstance().consumePendingLogFilterRequest();
+        initialFilterRef.current = SyncLogManager.getInstance().consumePendingLogFilterRequest();
     }
     const initialFilter = initialFilterRef.current ?? null;
     const [categoryFilter, setCategoryFilter] = React.useState<string>(initialFilter?.category ?? 'all');
@@ -619,26 +658,66 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
     const pageSize = 20;
 
     const [retryingPaths, setRetryingPaths] = React.useState<Record<string, boolean>>({});
-    const handleRetrySingleFile = React.useCallback(async (log: SyncLog) => {
+    const retryTimersRef = React.useRef<Map<string, number>>(new Map());
+    const clearAllRetrying = React.useCallback(() => {
+        for (const timer of retryTimersRef.current.values()) {
+            window.clearTimeout(timer);
+        }
+        retryTimersRef.current.clear();
+        setRetryingPaths(prev => (Object.keys(prev).length > 0 ? {} : prev));
+    }, []);
+    React.useEffect(() => clearAllRetrying, [clearAllRetrying]);
+    const hasRetrying = Object.keys(retryingPaths).length > 0;
+    React.useEffect(() => {
+        if (!hasRetrying) return;
+        const onProgress = (data: SyncProgressPayload) => {
+            if (data.pct === 100 || (!plugin.isSyncing && data.phase === "idle")) {
+                clearAllRetrying();
+            }
+        };
+        const onStatus = (connected: boolean) => {
+            if (!connected) clearAllRetrying();
+        };
+        const ws = plugin.app.workspace as unknown as {
+            on: (name: string, cb: (data: SyncProgressPayload) => void) => void;
+            off: (name: string, cb: (data: SyncProgressPayload) => void) => void;
+        };
+        ws.on('fns:sync-progress', onProgress);
+        plugin.websocket.addStatusListener(onStatus);
+        return () => {
+            ws.off('fns:sync-progress', onProgress);
+            plugin.websocket.removeStatusListener(onStatus);
+        };
+    }, [hasRetrying, plugin, clearAllRetrying]);
+    const handleRetrySingleFile = React.useCallback((log: SyncLog) => {
         const targetPath = log.path;
         if (!targetPath) return;
+        if (plugin.isSyncing || !plugin.websocket.isAuth) {
+            showSyncNotice($(plugin.isSyncing ? "ui.retry.sync_in_progress" : "setting.remote.disconnected"));
+            return;
+        }
         setRetryingPaths(prev => ({ ...prev, [targetPath]: true }));
-        try {
-            if (plugin.isSyncing || !plugin.websocket.isAuth) {
-                showSyncNotice($(plugin.isSyncing ? "ui.retry.sync_in_progress" : "setting.remote.disconnected"));
+        const prevTimer = retryTimersRef.current.get(targetPath);
+        if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+        // Let the normal sync plan choose the direction before retrying a failed path.
+        // 通过同步计划决定重试方向，避免把下载失败误判为上传。
+        startupSync(plugin);
+        const clearWhenDone = () => {
+            if (!plugin.isSyncing) {
+                retryTimersRef.current.delete(targetPath);
+                setRetryingPaths(prev => {
+                    if (!prev[targetPath]) return prev;
+                    const next = { ...prev };
+                    delete next[targetPath];
+                    return next;
+                });
                 return;
             }
-            // Let the normal sync plan choose the direction before retrying a failed path.
-            // 通过同步计划决定重试方向，避免把下载失败误判为上传。
-            startupSync(plugin);
-        } finally {
-            setRetryingPaths(prev => {
-                if (!prev[targetPath]) return prev;
-                const next = { ...prev };
-                delete next[targetPath];
-                return next;
-            });
-        }
+            const nextTimer = window.setTimeout(clearWhenDone, 500);
+            retryTimersRef.current.set(targetPath, nextTimer);
+        };
+        const timer = window.setTimeout(clearWhenDone, 800);
+        retryTimersRef.current.set(targetPath, timer);
     }, [plugin]);
 
     const logContainer = React.useRef<HTMLDivElement>(null);
@@ -758,11 +837,11 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
     }, [plugin,viewLeaf]);
 
     React.useEffect(() => {
-        const event = embedded ? "fns:dashboard-log-set-filters" : "fns:log-view-set-filters";
+        const event = "fns:log-view-set-filters";
         // 累计统计胶囊等跳转：应用类别/上传下载筛选，未提供的字段重置为 all
         // Cumulative pill jumps: apply category/direction filters; omitted fields reset to "all"
         const applyFilterRequest = (request: LogFilterRequest) => {
-            if (!embedded) SyncLogManager.getInstance().consumePendingLogFilterRequest();
+            SyncLogManager.getInstance().consumePendingLogFilterRequest();
             setCurrentPage(1);
             setQuery("");
             setTarget(undefined);
@@ -772,7 +851,7 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
             setOnlyFailed(!!request.onlyFailed);
             setOnlyAbnormal(!!request.onlyAbnormal);
         };
-        const pending = embedded ? null : SyncLogManager.getInstance().consumePendingLogFilterRequest();
+        const pending = SyncLogManager.getInstance().consumePendingLogFilterRequest();
         if (pending) applyFilterRequest(pending);
         const ws = plugin.app.workspace as unknown as {
             on: (name: string, cb: (request: LogFilterRequest) => void) => void;
@@ -782,12 +861,13 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
         return () => {
             ws.off(event, applyFilterRequest);
         };
-    }, [plugin,embedded]);
+    }, [plugin]);
 
     React.useEffect(() => {
         const handleSettingsChange = () => {
             setShowUpgradeBadge(plugin.settings.showUpgradeBadge);
             setAutomatic(autoEnabled());
+            setUnlimitedLogs(!!plugin.settings.syncLogUnlimited);
         };
         (plugin.app.workspace as unknown as { on: (name: string, cb: () => void) => void }).on('fns:settings-change', handleSettingsChange);
         return () => {
@@ -1551,15 +1631,15 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
                                                 type="button"
                                                 className={`fns-log-retry-btn${retryingPaths[log.path] ? " is-retrying" : ""}`}
                                                 disabled={!!retryingPaths[log.path]}
-                                                title={`重试 · ${log.path}`}
-                                                aria-label={`重试 · ${log.path}`}
+                                                title={`${$("ui.log.retry")} · ${log.path}`}
+                                                aria-label={`${$("ui.log.retry")} · ${log.path}`}
                                                 onClick={(e) => {
                                                     e.stopPropagation();
-                                                    void handleRetrySingleFile(log);
+                                                    handleRetrySingleFile(log);
                                                 }}
                                             >
                                                 <LucideIcon icon="refresh-cw" size={12} />
-                                                <span>{retryingPaths[log.path] ? "重试中…" : "重试"}</span>
+                                                <span>{retryingPaths[log.path] ? $("ui.log.retrying") : $("ui.log.retry")}</span>
                                             </button>
                                         )}
                                         {log.resolvedAt ? <ResolvedTag log={log} /> : (log.status === "error" || log.status === "cancelled") && (
@@ -1671,13 +1751,3 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
         </LocalClientName.Provider>
     );
 };
-
-/**
- * 将同步日志 React 组件挂载到指定容器，供同步面板第二列复用
- * Mount the sync log React component into a container for reuse in the dashboard's second column
- */
-export function mountSyncLog(container: HTMLElement, plugin: FastSync): Root {
-    const root = createRoot(container);
-    root.render(<SyncLogComponent plugin={plugin} />);
-    return root;
-}

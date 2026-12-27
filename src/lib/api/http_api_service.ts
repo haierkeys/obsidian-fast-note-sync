@@ -410,11 +410,20 @@ export class HttpApiService {
                 headers: headers,
                 body: options.body,
                 throw: false
-            }).then(response => ({
-                status: response.status,
-                json: response.json as unknown,
-                finalUrl: (response as unknown as { url?: string }).url || url
-            }));
+            }).then(response => {
+                let json: unknown = null;
+                try {
+                    json = response.json as unknown;
+                } catch {
+                    // Ignore JSON parse errors for non-JSON responses (e.g. HTML 404 from reverse proxies)
+                    // 忽略非 JSON 响应体的解析错误（如反向代理返回的 HTML 404）
+                }
+                return {
+                    status: response.status,
+                    json,
+                    finalUrl: (response as unknown as { url?: string }).url || url
+                };
+            });
 
             if (options.signal) {
                 const timeoutPromise = new Promise<{ status: number, json: unknown, finalUrl: string }>((_, reject) => {

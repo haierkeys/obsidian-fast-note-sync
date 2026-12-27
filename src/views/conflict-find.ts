@@ -37,13 +37,16 @@ function reveal({ node, offset, length }: Hit) {
   const cell = node.parentElement;
   const pane = cell?.closest(".conflict-diff-content");
   if (pane) pane.scrollTop += range.getBoundingClientRect().top - pane.getBoundingClientRect().top - pane.clientHeight / 2;
-  const registry = doc.defaultView?.CSS.highlights;
-  if (!registry || typeof Highlight === "undefined") {
+  const view = doc.defaultView;
+  const registry = (view?.CSS as { highlights?: HighlightRegistry } | undefined)?.highlights;
+  const HighlightCtor = (view as { Highlight?: typeof Highlight } | null)?.Highlight
+    ?? (typeof Highlight !== "undefined" ? Highlight : undefined);
+  if (!registry || !HighlightCtor) {
     cell?.addClass("fns-find-match");
     return () => cell?.removeClass("fns-find-match");
   }
   const key = "fns-conflict-find";
-  const highlight = registry.get(key) ?? new Highlight();
+  const highlight = registry.get(key) ?? new HighlightCtor();
   highlight.add(range);
   registry.set(key, highlight);
   return () => {

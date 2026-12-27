@@ -121,6 +121,21 @@ export class SyncLogManager {
     private notifyPending = false;
 
     private originBatch?: { timer: number; current: () => boolean; rows: Map<string, SyncLog> };
+    private originBackoff?: { scope: string; until: number };
+    private readonly ORIGIN_FAILURE_BACKOFF_MS = 60_000;
+
+    private originScope(plugin: FastSync): string {
+        return [plugin.runApi || "", plugin.settings.api || "", plugin.settings.vault || "", plugin.settings.apiToken || ""].join("\0");
+    }
+
+    private isOriginBackedOff(scope: string): boolean {
+        if (!this.originBackoff) return false;
+        if (this.originBackoff.scope !== scope || this.originBackoff.until <= Date.now()) {
+            this.originBackoff = undefined;
+            return false;
+        }
+        return true;
+    }
 
     private cancelOrigins() {
         if (this.originBatch) window.clearTimeout(this.originBatch.timer);
@@ -135,6 +150,9 @@ export class SyncLogManager {
             log.status !== "success" || log.vault !== plugin.settings.vault ||
             !/^(Note|File|Setting|Config|Folder)(Sync)?(Modify|Update|Mtime|Delete|Rename|Download|AppliedLive|AppliedSync)$/.test(log.action)) return;
 
+        const scope = this.originScope(plugin);
+        if (this.isOriginBackedOff(scope)) return;
+
         if (!this.originBatch?.current()) {
             this.cancelOrigins();
             const { vault, apiToken, api } = plugin.settings;
@@ -144,7 +162,7 @@ export class SyncLogManager {
             const rows = new Map<string, SyncLog>();
             const timer = window.setTimeout(() => {
                 this.originBatch = undefined;
-                if (current()) void this.resolveOrigins(plugin, [...rows.values()], current);
+                if (current()) void this.resolveOrigins(plugin, [...rows.values()], current, scope);
             }, 900);
             this.originBatch = { timer, current, rows };
         }
@@ -152,15 +170,21 @@ export class SyncLogManager {
         this.originBatch.rows.set(log.category + "\0" + log.path, log);
     }
 
-    private async resolveOrigins(plugin: FastSync, pending: SyncLog[], current: () => boolean) {
+    private async resolveOrigins(plugin: FastSync, pending: SyncLog[], current: () => boolean, scope: string) {
+        if (this.isOriginBackedOff(scope)) return;
         for (const [category, kind] of [["note", "note"], ["attachment", "file"], ["folder", "folder"], ["config", "setting"]] as const) {
             const rows = pending.filter(row => row.category === category && this.logs.get(row.id) === row);
             for (let i = 0; i < rows.length; i += 96) {
-                if (!current()) return;
+                if (!current() || this.isOriginBackedOff(scope)) return;
                 const batch = rows.slice(i, i + 96);
                 const data = await plugin.api.changeOrigins(kind, batch.map(row => row.path!)).catch(() => null);
                 if (!current()) return;
-                if (!data) break;
+                if (!data) {
+                    // Back off across all categories on failure so offline/5xx/slow networks
+                    // never trigger 4 sequential 10s timeouts.
+                    this.originBackoff = { scope, until: Date.now() + this.ORIGIN_FAILURE_BACKOFF_MS };
+                    return;
+                }
                 const byPath = new Map(data.items.map(item => [item.path, item]));
                 let changed = false;
                 for (const row of batch) {
@@ -188,12 +212,14 @@ export class SyncLogManager {
     }
 
     public init(plugin: FastSync) {
+        this.originBackoff = undefined;
         this.plugin = plugin;
     }
 
     public dispose(): void {
         void this.flushLogFile();
         this.cancelOrigins();
+        this.originBackoff = undefined;
         if (this.notifyTimer !== null) {
             window.clearTimeout(this.notifyTimer);
             this.notifyTimer = null;
@@ -909,7 +935,7 @@ export class SyncLogManager {
         return this.queueFileTask(async () => {
             try {
                 const size = (await adapter.stat(path))?.size ?? 0;
-                if (size + new TextEncoder().encode(lines).byteLength > 1024 * 1024) {
+                if (size > 0 && size + new TextEncoder().encode(lines).byteLength > 1024 * 1024) {
                     if (await adapter.exists(path + ".1")) await adapter.remove(path + ".1");
                     await adapter.rename(path, path + ".1");
                 }

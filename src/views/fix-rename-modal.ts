@@ -6,6 +6,7 @@ import {
     findPortableInvalidFileNameChars,
     getDirName,
     getPathBaseName,
+    isPortableFileNameValid,
     sanitizePortableFileName,
     showSyncNotice,
 } from "../lib/utils/helpers";
@@ -125,6 +126,11 @@ export class FixRenameModal extends Modal {
                 input.focus();
                 return;
             }
+            if (!isPortableFileNameValid(name)) {
+                setError($("ui.log.rename_error_reserved"));
+                input.focus();
+                return;
+            }
             const folder = getDirName(this.filePath);
             const newPath = normalizePath(folder ? `${folder}/${name}` : name);
             if (newPath === this.filePath) {
@@ -150,7 +156,7 @@ export class FixRenameModal extends Modal {
                 if (localFile instanceof TFile) {
                     await this.app.fileManager.renameFile(localFile, newPath);
                 } else {
-                    if (this.plugin.settings.readonlySyncEnabled) throw new Error($("ui.log.rename_error_invalid"));
+                    if (this.plugin.settings.readonlySyncEnabled) throw new Error($("ui.log.rename_error_readonly"));
                     const errorMessage = await this.plugin.api.renameRemote(this.category, this.filePath, newPath);
                     if (errorMessage) {
                         const message = $("ui.log.rename_failed", { message: errorMessage });
@@ -177,10 +183,16 @@ export class FixRenameModal extends Modal {
         };
 
         input.addEventListener("input", () => {
-            const invalidChars = findPortableInvalidFileNameChars(input.value);
-            setError(invalidChars.length > 0
-                ? $("ui.log.rename_error_invalid", { chars: invalidChars.join(" ") })
-                : "");
+            const value = input.value;
+            const trimmed = value.trim();
+            const invalidChars = findPortableInvalidFileNameChars(value);
+            if (invalidChars.length > 0) {
+                setError($("ui.log.rename_error_invalid", { chars: invalidChars.join(" ") }));
+            } else if (trimmed && !/[. ]$/.test(trimmed) && !isPortableFileNameValid(trimmed)) {
+                setError($("ui.log.rename_error_reserved"));
+            } else {
+                setError("");
+            }
         });
         input.addEventListener("keydown", (event) => {
             if (event.key !== "Enter" || event.isComposing) return;
