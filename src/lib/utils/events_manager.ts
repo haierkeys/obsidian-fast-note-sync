@@ -4,7 +4,7 @@ import { noteModify, noteDelete, noteRename, noteDeleteByPath } from "../sync/op
 import { fileModify, fileDelete, fileRename, fileDeleteByPath } from "../sync/operator_file";
 import { folderModify, folderDelete, folderRename } from "../sync/operator_folder";
 import { NoteHistoryModal } from "../../views/note-history/history-modal";
-import { dump, isPathInConfigSyncDirs } from "./helpers";
+import { dump, getConfigSyncCustomDirs, isPathInConfigSyncDirs } from "./helpers";
 import { ShareModal } from "../../views/share-modal";
 import type FastSync from "../../main";
 import { $ } from "../../i18n/lang";
@@ -81,6 +81,23 @@ export class EventManager {
       window.removeEventListener("online", this.onOnline)
       window.removeEventListener("offline", this.onOffline)
     })
+  }
+
+  /**
+   * Asks Obsidian to watch the custom config sync directories, so that edits in them raise `raw` events.
+   * On Linux, Obsidian watches folder by folder and skips hidden folders other than the config directory.
+   * 让 Obsidian 监听自定义配置同步目录，使其中的修改能触发 `raw` 事件。
+   * 在 Linux 上，Obsidian 逐个目录监听，并跳过配置目录以外的隐藏目录。
+   */
+  public watchCustomConfigDirs() {
+    getConfigSyncCustomDirs(this.plugin).forEach((dir) => this.watchHiddenPath(dir))
+  }
+
+  private watchHiddenPath(path: string) {
+    // Internal desktop API: does nothing on macOS and Windows, and is missing on mobile.
+    // 桌面端内部 API：在 macOS 与 Windows 上不执行任何操作，移动端不存在。
+    const adapter = this.plugin.app.vault.adapter as unknown as { watchHiddenRecursive?: (path: string) => Promise<void> }
+    void adapter.watchHiddenRecursive?.(normalizePath(path))
   }
 
   /**
@@ -314,6 +331,12 @@ export class EventManager {
 
   private watchRaw = (path: string, ctx?: unknown) => {
     if (!path) return
+
+    // Watch folders created later too, even while disconnected. Obsidian does the same for its config directory.
+    // 后续新建的目录也需要监听，断线时同样如此；Obsidian 对其配置目录也是这样处理的。
+    if (getConfigSyncCustomDirs(this.plugin).some((dir) => path === dir || path.startsWith(dir + "/"))) {
+      this.watchHiddenPath(path)
+    }
 
     // Verify WebSocket authentication status.
     // 检查 WebSocket 认证状态。
