@@ -45,7 +45,7 @@ function failedHttp(message?: string) {
 }
 
 export type LogType = 'send' | 'receive' | 'info' | 'error';
-export type LogStatus = 'success' | 'error' | 'pending' | 'cancelled';
+export type LogStatus = 'success' | 'error' | 'warning' | 'pending' | 'cancelled';
 
 export type LogCategory = 'note' | 'attachment' | 'config' | 'folder' | 'summary' | 'other';
 
@@ -78,9 +78,11 @@ export interface LogFilterRequest {
     onlyAbnormal?: boolean;
 }
 
-interface SyncSummaryStats {
+export interface SyncSummaryStats {
     syncType?: string;
     stalled?: boolean;
+    failed?: number;
+    warned?: number;
     note?: { upload: number; modify: number; delete: number };
     file?: { upload: number; modify: number; delete: number };
     config?: { upload: number; modify: number; delete: number };

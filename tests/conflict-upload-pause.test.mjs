@@ -65,7 +65,7 @@ for (const conflicted of [false, true]) {
   const conflictLogs = logs.slice(logStart).filter(l => l[1] === "NoteModifyConflict");
   assert.equal(conflictLogs.length, conflicted ? 1 : 0, "conflicted NeedPush records a NoteModifyConflict log");
   if (conflicted) {
-    assert.equal(conflictLogs[0][3], "cancelled", "the conflict pause log is marked cancelled");
+    assert.equal(conflictLogs[0][3], "warning", "the conflict pause log is marked warning");
   }
 }
 

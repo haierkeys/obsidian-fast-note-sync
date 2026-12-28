@@ -35,7 +35,7 @@ export default {
   "ui.log.behavior_rename": "Rename",
   "ui.log.behavior_conflict": "Conflict",
   "ui.log.resolved": "Resolved",
-  "ui.log.filter_only_abnormal": "Show abnormal only",
+  "ui.log.filter_only_abnormal": "Показать только неуспешные",
   "ui.log.device_latest": "Последнее изменение",
   "ui.log.device_from": "From",
   "ui.log.file_setting": "Save sync logs to a file",
@@ -479,6 +479,8 @@ export default {
   "ui.log.summary.title_stalled_full": "Синхронизация зависла и перезапущена (полная)",
   "ui.log.summary.title_stalled_inc": "Синхронизация зависла и перезапущена (инкрементная)",
   "ui.log.summary.no_changes": "Изменений нет",
+  "ui.log.summary.status_failed": "Сбой",
+  "ui.log.summary.status_warning": "Предупреждение",
 
   // --- ui.log.action ---
   "ui.log.action.ConnectionClosed": "Соединение синхронизации разорвано",

@@ -35,7 +35,7 @@ export default {
   "ui.log.behavior_rename": "Rename",
   "ui.log.behavior_conflict": "Conflict",
   "ui.log.resolved": "解決済み",
-  "ui.log.filter_only_abnormal": "異常のみ表示",
+  "ui.log.filter_only_abnormal": "成功以外のみ表示",
   "ui.log.device_latest": "最終変更",
   "ui.log.device_from": "送信元",
   "ui.log.file_setting": "同期ログをファイルに保存",
@@ -479,6 +479,8 @@ export default {
   "ui.log.summary.title_stalled_full": "同期が停滞したため再開しました (フル)",
   "ui.log.summary.title_stalled_inc": "同期が停滞したため再開しました (増分)",
   "ui.log.summary.no_changes": "変更なし",
+  "ui.log.summary.status_failed": "失敗",
+  "ui.log.summary.status_warning": "警告",
 
   // --- ui.log.action ---
   "ui.log.action.ConnectionClosed": "同期接続が切断されました",

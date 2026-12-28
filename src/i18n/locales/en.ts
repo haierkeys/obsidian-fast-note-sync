@@ -35,7 +35,7 @@ export default {
   "ui.log.behavior_rename": "Rename",
   "ui.log.behavior_conflict": "Conflict",
   "ui.log.resolved": "Resolved",
-  "ui.log.filter_only_abnormal": "Show abnormal only",
+  "ui.log.filter_only_abnormal": "Show non-success only",
   "ui.log.device_latest": "Last change",
   "ui.log.device_from": "From",
   "ui.log.file_setting": "Save sync logs to a file",
@@ -479,6 +479,8 @@ export default {
   "ui.log.summary.title_stalled_full": "Sync stalled, restarted (full)",
   "ui.log.summary.title_stalled_inc": "Sync stalled, restarted (incremental)",
   "ui.log.summary.no_changes": "No changes",
+  "ui.log.summary.status_failed": "Failed",
+  "ui.log.summary.status_warning": "Warning",
 
   // --- ui.log.action ---
   "ui.log.action.ConnectionClosed": "Sync connection closed",

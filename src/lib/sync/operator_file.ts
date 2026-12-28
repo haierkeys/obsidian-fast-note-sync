@@ -951,11 +951,11 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
         },
       });
       if (decision === "keep-only") {
-        SyncLogManager.getInstance().addLog("receive", "FileDeleteConflict", `本地文件尚未同步且已重新上传，等待服务端确认，保留本地: ${normalizedPath}`, "cancelled", data.path);
+        SyncLogManager.getInstance().addLog("receive", "FileDeleteConflict", `本地文件尚未同步且已重新上传，等待服务端确认，保留本地: ${normalizedPath}`, 'warning', data.path);
         return;
       }
       if (decision === "keep-and-reupload") {
-        SyncLogManager.getInstance().addLog("receive", "FileDeleteConflict", `本地存在未同步的改动，保留本地并重新上传: ${normalizedPath}`, "cancelled", data.path);
+        SyncLogManager.getInstance().addLog("receive", "FileDeleteConflict", `本地存在未同步的改动，保留本地并重新上传: ${normalizedPath}`, 'warning', data.path);
         keptLocal = file;
         return;
       }
