@@ -133,8 +133,54 @@ function createFakeEl(tag = "div", cls = "") {
   return el;
 }
 
-function loadMenuManager({ isMobile = true, activeDoc } = {}) {
+function loadMenuManager({ isMobile = true, isMacOS = false, activeDoc } = {}) {
   const setIconCalls = [];
+  const createdMenus = [];
+
+  class FakeMenuItem {
+    constructor() {
+      this.title = "";
+      this.icon = "";
+      this.dom = createFakeEl("div", "menu-item");
+      this.titleEl = createFakeEl("div", "menu-item-title");
+      this.titleEl.createSpan = (opts = {}) => this.titleEl.createEl("span", opts);
+    }
+    setIcon(icon) {
+      this.icon = icon;
+      return this;
+    }
+    setTitle(title) {
+      this.title = title;
+      return this;
+    }
+    setChecked() {
+      return this;
+    }
+    onClick(cb) {
+      this._onClick = cb;
+      return this;
+    }
+  }
+
+  class FakeMenu {
+    constructor() {
+      this.items = [];
+      createdMenus.push(this);
+    }
+    addItem(cb) {
+      const item = new FakeMenuItem();
+      cb(item);
+      this.items.push(item);
+      return this;
+    }
+    addSeparator() {
+      return this;
+    }
+    showAtMouseEvent() {}
+    showAtPosition() {}
+    hide() {}
+  }
+
   const menuMod = loadTsModule("src/lib/ui/menu_manager.ts", {
     globals: {
       activeDocument: activeDoc ?? createFakeEl("document"),
@@ -146,12 +192,12 @@ function loadMenuManager({ isMobile = true, activeDoc } = {}) {
     mocks: (id) => {
       if (id === "obsidian") {
         return {
-          Menu: class {},
-          MenuItem: class {},
+          Menu: FakeMenu,
+          MenuItem: FakeMenuItem,
           setIcon: (el, icon) => {
             setIconCalls.push({ el, icon });
           },
-          Platform: { isMobile },
+          Platform: { isMobile, isMacOS },
           WorkspaceLeaf: class {},
           normalizePath: (p) => p,
           Notice: class {},
@@ -174,7 +220,7 @@ function loadMenuManager({ isMobile = true, activeDoc } = {}) {
       return undefined;
     },
   });
-  return { MenuManager: menuMod.MenuManager, setIconCalls };
+  return { MenuManager: menuMod.MenuManager, setIconCalls, createdMenus };
 }
 
 test("updateMobileHeaderIcon uses ItemView.addAction and recreates only when icon changes", () => {
@@ -382,4 +428,104 @@ test("MenuManager.init and layout-change inject mobile header icon in menu-bar m
   listeners.get("layout-change")?.();
   assert.equal(addActionCalls.length, 1);
   assert.equal(addActionCalls[0].icon, "wifi-off");
+});
+
+function createRibbonMenuPlugin({ nativeMenus, pluginNew = true, serverNew = false, showVersionInfo = true, nativeChrome = false } = {}) {
+  const leafContent = createFakeEl("div", "workspace-leaf-content");
+  leafContent.ownerDocument = {
+    body: {
+      classList: {
+        contains: (cls) => nativeChrome && cls === "has-native-chrome",
+      },
+    },
+  };
+  return {
+    manifest: { id: "fast-note-sync", version: "2.5.1" },
+    settings: { showVersionInfo },
+    isSyncing: false,
+    currentSyncType: null,
+    syncState: { activeSyncContext: null, conflictedPaths: new Set() },
+    websocket: { isRegister: true, isAuth: false },
+    shareIndicatorManager: { getSharedCount: () => 0, isFilterActive: false },
+    localStorageManager: { getMetadata: () => "2.5.2" },
+    versionManager: {
+      isPluginNew: () => pluginNew,
+      isServerNew: () => serverNew,
+      getVersionData: () => ({ server: { current: "3.7.2" } }),
+    },
+    app: {
+      vault: {
+        getConfig: (key) => (key === "nativeMenus" ? nativeMenus : undefined),
+      },
+      workspace: {
+        iterateRootLeaves: (cb) => cb({ view: { containerEl: leafContent } }),
+      },
+    },
+  };
+}
+
+test("showRibbonMenu appends text up-arrow for version upgrades in native menu mode (desktop & iOS)", () => {
+  // 1. Desktop macOS with nativeMenus enabled
+  // 1. 桌面端 macOS 开启原生菜单
+  const desktopNative = loadMenuManager({ isMobile: false, isMacOS: true });
+  const mmDesktopNative = new desktopNative.MenuManager(
+    createRibbonMenuPlugin({ nativeMenus: true, pluginNew: true, serverNew: true })
+  );
+  mmDesktopNative.showRibbonMenu();
+  const desktopItems = desktopNative.createdMenus[0].items;
+  const pluginItem = desktopItems.find((it) => it.title.startsWith("ui.menu.plugin:"));
+  const serverItem = desktopItems.find((it) => it.title.startsWith("ui.menu.server:"));
+  assert.equal(pluginItem.title, "ui.menu.plugin: v2.5.1 ↑");
+  assert.equal(serverItem.title, "ui.menu.server: v3.7.2 ↑");
+  assert.equal(pluginItem.titleEl.querySelector(".fns-menu-badge"), null);
+  assert.equal(serverItem.titleEl.querySelector(".fns-menu-badge"), null);
+
+  // 2. Mobile iOS with has-native-chrome enabled (pluginNew=true, serverNew=false)
+  // 2. 移动端 iOS 开启原生界面（仅插件有更新）
+  const activeDoc = createFakeEl("document");
+  activeDoc.body = { classList: { contains: (cls) => cls === "has-native-chrome" } };
+  const mobileNative = loadMenuManager({ isMobile: true, activeDoc });
+  const mmMobileNative = new mobileNative.MenuManager(
+    createRibbonMenuPlugin({ nativeChrome: true, pluginNew: true, serverNew: false })
+  );
+  mmMobileNative.showRibbonMenu();
+  const mobileItems = mobileNative.createdMenus[0].items;
+  const mobilePluginItem = mobileItems.find((it) => it.title.startsWith("ui.menu.plugin:"));
+  const mobileServerItem = mobileItems.find((it) => it.title.startsWith("ui.menu.server:"));
+  assert.equal(mobilePluginItem.title, "ui.menu.plugin: v2.5.1 ↑");
+  assert.equal(mobileServerItem.title, "ui.menu.server: v3.7.2");
+  assert.equal(mobilePluginItem.titleEl.querySelector(".fns-menu-badge"), null);
+});
+
+test("showRibbonMenu keeps DOM icon and red badge when native menus are disabled", () => {
+  const desktopDom = loadMenuManager({ isMobile: false, isMacOS: true });
+  const mmDesktopDom = new desktopDom.MenuManager(
+    createRibbonMenuPlugin({ nativeMenus: false, pluginNew: true, serverNew: true })
+  );
+  mmDesktopDom.showRibbonMenu();
+  const items = desktopDom.createdMenus[0].items;
+  const pluginItem = items.find((it) => it.title.startsWith("ui.menu.plugin:"));
+  const serverItem = items.find((it) => it.title.startsWith("ui.menu.server:"));
+  assert.equal(pluginItem.title, "ui.menu.plugin: v2.5.1");
+  assert.equal(serverItem.title, "ui.menu.server: v3.7.2");
+  assert.ok(pluginItem.titleEl.querySelector(".fns-menu-badge"));
+  assert.ok(serverItem.titleEl.querySelector(".fns-menu-badge"));
+  assert.equal(
+    desktopDom.setIconCalls.filter((c) => c.icon === "circle-arrow-up").length,
+    2
+  );
+});
+
+test("isUsingNativeMenu follows Obsidian platform defaults when nativeMenus config is unset", () => {
+  const macDefault = loadMenuManager({ isMobile: false, isMacOS: true });
+  const mmMac = new macDefault.MenuManager(createRibbonMenuPlugin({ nativeMenus: undefined }));
+  assert.equal(mmMac.isUsingNativeMenu(), true);
+
+  const winDefault = loadMenuManager({ isMobile: false, isMacOS: false });
+  const mmWin = new winDefault.MenuManager(createRibbonMenuPlugin({ nativeMenus: undefined }));
+  assert.equal(mmWin.isUsingNativeMenu(), false);
+
+  const mobileClassic = loadMenuManager({ isMobile: true });
+  const mmMobileClassic = new mobileClassic.MenuManager(createRibbonMenuPlugin({ nativeChrome: false }));
+  assert.equal(mmMobileClassic.isUsingNativeMenu(), false);
 });

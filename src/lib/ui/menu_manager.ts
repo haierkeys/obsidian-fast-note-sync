@@ -564,6 +564,36 @@ export class MenuManager {
   }
 
   /**
+   * Detects whether Obsidian renders context menus natively
+   * (desktop `nativeMenus` setting or mobile `has-native-chrome` native interface).
+   * 检测当前 Obsidian 是否使用原生菜单（桌面端 `nativeMenus` 设置或移动端 `has-native-chrome` 原生界面）。
+   * @returns Whether native menus are active / 当前是否启用原生菜单
+   */
+  isUsingNativeMenu(): boolean {
+    if (Platform.isMobile) {
+      if (typeof activeDocument !== "undefined" && activeDocument.body?.classList?.contains("has-native-chrome")) {
+        return true;
+      }
+      let nativeChrome = false;
+      this.plugin.app.workspace.iterateRootLeaves?.((leaf: WorkspaceLeaf) => {
+        if (leaf.view?.containerEl?.ownerDocument?.body?.classList?.contains("has-native-chrome")) {
+          nativeChrome = true;
+        }
+      });
+      return nativeChrome;
+    }
+
+    const vault = this.plugin.app.vault as unknown as { getConfig?: (key: string) => unknown };
+    const nativeMenus = vault?.getConfig?.("nativeMenus");
+    if (typeof nativeMenus === "boolean") {
+      return nativeMenus;
+    }
+    // Obsidian enables native menus by default on macOS and disables them by default on Windows/Linux.
+    // Obsidian 在 macOS 上默认开启原生菜单，在 Windows/Linux 上默认关闭。
+    return Boolean(Platform.isMacOS);
+  }
+
+  /**
    * Builds and displays the main plugin context menu from the ribbon or header icon.
    * 构建并弹出 Ribbon 或顶栏图标对应的插件主菜单。
    * @param event Triggering mouse event, if available / 触发菜单的鼠标事件（可选）
@@ -786,6 +816,7 @@ export class MenuManager {
     const pluginNew = this.plugin.versionManager.isPluginNew();
     const serverVersion = this.plugin.versionManager.getVersionData().server.current;
     const serverNew = this.plugin.versionManager.isServerNew();
+    const useNativeMenu = this.isUsingNativeMenu();
 
     const showPlugin = showVersion || pluginNew;
     const showServer = serverVersion && (showVersion || serverNew);
@@ -798,7 +829,7 @@ export class MenuManager {
       };
 
       menu.addItem((item: MenuItem) => {
-        const title = $("ui.menu.plugin") + ": v" + this.plugin.manifest.version;
+        const title = $("ui.menu.plugin") + ": v" + this.plugin.manifest.version + (pluginNew && useNativeMenu ? " ↑" : "");
         item.setTitle(title)
           .setIcon("info")
           .onClick(onPluginVersionClick);
@@ -807,15 +838,17 @@ export class MenuManager {
           const ariaLabel = $("ui.status.new_version", { version: this.plugin.localStorageManager.getMetadata("pluginVersionNewName") || "" });
           (item as unknown as MenuItemWithDom).dom.setAttribute("aria-label", ariaLabel);
 
-          const titleEl = (item as unknown as MenuItemWithInternal).titleEl;
-          if (titleEl) {
-            if (!titleEl.querySelector(".fns-menu-badge")) {
-              const iconSpan = titleEl.createSpan({ cls: "fast-note-sync-update-icon fns-update-icon" });
-              setIcon(iconSpan, "circle-arrow-up");
+          if (!useNativeMenu) {
+            const titleEl = (item as unknown as MenuItemWithInternal).titleEl;
+            if (titleEl) {
+              if (!titleEl.querySelector(".fns-menu-badge")) {
+                const iconSpan = titleEl.createSpan({ cls: "fast-note-sync-update-icon fns-update-icon" });
+                setIcon(iconSpan, "circle-arrow-up");
 
-              // Add red dot after text
-              // 文字后面右上红点
-              titleEl.createSpan({ cls: "fns-menu-badge" });
+                // Add red dot after text
+                // 文字后面右上红点
+                titleEl.createSpan({ cls: "fns-menu-badge" });
+              }
             }
           }
         } else {
@@ -833,7 +866,7 @@ export class MenuManager {
       };
 
       menu.addItem((item: MenuItem) => {
-        const title = $("ui.menu.server") + ": v" + serverVersion;
+        const title = $("ui.menu.server") + ": v" + serverVersion + (serverNew && useNativeMenu ? " ↑" : "");
         item.setTitle(title)
           .setIcon("server")
           .onClick(onServerVersionClick);
@@ -842,15 +875,17 @@ export class MenuManager {
           const ariaLabel = $("ui.status.new_version", { version: this.plugin.localStorageManager.getMetadata("serverVersionNewName") || "" });
           (item as unknown as MenuItemWithDom).dom.setAttribute("aria-label", ariaLabel);
 
-          const titleEl = (item as unknown as MenuItemWithInternal).titleEl;
-          if (titleEl) {
-            if (!titleEl.querySelector(".fns-menu-badge")) {
-              const iconSpan = titleEl.createSpan({ cls: "fast-note-sync-update-icon fns-update-icon fns-update-icon-sm" });
-              setIcon(iconSpan, "circle-arrow-up");
+          if (!useNativeMenu) {
+            const titleEl = (item as unknown as MenuItemWithInternal).titleEl;
+            if (titleEl) {
+              if (!titleEl.querySelector(".fns-menu-badge")) {
+                const iconSpan = titleEl.createSpan({ cls: "fast-note-sync-update-icon fns-update-icon fns-update-icon-sm" });
+                setIcon(iconSpan, "circle-arrow-up");
 
-              // Add red dot after text
-              // 文字后面右上红点
-              titleEl.createSpan({ cls: "fns-menu-badge" });
+                // Add red dot after text
+                // 文字后面右上红点
+                titleEl.createSpan({ cls: "fns-menu-badge" });
+              }
             }
           }
         } else {
