@@ -77,23 +77,28 @@ export function checkSyncCompletion(
     const noteStats = {
       upload: plugin.noteSyncTasks.needUpload,
       modify: plugin.noteSyncTasks.needModify + plugin.noteSyncTasks.needSyncMtime,
-      delete: plugin.noteSyncTasks.needDelete,
+      delete: plugin.noteSyncTasks.deleted ?? 0,
     };
     const fileStats = {
       upload: plugin.fileSyncTasks.needUpload,
       modify: plugin.fileSyncTasks.needModify + plugin.fileSyncTasks.needSyncMtime,
-      delete: plugin.fileSyncTasks.needDelete,
+      delete: plugin.fileSyncTasks.deleted ?? 0,
     };
     const configStats = {
       upload: plugin.configSyncTasks.needUpload,
       modify: plugin.configSyncTasks.needModify + plugin.configSyncTasks.needSyncMtime,
-      delete: plugin.configSyncTasks.needDelete,
+      delete: plugin.configSyncTasks.deleted ?? 0,
     };
+    const folderStats = { upload: 0, modify: 0, delete: plugin.folderSyncTasks.deleted ?? 0 };
+    const alreadyAbsent = [
+      plugin.noteSyncTasks, plugin.fileSyncTasks, plugin.configSyncTasks, plugin.folderSyncTasks,
+    ].reduce((sum, tasks) => sum + (tasks.alreadyAbsent ?? 0), 0);
 
     const hasChanges =
       Object.values(noteStats).some((v) => v > 0) ||
       Object.values(fileStats).some((v) => v > 0) ||
-      Object.values(configStats).some((v) => v > 0);
+      Object.values(configStats).some((v) => v > 0) ||
+      folderStats.delete > 0;
 
     const totalFailed =
       plugin.noteSyncTasks.failed +
@@ -107,6 +112,8 @@ export function checkSyncCompletion(
       note: noteStats,
       file: fileStats,
       config: configStats,
+      folder: folderStats,
+      alreadyAbsent,
       failed: totalFailed,
     });
 

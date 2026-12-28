@@ -1025,7 +1025,7 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
   }
   if (skipNotePathAttachmentMessage(plugin, "FileDelete", [data.path], data.pageIndex)) return;
 
-  dump(`Receive file delete: `, data.path);
+  dump(`Receive file deletion record: `, data.path);
   const normalizedPath = normalizePath(data.path);
   const runtime = getSyncRuntime(plugin);
 
@@ -1069,6 +1069,9 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
       plugin.lastSyncPathDeleted.add(normalizedPath);
       try {
         await plugin.app.fileManager.trashFile(file);
+        if (await plugin.app.vault.adapter.exists(normalizedPath)) throw new Error("Attachment still exists after trash");
+        plugin.fileSyncTasks.deleted = (plugin.fileSyncTasks.deleted ?? 0) + 1;
+        SyncLogManager.getInstance().addLog("receive", "FileSyncDelete", undefined, "success", data.path, undefined, { skipPersist: true });
         plugin.fileHashManager.removeFileHash(normalizedPath);
         plugin.lastSyncMtime.delete(normalizedPath);
         // Server deleted the path: drop old upload snapshots and pending hashes so a late old Ack
@@ -1083,6 +1086,9 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
         }, 500);
       }
     } else {
+      if (!plugin.app.vault.getAbstractFileByPath(normalizedPath)) {
+        plugin.fileSyncTasks.alreadyAbsent = (plugin.fileSyncTasks.alreadyAbsent ?? 0) + 1;
+      }
       runtime.downloadCommits.clear(plugin, normalizedPath);
       clearFileUploadStateForPath(plugin, data.path);
     }

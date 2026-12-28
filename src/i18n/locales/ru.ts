@@ -343,6 +343,7 @@ export default {
   "ui.log.summary.title_stalled_full": "Синхронизация зависла и перезапущена (полная)",
   "ui.log.summary.title_stalled_inc": "Синхронизация зависла и перезапущена (инкрементная)",
   "ui.log.summary.no_changes": "Изменений нет",
+  "ui.log.summary.already_absent": "Записи об удалении уже отсутствующих локальных путей: ${count}",
 
   // --- ui.log.action ---
   "ui.log.action.ConnectionClosed": "Соединение синхронизации разорвано",

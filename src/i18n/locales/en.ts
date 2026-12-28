@@ -343,6 +343,7 @@ export default {
   "ui.log.summary.title_stalled_full": "Sync stalled, restarted (full)",
   "ui.log.summary.title_stalled_inc": "Sync stalled, restarted (incremental)",
   "ui.log.summary.no_changes": "No changes",
+  "ui.log.summary.already_absent": "Deletion records for paths already absent: ${count}",
 
   // --- ui.log.action ---
   "ui.log.action.ConnectionClosed": "Sync connection closed",

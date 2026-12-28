@@ -343,6 +343,7 @@ export default {
   "ui.log.summary.title_stalled_full": "同步停滞，已重新开始 (全量)",
   "ui.log.summary.title_stalled_inc": "同步停滞，已重新开始 (增量)",
   "ui.log.summary.no_changes": "无变更",
+  "ui.log.summary.already_absent": "本地路径已不存在的删除记录：${count}",
 
   // --- ui.log.action ---
   "ui.log.action.ConnectionClosed": "同步连接已断开",

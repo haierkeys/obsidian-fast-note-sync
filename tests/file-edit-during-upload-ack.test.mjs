@@ -107,7 +107,7 @@ function fixture(name, initial) {
     },
     app: {
       vault: {
-        adapter: {},
+        adapter: { exists: async (p) => all.has(p) },
         getFileByPath: (p) => all.get(p) ?? null,
         getName: () => "v",
         readBinary: async (x) => {

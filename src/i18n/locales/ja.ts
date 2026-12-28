@@ -343,6 +343,7 @@ export default {
   "ui.log.summary.title_stalled_full": "同期が停滞したため再開しました (フル)",
   "ui.log.summary.title_stalled_inc": "同期が停滞したため再開しました (増分)",
   "ui.log.summary.no_changes": "変更なし",
+  "ui.log.summary.already_absent": "ローカルに存在しないパスの削除記録: ${count} 件",
 
   // --- ui.log.action ---
   "ui.log.action.ConnectionClosed": "同期接続が切断されました",

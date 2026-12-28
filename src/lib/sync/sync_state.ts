@@ -17,6 +17,9 @@ export interface SyncTaskStats {
   // Need to delete.
   // 需要删除。
   needDelete: number;
+  // Local outcomes for the log; the protocol still uses needDelete and completed.
+  deleted?: number;
+  alreadyAbsent?: number;
   // Processed count (success + failure; drives completion detection / page ACK, semantics unchanged).
   // 已处理数量（含成功与失败，驱动完成判定/翻页 ACK，语义不变）。
   completed: number;

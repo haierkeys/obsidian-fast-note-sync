@@ -27,27 +27,29 @@ const note = load('src/lib/sync/operator_note.ts');
 const file = load('src/lib/sync/operator_file.ts');
 const folder = load('src/lib/sync/operator_folder.ts');
 const config = load('src/lib/sync/operator_config.ts');
-function fixture(kind, fail = false) {
+function fixture(kind, fail = false, noOp = false) {
   const path = kind === 'setting' ? '.obsidian/example.json' : 'example';
   const item = kind === 'folder' ? new TFolder(path) : new TFile(path);
   const calls = [], removedHashes = [], completed = [];
+  let present = true;
   const trashFile = async value => {
     calls.push(['trashFile', value]);
     if (fail) throw new Error('trash unavailable');
-    return true;
+    if (!noOp) present = false;
   };
   const remove = async value => {
     calls.push(['remove', value]);
     if (fail) throw new Error('remove unavailable');
+    if (!noOp) present = false;
   };
   const p = {
     settings: { syncEnabled: true, configSyncEnabled: true },
     app: {
       fileManager: { trashFile },
       vault: {
-        getFileByPath: () => item, getAbstractFileByPath: () => item,
+        getFileByPath: () => present ? item : null, getAbstractFileByPath: () => present ? item : null,
         trash: forbidden, delete: forbidden,
-        adapter: { exists: async () => true, trashLocal: forbidden, remove }
+        adapter: { exists: async () => present, trashLocal: forbidden, remove }
       }
     },
     lockManager: { withLock: async (_, fn) => fn() },
@@ -58,7 +60,8 @@ function fixture(kind, fail = false) {
     configManager: { removeFileState: noop }, folderSnapshotManager: { removeFolder: noop },
     localStorageManager: { savePending: noop, getMetadata: () => 0, setMetadata: noop },
     concurrencyLimiter: { releaseSlot: noop },
-    noteSyncTasks: { failed: 0 }, fileSyncTasks: { failed: 0 }, folderSyncTasks: { failed: 0 }, configSyncTasks: { failed: 0 },
+    noteSyncTasks: { failed: 0, needDelete: 7 }, fileSyncTasks: { failed: 0, needDelete: 7 },
+    folderSyncTasks: { failed: 0, needDelete: 7 }, configSyncTasks: { failed: 0, needDelete: 7 },
     recordSyncCompleted: (...args) => completed.push(args)
   };
   return { p, path, item, calls, removedHashes, completed };
@@ -69,16 +72,26 @@ for (const [kind, handler, stats] of [
   ['folder', folder.receiveFolderSyncDelete, 'folderSyncTasks'],
   ['setting', config.receiveConfigSyncDelete, 'configSyncTasks']
 ]) {
-  for (const fail of [false, true]) {
-    const f = fixture(kind, fail);
+  for (const [fail, noOp] of [[false, false], [true, false], [false, true]]) {
+    const f = fixture(kind, fail, noOp);
     await handler({ path: f.path, pageIndex: 3 }, f.p);
     assert.equal(f.calls.length, 1);
     assert.equal(f.calls[0][0], kind === 'setting' ? 'remove' : 'trashFile', kind === 'setting'
       ? 'config deletion must go through adapterRemove/adapter.remove'
       : 'vault item deletion must go through fileManager.trashFile');
-    assert.equal(f.p[stats].failed, fail ? 1 : 0);
+    assert.equal(f.p[stats].failed, fail || noOp ? 1 : 0);
+    assert.equal(f.p[stats].deleted ?? 0, fail || noOp ? 0 : 1);
     assert.deepEqual(f.completed, [[kind, 3]], 'account for processing once on success or failure');
-    if (fail) assert.equal(f.removedHashes.length, 0, 'failed deletion must preserve sync hashes');
+    if (fail || noOp) {
+      assert.equal(f.removedHashes.length, 0, 'failed deletion must preserve sync hashes');
+    } else {
+      await handler({ path: f.path, pageIndex: 4 }, f.p);
+      assert.equal(f.calls.length, 1, 'already absent paths never call the removal API again');
+      assert.equal(f.p[stats].deleted, 1);
+      assert.equal(f.p[stats].alreadyAbsent, 1);
+      assert.deepEqual(f.completed, [[kind, 3], [kind, 4]]);
+    }
+    assert.equal(f.p[stats].needDelete, 7, 'outcome tracking must not change the server task count');
   }
 }
 {

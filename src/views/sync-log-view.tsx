@@ -104,6 +104,8 @@ interface SyncSummaryStats {
     note?: { upload: number; modify: number; delete: number };
     file?: { upload: number; modify: number; delete: number };
     config?: { upload: number; modify: number; delete: number };
+    folder?: { upload: number; modify: number; delete: number };
+    alreadyAbsent?: number;
 }
 
 /**
@@ -127,6 +129,8 @@ const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
         note = { upload: 0, modify: 0, delete: 0 },
         file = { upload: 0, modify: 0, delete: 0 },
         config = { upload: 0, modify: 0, delete: 0 },
+        folder = { upload: 0, modify: 0, delete: 0 },
+        alreadyAbsent = 0,
         hasChanges,
         stalled
     } = stats;
@@ -211,6 +215,12 @@ const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
                     {renderRow("dot-note", $("ui.log.category_note") || "笔记", note)}
                     {renderRow("dot-attachment", $("ui.log.category_attachment") || "附件", file)}
                     {renderRow("dot-config", $("ui.log.category_config") || "配置", config)}
+                    {renderRow("dot-folder", $("ui.log.category_folder"), folder)}
+                </div>
+            )}
+            {alreadyAbsent > 0 && !isCancelled && (
+                <div className="fns-summary-row">
+                    {$("ui.log.summary.already_absent", { count: alreadyAbsent })}
                 </div>
             )}
         </div>

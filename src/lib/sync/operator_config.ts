@@ -582,6 +582,9 @@ export const receiveConfigSyncDelete = async function (data: { path: string, las
             plugin.lastSyncPathDeleted.add(data.path)
             try {
                 await adapterRemove(plugin.app.vault.adapter, fullPath)
+                if (await plugin.app.vault.adapter.exists(fullPath)) throw new Error("Config file still exists after removal")
+                plugin.configSyncTasks.deleted = (plugin.configSyncTasks.deleted ?? 0) + 1
+                SyncLogManager.getInstance().addLog('receive', 'SettingSyncDelete', undefined, 'success', data.path, undefined, { skipPersist: true })
             } finally {
                 // Clean up after 500ms
                 // 延时 500ms 清理
@@ -589,6 +592,8 @@ export const receiveConfigSyncDelete = async function (data: { path: string, las
                     plugin.lastSyncPathDeleted.delete(data.path)
                 }, 500);
             }
+        } else {
+            plugin.configSyncTasks.alreadyAbsent = (plugin.configSyncTasks.alreadyAbsent ?? 0) + 1
         }
     } catch (e) {
         dumpError("[receiveConfigSyncDelete] error:", e)

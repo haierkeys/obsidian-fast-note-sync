@@ -67,7 +67,7 @@ async function check(kind, operation, mode, rawAlias = "notes/A\u00a0B.md") {
   if (mode === "foreign" || mode === "foreignSource") physical.set(sourcePath, foreignPath);
   if (mode === "foreignTarget") physical.set(target.path, foreignPath);
   if (mode === "nonempty") file.children.push(new TFile(sourcePath + "/child.md"));
-  const adapter = { getRealPath: p => physical.get(p) ?? p };
+  const adapter = { getRealPath: p => physical.get(p) ?? p, exists: async p => files.has(p) };
   if (["portable", "portableRaw"].includes(mode)) delete adapter.getRealPath;
   onWait = mode === "lateAlias" ? () => physical.set(sourcePath, alias)
     : mode === "foreignLate" ? () => physical.set(sourcePath, foreignPath) : () => {};
@@ -78,7 +78,7 @@ async function check(kind, operation, mode, rawAlias = "notes/A\u00a0B.md") {
   let pendingCommits = new Map();
   const plugin = {
     settings: { syncEnabled: true, cloudPreviewEnabled: false },
-    app: { fileManager: { trashFile: async f => deleted.push(f.path) }, vault: {
+    app: { fileManager: { trashFile: async f => { deleted.push(f.path); files.delete(f.path); } }, vault: {
       adapter, getFileByPath: p => files.get(p), getAbstractFileByPath: p => files.get(p),
       trash: async f => deleted.push(f.path),
       rename: async (f, p) => { renamed.push(p); files.delete(f.path); f.path = p; files.set(p, f); },
@@ -159,9 +159,10 @@ async function checkPendingDownloadCommit(scenario) {
   const completed = [];
   const plugin = {
     settings: { syncEnabled: true, cloudPreviewEnabled: false },
-    app: { fileManager: { trashFile: async f => deleted.push(f.path) }, vault: {
-      adapter: { getRealPath: p => physical.get(p) ?? p },
+    app: { fileManager: { trashFile: async f => { deleted.push(f.path); files.delete(f.path); } }, vault: {
+      adapter: { getRealPath: p => physical.get(p) ?? p, exists: async p => files.has(p) },
       getFileByPath: p => files.get(p),
+      getAbstractFileByPath: p => files.get(p),
       trash: async f => deleted.push(f.path),
     } },
     lockManager: { withLock: async (_, callback) => callback() },
