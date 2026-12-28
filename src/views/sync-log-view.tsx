@@ -9,7 +9,7 @@ import { SyncLogManager, SyncLog, type LogFilterRequest } from "../lib/sync/sync
 import { startupSync } from "../lib/sync/operator";
 import { MenuItemWithDom, MenuItemWithInternal } from "../lib/utils/types";
 import { MenuToggleController } from "../lib/ui/menu_toggle";
-import { countSyncedFiles, groupAutomatic, LogGroup, logFilterCounts, logRows, pinRealtimeGroup } from "../lib/ui/log_rows";
+import { countSyncedFiles, groupAutomatic, isFailedLog, LogGroup, logFilterCounts, logRows, pinRealtimeGroup, summaryStatusTone } from "../lib/ui/log_rows";
 import { $, logActionLabel, logMessageLabel } from "../i18n/lang";
 import { LucideIcon } from "./note-history/lucide-icon";
 import { NoteHistoryModal } from "./note-history/history-modal";
@@ -347,6 +347,12 @@ const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
     const isStalled = stalled === true;
     const isCancelled = log.status === 'cancelled' || isStalled;
     const isFailed = !isStalled && (log.status === "error" || !!stats.failed);
+    const statusTone = summaryStatusTone(log, stats);
+    const statusTag = statusTone === "failed"
+        ? $("ui.log.summary.status_failed")
+        : statusTone === "warning"
+        ? $("ui.log.summary.status_warning")
+        : $(`ui.log.type_${log.type}`);
     const failureText = stats.failed ? $("ui.log.failed_count", {count: String(stats.failed)}) : $("ui.status.failed");
     const titleText = isStalled
         ? (syncType === 'full'
@@ -374,7 +380,7 @@ const SyncSummaryCard = ({ log }: { log: SyncLog }) => {
                     )}
                 </div>
                 <div className="fns-summary-meta">
-                    {log.resolvedAt ? <ResolvedTag log={log} /> : <span className="fns-summary-type-tag">{isFailed ? $("ui.log.type_error") : $(`ui.log.type_${log.type}`)}</span>}
+                    {log.resolvedAt ? <ResolvedTag log={log} /> : <span className={`fns-summary-type-tag is-${statusTone}`}>{statusTag}</span>}
                 </div>
             </div>
             {hasChanges && !isCancelled && (
@@ -949,7 +955,7 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
                 return log.status !== 'success';
             }
             if (onlyFailed) {
-                return log.status === 'error';
+                return isFailedLog(log);
             }
 
             if (behaviorFilter !== 'all' && getLogBehavior(log) !== behaviorFilter) {
@@ -1645,9 +1651,9 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
                                                 <span>{retryingPaths[log.path] ? $("ui.log.retrying") : $("ui.log.retry")}</span>
                                             </button>
                                         )}
-                                        {log.resolvedAt ? <ResolvedTag log={log} /> : (log.status === "error" || log.status === "cancelled") && (
+                                        {log.resolvedAt ? <ResolvedTag log={log} /> : (log.status === "error" || log.status === "warning" || log.status === "cancelled") && (
                                             <span className={`fns-sync-log-status-tag status-${log.status}`}>
-                                                <LucideIcon icon={log.status === "error" ? "circle-alert" : "circle-x"} size={14} />
+                                                <LucideIcon icon={log.status === "error" ? "circle-alert" : log.status === "warning" ? "alert-triangle" : "circle-x"} size={14} />
                                             </span>
                                         )}
                                     </div>

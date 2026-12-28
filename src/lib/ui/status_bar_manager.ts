@@ -22,6 +22,7 @@ export class StatusBarManager {
   private statusBarFill: HTMLElement | null = null;
   private statusBarPct: HTMLElement | null = null;
   private statusBarCheck: HTMLElement | null = null;
+  private statusBarAlert: HTMLElement | null = null;
   // Failed-item red dot badge (now shows unresolved conflicted note count only)
   // 失败项红点（现在改用只显示未解决的冲突笔记数量）
   private statusBarFailedBadge: HTMLElement | null = null;
@@ -64,6 +65,10 @@ export class StatusBarManager {
     this.statusBarCheck = this.statusBarItem.createSpan("fast-note-sync-progress-check fns-status-bar-check fns-hidden");
     setIcon(this.statusBarCheck, "check");
 
+    // Create abnormal-state icon / 创建异常状态图标
+    this.statusBarAlert = this.statusBarItem.createSpan("fast-note-sync-progress-alert fns-status-bar-alert fns-hidden");
+    setIcon(this.statusBarAlert, "alert-triangle");
+
     // Create percentage or text node
     // 创建百分比或文本节点
     this.statusBarPct = this.statusBarItem.createDiv("fast-note-sync-progress-text fns-progress-pct");
@@ -98,6 +103,7 @@ export class StatusBarManager {
       this.statusBarItem.remove();
       this.statusBarItem = null;
     }
+    this.statusBarAlert = null;
   }
 
   /**
@@ -182,6 +188,7 @@ export class StatusBarManager {
     if (pct === 100) {
       this.showCompleted();
     } else {
+      this.setAlertVisible(false);
       if (this.statusBarProgressBar) this.statusBarProgressBar.removeClass("fns-hidden");
       if (this.statusBarCheck) this.statusBarCheck.addClass("fns-hidden");
     }
@@ -221,9 +228,11 @@ export class StatusBarManager {
       this.statusBarItem.setAttribute("aria-label", text);
 
       if (percentage === 100) {
+        this.setAlertVisible(false);
         if (this.statusBarProgressBar) this.statusBarProgressBar.addClass("fns-hidden");
         if (this.statusBarCheck) this.statusBarCheck.removeClass("fns-hidden");
       } else {
+        this.setAlertVisible(false);
         if (this.statusBarProgressBar) this.statusBarProgressBar.removeClass("fns-hidden");
         if (this.statusBarCheck) this.statusBarCheck.addClass("fns-hidden");
       }
@@ -233,11 +242,16 @@ export class StatusBarManager {
         if (this.statusBarProgressBar) this.statusBarProgressBar.addClass("fns-hidden");
         if (this.statusBarPhaseLabel) this.statusBarPhaseLabel.addClass("fns-hidden");
 
-        const isCompleted = text.includes("完成") || text.toLowerCase().includes("complete");
+        const lower = text.toLowerCase();
+        const isWarning = /项失败|项告警|项异常|items? failed|warnings?/i.test(text);
+        const isFailed = !isWarning && (text === $("ui.status.failed") || lower.startsWith("sync failed") || (/失败/.test(text) && !text.includes("完成")));
+        const isCompleted = !isWarning && !isFailed && (text.includes("完成") || lower.includes("complete"));
         if (isCompleted) {
+          this.setAlertVisible(false);
           if (this.statusBarCheck) this.statusBarCheck.removeClass("fns-hidden");
         } else {
           if (this.statusBarCheck) this.statusBarCheck.addClass("fns-hidden");
+          this.setAlertVisible(isWarning || isFailed, isFailed ? "error" : "warning");
         }
         if (this.statusBarPct) this.statusBarPct.setText(text);
       } else {
@@ -247,12 +261,20 @@ export class StatusBarManager {
     }
   }
 
+  private setAlertVisible(visible: boolean, tone: "warning" | "error" = "warning"): void {
+    const el = this.statusBarAlert;
+    if (!el) return;
+    el.toggleClass("fns-hidden", !visible);
+    if (visible) el.dataset.tone = tone;
+  }
+
   /**
    * Hide the status bar completely.
    * 彻底隐藏状态栏。
    */
   hide(): void {
     this.lastPct = 0;
+    this.setAlertVisible(false);
     if (!this.statusBarItem) return;
 
     const conflictCount = (this.plugin.syncState.conflictedPaths?.size || 0) + (this.plugin.configConflicts?.paths().length ?? 0);
@@ -283,6 +305,7 @@ export class StatusBarManager {
    */
   showCompleted(): void {
     if (this.statusBarProgressBar) this.statusBarProgressBar.addClass("fns-hidden");
+    this.setAlertVisible(false);
     if (this.statusBarCheck) this.statusBarCheck.removeClass("fns-hidden");
   }
 
@@ -293,6 +316,7 @@ export class StatusBarManager {
   showFailed(): void {
     if (this.statusBarProgressBar) this.statusBarProgressBar.addClass("fns-hidden");
     if (this.statusBarCheck) this.statusBarCheck.addClass("fns-hidden");
+    this.setAlertVisible(true, "error");
     if (this.statusBarPct) this.statusBarPct.setText($("ui.status.failed"));
   }
 }

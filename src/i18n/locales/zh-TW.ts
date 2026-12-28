@@ -35,7 +35,7 @@ export default {
   "ui.log.behavior_rename": "Rename",
   "ui.log.behavior_conflict": "Conflict",
   "ui.log.resolved": "已解決",
-  "ui.log.filter_only_abnormal": "僅看非正常",
+  "ui.log.filter_only_abnormal": "僅看非成功",
   "ui.log.device_latest": "最近變更",
   "ui.log.device_from": "來自",
   "ui.log.file_setting": "將同步日誌寫入檔案",
@@ -528,6 +528,8 @@ export default {
   "ui.log.summary.title_stalled_full": "同步停滯，已重新開始 (全量)",
   "ui.log.summary.title_stalled_inc": "同步停滯，已重新開始 (增量)",
   "ui.log.summary.no_changes": "無變更",
+  "ui.log.summary.status_failed": "失敗",
+  "ui.log.summary.status_warning": "告警",
 
   // --- ui.log.action ---
   "ui.log.action.ConnectionClosed": "同步連線已斷開",

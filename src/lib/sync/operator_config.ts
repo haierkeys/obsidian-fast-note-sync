@@ -413,7 +413,7 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
 
         if (!plugin.websocket?.useResourceCommit?.() && (hasPendingLocalEdit || hasDivergedSinceLastSync)) {
             dump(`[FastSync] Skip config overwrite, local unsynced edit detected: ${filePath}`)
-            SyncLogManager.getInstance().addLog('receive', 'ConfigModifyConflict', `本地配置存在未同步的改动，跳过服务端覆盖，等待下一轮同步处理冲突: ${filePath}`, 'cancelled', data.path)
+            SyncLogManager.getInstance().addLog('receive', 'ConfigModifyConflict', `本地配置存在未同步的改动，跳过服务端覆盖，等待下一轮同步处理冲突: ${filePath}`, 'warning', data.path)
             plugin.removeIgnoredConfigFile(data.path)
             plugin.recordSyncCompleted('setting', data.pageIndex)
             return

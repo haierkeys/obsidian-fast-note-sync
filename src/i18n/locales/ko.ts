@@ -35,7 +35,7 @@ export default {
   "ui.log.behavior_rename": "Rename",
   "ui.log.behavior_conflict": "Conflict",
   "ui.log.resolved": "해결됨",
-  "ui.log.filter_only_abnormal": "비정상 항목만 보기",
+  "ui.log.filter_only_abnormal": "성공 외 항목만 보기",
   "ui.log.device_latest": "최근 변경",
   "ui.log.device_from": "보낸 기기",
   "ui.log.file_setting": "동기화 로그를 파일로 저장",
@@ -528,6 +528,8 @@ export default {
   "ui.log.summary.title_stalled_full": "동기화가 멈춰 다시 시작했습니다 (전체)",
   "ui.log.summary.title_stalled_inc": "동기화가 멈춰 다시 시작했습니다 (증분)",
   "ui.log.summary.no_changes": "변경 없음",
+  "ui.log.summary.status_failed": "실패",
+  "ui.log.summary.status_warning": "경고",
 
   // --- ui.log.action ---
   "ui.log.action.ConnectionClosed": "동기화 연결이 끊어졌습니다",

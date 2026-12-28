@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { logRows, logFilterCounts, groupAutomatic, pinRealtimeGroup, REALTIME_ONLINE_GROUP_ID, countSyncedFiles } from "../src/lib/ui/log_rows.ts";
+import { logRows, logFilterCounts, isFailedLog, summaryStatusTone, groupAutomatic, pinRealtimeGroup, REALTIME_ONLINE_GROUP_ID, countSyncedFiles } from "../src/lib/ui/log_rows.ts";
 
 assert.deepEqual(logFilterCounts({}), { category: 0, behavior: 0, type: 0, total: 0 });
 assert.deepEqual(logFilterCounts({ category: "file", behavior: "upload", onlyFailed: true }),
@@ -23,6 +23,12 @@ assert.deepEqual(logRows([{...ack,id:"4"},{...start,id:"3"},ack,start],false).ma
 assert.equal(logRows([{...ack,action:"NoteModifyAck"},{...start,action:"NoteModify"}],false).length,1);
 assert.equal(logRows([{...ack,action:"NoteModifyAck"},{...start,action:"NoteModify",type:"receive"}],false).length,2);
 assert.equal(logRows([{...start,status:"pending",progress:45}],false)[0].progress,45);
+assert.equal(isFailedLog({ id: "c1", timestamp: 1, type: "receive", action: "ConfigModifyConflict", category: "config", status: "cancelled" }), true);
+assert.equal(isFailedLog({ id: "c2", timestamp: 1, type: "receive", action: "ConfigModifyConflict", category: "config", status: "warning" }), true);
+assert.equal(isFailedLog({ id: "c3", timestamp: 1, type: "receive", action: "ConfigModifyConflict", category: "config", status: "success" }), false);
+assert.equal(summaryStatusTone({ id: "s1", timestamp: 1, type: "info", action: "SyncSummary", category: "summary", status: "error" }, { failed: 2 }), "failed");
+assert.equal(summaryStatusTone({ id: "s2", timestamp: 1, type: "info", action: "SyncSummary", category: "summary", status: "cancelled" }, {}), "warning");
+assert.equal(summaryStatusTone({ id: "s3", timestamp: 1, type: "info", action: "SyncSummary", category: "summary", status: "success" }, {}), "info");
 console.log("Log row checks passed");
 
 const auto = {...start,automatic:true};

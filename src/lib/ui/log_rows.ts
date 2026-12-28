@@ -1,4 +1,4 @@
-import type { LogFilterRequest, SyncLog } from "../sync/sync_log_manager";
+import type { LogFilterRequest, SyncLog, SyncSummaryStats } from "../sync/sync_log_manager";
 
 export function logFilterCounts(filters: LogFilterRequest) {
     const selected = (value = 'all') => Number(value !== 'all');
@@ -7,6 +7,22 @@ export function logFilterCounts(filters: LogFilterRequest) {
     const type = selected(filters.type);
     const total = category + behavior + type + Number(!!filters.onlyFailed) + Number(!!filters.onlyAbnormal);
     return { category, behavior, type, total };
+}
+
+// Errors plus unresolved conflicts belong to "failures only".
+// 错误与未解决的冲突都算失败；已解决冲突的后续日志为 success，不纳入。
+export function isFailedLog(log: SyncLog): boolean {
+    return log.status === "error" ||
+        ((log.status === "cancelled" || log.status === "warning") && /Conflict/i.test(log.action));
+}
+
+// Distinguish failure (some items failed) from warning (cancelled/stalled rounds).
+// 区分失败（存在失败项）与告警（取消或停滞的同步轮次）。
+export function summaryStatusTone(log: SyncLog, stats: SyncSummaryStats): "failed" | "warning" | "info" {
+    const stalled = stats.stalled === true;
+    if (!stalled && (log.status === "error" || !!stats.failed)) return "failed";
+    if (stalled || !!stats.warned || log.status === "cancelled" || log.status === "warning") return "warning";
+    return "info";
 }
 
 // Manager order is newest first. Acks without session IDs refer to the
@@ -31,7 +47,7 @@ export function logRows(logs: SyncLog[], developer: boolean): SyncLog[] {
                         clientName: log.clientName || start.clientName };
                     continue;
                 }
-            } else if (log.status === "error" || log.status === "cancelled") {
+            } else if (log.status === "error" || log.status === "warning" || log.status === "cancelled") {
                 pending.delete(key);
             } else {
                 pending.set(key, rows.length);
