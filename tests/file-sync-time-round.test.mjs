@@ -303,6 +303,20 @@ const synced = (f) => f.meta.get("lastFileSyncTime");
     await files.receiveFileSyncUpdate({ path: "d.bin", pathHash: "ph", contentHash: hashOf("newer"), size: 5, mtime: 600, ctime: 1, lastTime: 950, pageIndex: 0 }, f.plugin);
     assert.equal(f.sent.slice(sentBefore).some(([action]) => action === "FileChunkDownload"), true, "a different version is downloaded");
   }
+  {
+    const f = fixture("a.bin", "old");
+    const released = [];
+    f.plugin.concurrencyLimiter.releaseSlot = path => released.push(path);
+    f.plugin.pendingFileRenames = [
+      { oldPath: "a.bin", newPath: "a2.bin", contentHash: "a" },
+      { oldPath: "b.bin", newPath: "b2.bin", contentHash: "b" },
+    ];
+    files.receiveFileRenameAck({ path: "b2.bin" }, f.plugin);
+    files.receiveFileRenameAck({ path: "b2.bin" }, f.plugin);
+    assert.equal(f.plugin.fileHashManager.getPathHash("b2.bin"), "b");
+    assert.deepEqual(released, ["b2.bin"]);
+    assert.equal(f.plugin.pendingFileRenames[0].newPath, "a2.bin");
+  }
   console.log("file sync time round tests passed");
 })().catch((e) => {
   console.error(e);

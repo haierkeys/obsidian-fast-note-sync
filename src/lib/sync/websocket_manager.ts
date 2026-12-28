@@ -532,6 +532,10 @@ export class WebSocketManager {
         return this.commits.send(action, intent, after, (ack, frame) => {
           if (frame.status === false || frame.code >= 300 || frame.code <= 0) {
             if (action === "SettingModify" && !("clientOpId" in intent)) takeSentConfigUpload(this.plugin, intent.path);
+            if (action === "FileRename") {
+              const index = this.plugin.pendingFileRenames.findIndex(entry => entry.newPath === intent.path);
+              if (index >= 0) this.plugin.pendingFileRenames.splice(index, 1);
+            }
             if (action === "FileUploadCheck") {
               const tracker = getSyncRuntime(this.plugin).uploadTracker;
               tracker.clearTracking(intent.path);
@@ -541,7 +545,7 @@ export class WebSocketManager {
           } else {
             this.handleStructuredMessage(ack, frame);
           }
-        });
+        }, before);
       }
       if (!("direction" in injectedData) && ((action === "NoteSync" && this.useNoteCommit()) ||
         ((action === "FileSync" || action === "FolderSync") && this.useResourceCommit()))) {

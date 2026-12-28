@@ -1817,13 +1817,16 @@ export const recoverInterruptedDownloads = async function (plugin: FastSync): Pr
 // ─── 文件同步回执处理 ──────────────────────────────────────────────────────────────────────
 
 /**
- * Handle FileRenameAck by committing the oldest pending rename entry to the hash manager.
- * 收到 FileRenameAck，将队首待确认重命名条目提交到 hashManager 并更新 lastFileSyncTime。
+ * Use the acknowledged destination path. Only legacy receipts without a path use FIFO.
+ * 收到 FileRenameAck 时只确认对应路径，旧版无路径回执沿用队首匹配。
  * @param data FileRenameAck payload / FileRenameAck 消息载荷
  * @param plugin Plugin instance / 插件实例
  */
-export const receiveFileRenameAck = function (data: { lastTime?: number }, plugin: FastSync) {
-  const pending = plugin.pendingFileRenames.shift();
+export const receiveFileRenameAck = function (data: { lastTime?: number; path?: string }, plugin: FastSync) {
+  const queue = plugin.pendingFileRenames;
+  const index = data.path ? queue.findIndex(item => item.newPath === data.path) : 0;
+  if (index < 0) return;
+  const pending = queue.splice(index, 1)[0];
   if (pending) {
     plugin.fileHashManager.removeFileHash(pending.oldPath);
     if (!getSyncRuntime(plugin).downloadCommits.hasPending(plugin, pending.newPath)) {
@@ -1831,7 +1834,8 @@ export const receiveFileRenameAck = function (data: { lastTime?: number }, plugi
     }
   }
   advanceFileSyncTime(plugin, data.lastTime);
-  plugin.concurrencyLimiter.releaseFifoSlot();
+  if (data.path) plugin.concurrencyLimiter.releaseSlot(data.path);
+  else plugin.concurrencyLimiter.releaseFifoSlot();
 };
 
 /**

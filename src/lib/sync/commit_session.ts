@@ -20,7 +20,7 @@ function revision(value: unknown): value is string {
 }
 
 function matches(head: Head, baseline: string | null): boolean {
-  return !!baseline && (head.contentHash === baseline || head.byteHash === baseline);
+  return head.exists && !head.deleted && !!baseline && (head.contentHash === baseline || head.byteHash === baseline);
 }
 
 export function negotiateCommits(data: Body | null | undefined) {
@@ -77,7 +77,7 @@ export class CommitSession {
     return true;
   }
 
-  private request(action: string, data: Body, context?: string, sent?: () => void): Promise<StructuredMessageData> {
+  private request(action: string, data: Body, context?: string, sent?: () => void, invalid?: () => boolean): Promise<StructuredMessageData> {
     const id = String(data.clientOpId ?? data.context);
     if (this.pending.has(id) || !this.current(context)) throw Error("Inactive sync operation");
     return new Promise((resolve, reject) => {
@@ -90,7 +90,7 @@ export class CommitSession {
       };
       const timer = window.setTimeout(finish, action === "FileCommit" ? 600000 : action === "ResourceHeads" ? 10000 : 30000);
       this.pending.set(id, { action: action + "Ack", path: typeof data.path === "string" ? data.path : undefined, finish });
-      const cancelled = () => !this.current(context) || !this.pending.has(id) ||
+      const cancelled = () => !this.current(context) || !this.pending.has(id) || !!invalid?.() ||
         (action !== "ResourceHeads" && this.plugin.settings.readonlySyncEnabled);
       let buffered = false;
       void this.wire(action, data, cancelled, () => { buffered = true; sent?.(); })
@@ -101,19 +101,22 @@ export class CommitSession {
   private async heads(kind: Kind, paths: string[], context?: string) {
     const result = new Map<string, Head>();
     for (let i = 0; i < paths.length; i += 200) {
-      const chunk = paths.slice(i, i + 200);
+      const chunk = Array.from(new Set(paths.slice(i, i + 200)));
       const frame = await this.request("ResourceHeads", {
         vault: this.plugin.settings.vault, kind: kind.toLowerCase(), paths: chunk, context: "rh-" + generateUUID(),
       }, context);
       const body = frame.data;
-      if (!frame.status || body?.kind !== kind.toLowerCase() || !Array.isArray(body.items)) throw Error("Resource heads unavailable");
+      if (!frame.status || frame.code <= 0 || frame.code >= 300 || body?.kind !== kind.toLowerCase() || !Array.isArray(body.items)) throw Error("Resource heads unavailable");
+      const expected = new Set(chunk);
       for (const item of body.items as Head[]) {
-        if (item && chunk.includes(item.path) && revision(item.revision) &&
-          (item.deleted ? deleted.test(item.revision) : item.exists ? live.test(item.revision) : item.revision === "absent")) {
-          result.set(item.path, item);
+        if (!item || !expected.delete(item.path) || !revision(item.revision) ||
+            typeof item.exists !== "boolean" || typeof item.deleted !== "boolean" ||
+            (item.deleted ? item.exists || !deleted.test(item.revision) : item.exists ? !live.test(item.revision) : item.revision !== "absent")) {
+          throw Error("Invalid resource heads");
         }
+        result.set(item.path, item);
       }
-      if (chunk.some(path => !result.has(path))) throw Error("Incomplete resource heads");
+      if (expected.size) throw Error("Incomplete resource heads");
     }
     return result;
   }
@@ -123,7 +126,7 @@ export class CommitSession {
     return (kind === "Setting" ? this.plugin.configHashManager : this.plugin.fileHashManager).getPathHash(path);
   }
 
-  private async commit(action: string, data: Intent, head?: Head, sent?: () => void) {
+  private async commit(action: string, data: Intent, head?: Head, sent?: () => void, invalid?: () => boolean) {
     const [, domain, op] = mutations.exec(action)!;
     const kind = domain as Kind;
     const path = data.path;
@@ -134,10 +137,11 @@ export class CommitSession {
     let baseHash = data.baseHash;
     if (!revision(baseHash)) {
       head ??= (await this.heads(kind, [source], data.context)).get(source)!;
+      if (invalid?.()) throw Error("Operation cancelled");
       if (op === "Delete" && !head.exists && this.current(data.context)) {
         if (head.deleted) this.tombstones.set(key, head.revision);
         sent?.();
-        return { status: true, code: 1, data: { path, revision: head.revision } } as StructuredMessageData;
+        return { status: true, code: 1, context: data.context, vault: data.vault, data: { path, revision: head.revision } } as StructuredMessageData;
       }
       // Never adopt the observed remote revision when it diverges from the last synchronized bytes.
       const matched = kind === "Folder" ? op !== "Modify" : matches(head, baseline);
@@ -170,7 +174,7 @@ export class CommitSession {
     }
 
     if (data.vault !== this.plugin.settings.vault || this.plugin.settings.readonlySyncEnabled) throw Error("Invalid write scope");
-    const result = await this.request(wireAction, body, data.context, sent);
+    const result = await this.request(wireAction, body, data.context, sent, invalid);
     if (!result.status || result.code <= 0 || result.code >= 300) {
       if (result.code === 441 || result.code === 530) this.plugin.websocket.emit(kind + "CommitConflict", result.data);
       throw new CommitError(result);
@@ -183,13 +187,13 @@ export class CommitSession {
   }
 
   /** Serialize edits on the same path so FIFO config/file snapshots still refer to the right intent. */
-  send(action: string, data: Intent, after: (() => void) | undefined, dispatch: (action: string, frame: StructuredMessageData) => void) {
+  send(action: string, data: Intent, after: (() => void) | undefined, dispatch: (action: string, frame: StructuredMessageData) => void, invalid?: () => boolean) {
     const key = data.path;
     const previous = this.queued.get(key) ?? Promise.resolve();
     const job = previous.then(async () => {
       const folder = action.startsWith("Folder");
       try {
-        const frame = await this.commit(action, data, undefined, folder ? undefined : after);
+        const frame = await this.commit(action, data, undefined, folder ? undefined : after, invalid);
         if (folder) after?.();
         if (action === "NoteModify" && !data.clientOpId && frame.data) {
           // The legacy manual-merge sender has no snapshot; only credit the exact content we sent.
