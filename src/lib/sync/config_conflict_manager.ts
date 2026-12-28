@@ -210,7 +210,7 @@ export class ConfigConflictManager {
     const { ConflictResolveModal } = await import("../../views/conflict-resolve-modal");
     if (!this.active() || this.records.get(path) !== row) throw Error("Configuration changed");
     const snapshot = row;
-    new ConflictResolveModal(this.plugin.app, this.plugin, null, local ?? "", row.content, "", "", undefined, {
+    new ConflictResolveModal(this.plugin.app, this.plugin, null, local ?? "", row.content, "", "", false, false, undefined, {
       path, deleted: row.deleted, submit: (content, remote) => this.resolve(snapshot, local, content, remote)
     }).open();
   }

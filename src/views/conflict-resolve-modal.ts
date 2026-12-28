@@ -1,4 +1,4 @@
-import { App, Component, MarkdownRenderer, Modal, moment, Platform, setIcon, TFile } from "obsidian";
+import { App, Component, MarkdownRenderer, Modal, moment, Notice, Platform, setIcon, TFile } from "obsidian";
 import { EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, lineNumbers } from "@codemirror/view";
 import { ConfirmModal } from "./confirm-modal";
@@ -221,7 +221,7 @@ export class ConflictResolveModal extends Modal {
   public static activePaths: Set<string> = new Set();
 
   static openHistory(plugin: FastSync, before: string, after: string, history: HistoryComparison) {
-    new ConflictResolveModal(plugin.app, plugin, null, before, after, "", "", history).open();
+    new ConflictResolveModal(plugin.app, plugin, null, before, after, "", "", false, false, history).open();
   }
 
   constructor(
@@ -232,6 +232,8 @@ export class ConflictResolveModal extends Modal {
     serverContent: string,
     baseContent: string,
     serverHash: string,
+    private localUnreadable = false,
+    private remoteUnreadable = false,
     private readonly history?: HistoryComparison,
     private readonly configuration?: { path: string; deleted: boolean; submit: (content: string, remote: boolean) => Promise<void> }
   ) {
@@ -246,7 +248,8 @@ export class ConflictResolveModal extends Modal {
     this.serverContent = serverContent;
     this.baseContent = baseContent;
     this.serverHash = serverHash;
-    this.mergedContent = localContent;
+    this.mergedContent = localUnreadable && !remoteUnreadable ? serverContent : localContent;
+    if (localUnreadable && !remoteUnreadable) this.resolveIntent = "remote";
     this.isMarkdown = !configuration && isMarkdownPath(this.path);
   }
 
@@ -300,10 +303,18 @@ export class ConflictResolveModal extends Modal {
     }
 
     const container = contentEl.createDiv({ cls: "conflict-resolve-container" });
+    const hasUnreadableSide = this.localUnreadable || this.remoteUnreadable;
+    if (hasUnreadableSide) {
+      container.createDiv({ cls: "conflict-unreadable-banner", text: $("ui.conflict.read_warning"), attr: { role: "alert" } });
+    }
 
     // Use a bounded document for both the preview and the editor. No large
     // strings are expanded into individual DOM nodes or CodeMirror lines.
-    if (needsBlocks(this.localContent, this.serverContent, this.baseContent) ||
+    if (hasUnreadableSide) {
+      this.localDiffLines = this.localUnreadable ? [] : computeDiffLines(this.baseContent || "", this.localContent);
+      this.remoteDiffLines = this.remoteUnreadable ? [] : computeDiffLines(this.baseContent || "", this.serverContent);
+      this.hunks = [];
+    } else if (needsBlocks(this.localContent, this.serverContent, this.baseContent) ||
         (this.localContent !== this.serverContent && this.localContent.replace(/\r\n/g, "\n") === this.serverContent.replace(/\r\n/g, "\n"))) {
       const status = container.createDiv({ attr: { role: "status" } });
       setIcon(status.createSpan({ cls: "fns-btn-loader" }), "loader-2");
@@ -429,7 +440,10 @@ export class ConflictResolveModal extends Modal {
       $("ui.conflict.local_title") || "本地版本",
       this.localDiffLines,
       $("ui.conflict.use_local") || "使用本地→",
-      () => this.replaceDraft(this.localContent, "local")
+      () => this.replaceDraft(this.localContent, "local"),
+      true,
+      this.localUnreadable,
+      !this.localContent
     );
     this.localDiffScrollEl = localCol.diffScrollEl;
     this.localPreviewEl = localCol.previewEl;
@@ -442,6 +456,9 @@ export class ConflictResolveModal extends Modal {
       this.remoteDiffLines,
       this.configuration?.deleted ? $("ui.conflict.accept_delete") : $("ui.conflict.use_remote") || "使用远端→",
       () => this.replaceDraft(this.serverContent, "remote"),
+      true,
+      this.remoteUnreadable,
+      !this.serverContent
     );
     this.remoteDiffScrollEl = remoteCol.diffScrollEl;
     this.remotePreviewEl = remoteCol.previewEl;
@@ -525,6 +542,10 @@ export class ConflictResolveModal extends Modal {
       if (this.resolved) return;
       if (!this.plugin.websocket?.isAuth || !this.plugin.websocket?.isConnected()) {
         showSyncNotice($("ui.conflict.offline_error"), 4000);
+        return;
+      }
+      if ((this.localUnreadable || this.remoteUnreadable) && !this.editedDraft && !this.getMergedContent().trim()) {
+        new Notice($("ui.conflict.read_warning"));
         return;
       }
 
@@ -1052,7 +1073,9 @@ export class ConflictResolveModal extends Modal {
     diffLines: DiffLine[],
     actionText: string,
     actionCallback: () => void,
-    showAction = true
+    showAction = true,
+    unreadable = false,
+    empty = false
   ): { diffScrollEl: HTMLDivElement; previewEl: HTMLDivElement } {
     const col = parent.createDiv({ cls: `conflict-diff-col conflict-col-${side}` });
 
@@ -1061,6 +1084,12 @@ export class ConflictResolveModal extends Modal {
     const version = this.history?.[side];
     if (this.history) this.historyPicker(titleEl, side, this.history);
     else titleEl.createSpan({ text: title });
+    if (unreadable || empty) {
+      titleEl.createSpan({
+        cls: "conflict-side-badge " + (unreadable ? "is-unreadable" : "is-empty"),
+        text: unreadable ? $("ui.conflict.non_empty_unreadable") : $("ui.conflict.empty_file"),
+      });
+    }
     if (!version) titleEl.createSpan({ cls: "tag-add", text: $("ui.history.added") || "+新增" });
     if (!version) titleEl.createSpan({ cls: "tag-delete", text: $("ui.history.deleted") || "-删除" });
 
@@ -1078,7 +1107,7 @@ export class ConflictResolveModal extends Modal {
       }).catch((err) => console.error("Failed to copy diff content:", err));
     });
 
-    if (version ? version.restore : showAction) {
+    if (!unreadable && (version ? version.restore : showAction)) {
       const actionLabel = version ? $("ui.compare.use", { version: version.label }) : actionText.replace(/\s*(?:->|→)\s*$/, "");
       const actionBtn = createIconButton(btnGroup, {
         cls: "conflict-use-btn",
@@ -1092,7 +1121,7 @@ export class ConflictResolveModal extends Modal {
       });
     }
 
-    if (!version && this.blocks && showAction) {
+    if (!version && this.blocks && showAction && !unreadable) {
       const apply = createIconButton(col, {
         text: $("ui.compare.use_part"), icon: "arrow-right", attr: { type: "button" },
       });
@@ -1128,7 +1157,9 @@ export class ConflictResolveModal extends Modal {
 
     // Diff content pane
     const diffScrollEl = col.createDiv({ cls: "conflict-diff-content" });
-    if (!this.blocks && diffLines.length === 0) {
+    if (unreadable) {
+      diffScrollEl.createDiv({ cls: "conflict-unreadable-banner", text: $("ui.conflict.read_warning"), attr: { role: "alert" } });
+    } else if (!this.blocks && diffLines.length === 0) {
       diffScrollEl.createDiv({
         cls: "conflict-diff-skipped",
         text: $("ui.conflict.diff_skipped") ||

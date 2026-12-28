@@ -1,8 +1,11 @@
 import { HashPartitions, mirrorBucket, isVaultPath } from "./hash_partitions";
 import type { TFile } from "obsidian";
-import { hashContentAsync, hashArrayBuffer, dump, isPathExcluded, showSyncNotice, isLargeBinarySyncRisk, describeBinarySyncLimit, logMemorySnapshot, hashFileAsync, debounce, LocalStateFileMirror } from "../utils/helpers";
+import { isExternalDocumentPath, readVaultNoteText, hashContentAsync, hashArrayBuffer, dump, isPathExcluded, showSyncNotice, isLargeBinarySyncRisk, describeBinarySyncLimit, logMemorySnapshot, hashFileAsync, debounce, LocalStateFileMirror } from "../utils/helpers";
 import { $ } from "../../i18n/lang";
 import type FastSync from "../../main";
+
+const isExternalPath = (path: string) =>
+  typeof isExternalDocumentPath === "function" && isExternalDocumentPath(path);
 
 
 /**
@@ -272,6 +275,7 @@ export class FileHashManager {
   private syncHashMap: Map<string, string> = new Map();
   private storageKey: string;
   private syncStorageKey: string;
+  private baselineFiltered = false;
   private isInitialized: boolean = false;
   // Dirty flag + debounced flush: high-frequency single writes (download/Ack paths) no longer
   // synchronously JSON.stringify the entire map per item, preventing main-thread blocking and blank screens.
@@ -370,6 +374,10 @@ export class FileHashManager {
     }
 
     // 2. Restore the local computed hash cache (hashMap).
+    if (this.baselineFiltered) {
+      this.saveSyncToStorage();
+      this.baselineFiltered = false;
+    }
     // 2. 恢复本地最新计算哈希缓存表 (hashMap)。
     const loaded = this.loadFromStorage();
     let hasRestoredMap = false;
@@ -441,11 +449,15 @@ export class FileHashManager {
       // 拒绝 fork 3.3.6 的 fns-map-1 包装对象，避免元数据键被误读为库内文件路径。
       if (record.format === "fns-map-1") return false;
       const loaded = new Map<string, string>();
+      let filtered = false;
       for (const [path, value] of Object.entries(record)) {
         if (!path || typeof value !== "string" || !value) return false;
+        if (isExternalPath(path)) { filtered = true; continue; }
         loaded.set(path, value);
       }
       this.syncHashMap = loaded;
+      // Defer persistence until initialize has tried a populated mirror.
+      if (filtered) this.baselineFiltered = true;
       return true;
     } catch (error) {
       dump("FileHashManager: failed to parse sync baseline hash data", error);
@@ -515,7 +527,7 @@ export class FileHashManager {
             if (file.extension === "md") {
               // Hash Markdown files by text content.
               // md 文件使用文本内容计算哈希。
-              let content: string | null = await this.plugin.app.vault.read(file);
+              let content: string | null = await (typeof readVaultNoteText === "function" ? readVaultNoteText(this.plugin.app, file) : this.plugin.app.vault.read(file));
               contentHash = await hashContentAsync(content);
               // Explicitly release reference.
               // 显式释放引用。
@@ -610,6 +622,7 @@ export class FileHashManager {
    * @returns Cached hash if valid, otherwise null / 有效则返回缓存哈希，否则返回 null
    */
   getValidHash(path: string, mtime: number, size: number): string | null {
+    if (isExternalPath(path)) return null;
     const cache = this.hashMap.get(path);
     if (cache && cache.mtime === mtime && cache.size === size) {
       return cache.hash;
@@ -624,6 +637,7 @@ export class FileHashManager {
    * @returns Baseline hash or null if absent / 基准哈希值，不存在时返回 null
    */
   getPathHash(path: string): string | null {
+    if (isExternalPath(path)) return null;
     if (this.partitions && !this.partitions.isCurrentScope()) return null;
     return this.syncHashMap.get(path) || null;
   }
@@ -647,6 +661,7 @@ export class FileHashManager {
    * @param size File size in bytes / 文件大小（字节）
    */
   setFileHash(path: string, hash: string, mtime: number = 0, size: number = 0): void {
+    if (isExternalPath(path)) return;
     this.ensureScope();
     this.mutationSeq++;
     if (mtime === 0 && size === 0) this.scanIndex.touch(path);
@@ -664,6 +679,7 @@ export class FileHashManager {
    * @param hash Content hash / 内容哈希
    */
   setBaselineHash(path: string, hash: string): void {
+    if (isExternalPath(path)) return;
     const rebound = this.ensureScope();
     this.scanIndex.touch(path);
     const cacheDeleted = this.hashMap.delete(path);
@@ -688,6 +704,7 @@ export class FileHashManager {
     const rebound = this.ensureScope();
     let changed = false;
     for (const [path, hash] of entries) {
+      if (isExternalPath(path)) continue;
       this.scanIndex.touch(path);
       const stat = getStat?.(path);
       this.hashMap.set(path, { hash, mtime: stat?.mtime || 0, size: stat?.size || 0 });
@@ -818,6 +835,7 @@ export class FileHashManager {
 
       for (const [path, value] of Object.entries(record)) {
         if (!path) return false;
+        if (isExternalPath(path)) { needsSave = true; continue; }
         if (typeof value === "string") {
           if (!value) return false;
           // Old data: hash only. Set mtime/size to 0 so next sync triggers recalculation and updates to new format.
@@ -969,6 +987,7 @@ export class FileHashManager {
     const rebound = this.ensureScope();
     let changed = false;
     for (const [path, cache] of scanned) {
+      if (isExternalPath(path)) continue;
       const existing = this.hashMap.get(path);
       if (!existing || existing.mtime <= cache.mtime) {
         this.hashMap.set(path, { hash: cache.hash, mtime: cache.mtime, size: cache.size });

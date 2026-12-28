@@ -1,6 +1,9 @@
-import { hashContent, dump, SyncRule } from "../utils/helpers";
+import { isExternalDocumentPath, hashContent, dump, SyncRule } from "../utils/helpers";
 import { configModify } from "../sync/operator_config";
 import type FastSync from "../../main";
+
+const isExternalPath = (path: string) =>
+  typeof isExternalDocumentPath === "function" && isExternalDocumentPath(path);
 
 
 /**
@@ -507,7 +510,9 @@ export class LocalStorageManager {
             const raw = this.read("fns-conflicted-paths");
             if (!raw) return new Set();
             const arr = JSON.parse(raw) as string[];
-            return new Set(arr);
+            const filtered = new Set(arr.filter(p => typeof p === "string" && !isExternalPath(p)));
+            if (filtered.size !== arr.length) this.setConflictedPaths(filtered);
+            return filtered;
         } catch (e) {
             dump("[LocalStorageManager] Failed to load conflicted paths:", e);
             return new Set();
@@ -521,7 +526,7 @@ export class LocalStorageManager {
      */
     setConflictedPaths(paths: Set<string>): void {
         try {
-            this.write("fns-conflicted-paths", JSON.stringify(Array.from(paths)));
+            this.write("fns-conflicted-paths", JSON.stringify(Array.from(paths).filter(p => !isExternalPath(p))));
         } catch (e) {
             dump("[LocalStorageManager] Failed to save conflicted paths:", e);
         }

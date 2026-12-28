@@ -329,6 +329,7 @@ export const stringifyRules = function (rules: SyncRule[]): string {
  * ```
  */
 export const isPathExcluded = function (path: string, plugin: FastSync): boolean {
+  if (isExternalDocumentPath(path)) return true
   const { syncExcludeFolders, syncExcludeExtensions, syncExcludeWhitelist } = plugin.settings
   const normalizedPath = path.replace(/\\/g, "/")
   // Recovery copies must never be uploaded or deleted by remote sync, even with a whitelist.
@@ -391,6 +392,7 @@ export const isPathExcluded = function (path: string, plugin: FastSync): boolean
  * ```
  */
 export const isFolderSyncPathExcluded = function (path: string, plugin: FastSync): boolean {
+  if (isExternalDocumentPath(path)) return true
   const normalizedPath = path.replace(/\\/g, "/")
   const configDir = plugin.app.vault.configDir.replace(/\\/g, "/")
   if (normalizedPath === configDir || normalizedPath.startsWith(configDir + "/")) {
@@ -447,6 +449,7 @@ export const isInWhitelist = function (path: string, plugin: FastSync): boolean 
  * ```
  */
 export const configIsPathExcluded = function (relativePath: string, plugin: FastSync): boolean {
+  if (isExternalDocumentPath(relativePath)) return true
   const normalizedPath = relativePath.replace(/\\/g, "/")
   // Recovery copies must never be uploaded or deleted by remote sync, even with a whitelist.
   // 恢复副本（.trash）绝不能被远端同步上传或删除，即使命中白名单也不例外。
@@ -568,4 +571,27 @@ export const isPathInConfigSyncDirs = function (path: string, plugin: FastSync):
 export const configAddPathExcluded = function (relativePath: string, plugin: FastSync): void {
   // Avoid 65 additional regex checks per config file. / 避免每个配置文件额外执行 65 次正则检查。
   if (!isHashPartition(relativePath, getPluginDir(plugin))) CONFIG_EXCLUDE_SET.add(relativePath)
+}
+
+/**
+ * 判断路径是否为库外外部文档（例如 Obsidian 打开外部文件产生的 `file:C:/...`、`file:///...`、
+ * 绝对路径 `/...`、Windows 盘符路径 `C:/...`、UNC 路径或 `..` 越界路径）。
+ * 外部文档绝不能纳入同步范围或写入哈希缓存。
+ */
+export const isExternalDocumentPath = function (path: string): boolean {
+  if (!path || typeof path !== "string") return true
+  const trimmed = path.trim()
+  if (!trimmed || trimmed.includes("\0")) return true
+  const normalized = trimmed.replace(/\\/g, "/")
+  // `file:...` (Obsidian external document TFile path, e.g. file:C:/Users/.../AGENTS.md or file:///...)
+  if (/^file:/i.test(normalized)) return true
+  // Other URI schemes (obsidian://, http://, content://, smb://, etc.)
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(normalized)) return true
+  // Bare Windows drive path (e.g. C:/Users/... or D:/...)
+  if (/^[a-zA-Z]:/.test(normalized)) return true
+  // Absolute POSIX path or UNC path (/..., //...)
+  if (normalized.startsWith("/")) return true
+  // Traversal segment escaping vault root
+  if (normalized.split("/").some((part) => part === "..")) return true
+  return false
 }

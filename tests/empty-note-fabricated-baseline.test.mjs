@@ -118,6 +118,7 @@ function makeFakePlugin(localStorageMap, files, { read } = {}) {
   class TFile { constructor(p) { this.path = p; this.stat = { size: 0, mtime: 1, ctime: 1 }; } }
   const logs = [];
   const helpersStub = new Proxy({
+    readVaultNoteText: (app, file) => app.vault.read(file),
     isPathExcluded: () => false,
     checkAndNotifyCaseConflict: () => false,
     hashContent: (s) => `h${s.length}`,
