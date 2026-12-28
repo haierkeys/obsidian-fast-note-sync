@@ -45,11 +45,24 @@ function parseRows(raw: unknown, id: number, expected: number): Row[] | undefine
   } catch { return; }
 }
 
+function canonicalApi(api: string | undefined): string {
+  const trimmed = (api ?? "").trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.origin === "null") return trimmed;
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return trimmed;
+  }
+}
+
 function parseIndex(raw: unknown): Index | undefined {
   if (typeof raw !== "string") return;
   try {
-    const index = JSON.parse(raw) as Index;
-    if (Number.isSafeInteger(index.generation) && index.generation > 0 &&
+    const index = JSON.parse(raw) as Index | null;
+    if (index && typeof index === "object" && !Array.isArray(index) &&
+        Number.isSafeInteger(index.generation) && index.generation > 0 &&
         Number.isSafeInteger(index.scope) && Array.isArray(index.ids) && index.ids.length === COUNT &&
         Array.isArray(index.repair) && index.repair.every(id => Number.isInteger(id) && id >= 0 && id < COUNT)) {
       return index;
@@ -104,7 +117,19 @@ export class HashPartitions {
 
   private scope(): number {
     const { api, vault } = this.plugin.settings;
-    return checksum(JSON.stringify([api, vault]));
+    return checksum(JSON.stringify([canonicalApi(api), vault ?? ""]));
+  }
+
+  isCurrentScope(): boolean {
+    return this.scope() === this.boundScope;
+  }
+
+  /** Drop stale remote baselines and rebind to the current (api, vault) scope.
+   * 丢弃旧远端基准并重新绑定到当前的 (api, vault) 作用域。
+   */
+  rebind(): void {
+    this.base.clear();
+    this.reindex();
   }
 
   async restore(): Promise<boolean> {
@@ -121,7 +146,7 @@ export class HashPartitions {
     this.generation = newest?.generation ?? 0;
     // Never fall back to pre-migration snapshots after a damaged manifest.
     // 清单损坏时不能回退到迁移前的旧基准。
-    if (!newest || (marker != null && !saved)) {
+    if (!newest) {
       for (let id = 0; id < COUNT; id++) this.repair.add(id);
       return true;
     }
@@ -143,7 +168,22 @@ export class HashPartitions {
       this.fingerprints[id] = expected;
       if (!local) this.dirty.add(id);
     }
-    if (this.dirty.size) this.persist();
+    if (this.dirty.size) {
+      this.persist();
+    } else if (!saved || saved.generation < newest.generation) {
+      // Heal a corrupt or stale localStorage manifest from the healthy disk backup.
+      // 使用健康的磁盘备份修复损坏或落后的 localStorage 清单。
+      try {
+        this.plugin.app.saveLocalStorage("fns-" + INDEX, JSON.stringify({
+          scope: this.boundScope,
+          generation: this.generation,
+          ids: this.fingerprints,
+          repair: [...this.repair],
+        }));
+      } catch (e) {
+        dump("Local hash storage unavailable", e);
+      }
+    }
     return true;
   }
 
@@ -171,6 +211,90 @@ export class HashPartitions {
     this.persist();
   }
 
+  private async flushMirror(mirror: LocalStateFileMirror): Promise<boolean> {
+    const asyncMirror = mirror as LocalStateFileMirror & { flushAsync?: () => Promise<boolean> };
+    if (typeof asyncMirror.flushAsync === "function") return await asyncMirror.flushAsync();
+    mirror.flush();
+    return true;
+  }
+
+  /**
+   * Persist all dirty shards and the manifest to disk mirrors before touching localStorage.
+   * Writes shard 0 and the manifest last so an aborted disk write never leaves a partial
+   * partition marker behind.
+   * 在写入 localStorage 之前先把所有脏分片和清单落盘到文件镜像。
+   * 最后写入 0 号分片与清单，避免写盘中途失败残留半截分片标记。
+   */
+  async persistDiskBackup(): Promise<{ ok: boolean; shards: Map<number, string>; indexRaw: string }> {
+    const shards = new Map<number, string>();
+    if (!this.dirty.size) return { ok: true, shards, indexRaw: "" };
+    if (this.scope() !== this.boundScope) return { ok: false, shards, indexRaw: "" };
+    const dirtyIds = [...this.dirty];
+    for (const id of dirtyIds) {
+      const rows = Array.from(this.members[id], path => [path, this.local.get(path), this.base.get(path)]);
+      const raw = JSON.stringify(rows);
+      this.fingerprints[id] = rows.length ? checksum(raw) : null;
+      shards.set(id, raw);
+    }
+    const nonZeroIds = dirtyIds.filter(id => id !== 0);
+    for (const id of nonZeroIds) {
+      this.mirror(id).scheduleWrite(shards.get(id)!);
+    }
+    const nonZeroOk = (await Promise.all(nonZeroIds.map(id => this.flushMirror(this.mirror(id))))).every(Boolean);
+    if (!nonZeroOk) return { ok: false, shards, indexRaw: "" };
+    if (shards.has(0)) {
+      this.mirror(0).scheduleWrite(shards.get(0)!);
+      if (!await this.flushMirror(this.mirror(0))) return { ok: false, shards, indexRaw: "" };
+    }
+    const indexRaw = JSON.stringify({
+      scope: this.boundScope,
+      generation: ++this.generation,
+      ids: this.fingerprints,
+      repair: [...this.repair],
+    });
+    this.indexMirror.scheduleWrite(indexRaw);
+    const indexOk = await this.flushMirror(this.indexMirror);
+    return { ok: indexOk, shards, indexRaw };
+  }
+
+  /**
+   * Write a pre-serialized shard + manifest snapshot to localStorage (used after disk backup
+   * and retiring monolithic keys during quota-safe migration).
+   * 将预序列化的分片与清单写入 localStorage（用于配额安全迁移中磁盘备份并释放旧键之后）。
+   */
+  writeLocalSnapshot(shards: Map<number, string>, indexRaw: string): boolean {
+    if (this.scope() !== this.boundScope) return false;
+    let stored = true;
+    for (const [id, raw] of shards) {
+      try {
+        this.plugin.app.saveLocalStorage("fns-hash-v1-" + id, raw);
+      } catch (e) {
+        dump("Local hash storage unavailable", e);
+        stored = false;
+      }
+    }
+    if (indexRaw) {
+      try {
+        this.plugin.app.saveLocalStorage("fns-" + INDEX, indexRaw);
+      } catch (e) {
+        dump("Local hash storage unavailable", e);
+        stored = false;
+      }
+    }
+    this.dirty.clear();
+    return stored;
+  }
+
+  /** Remove all partitioned localStorage keys (rollback helper if both disk and localStorage fail).
+   * 清理 localStorage 中已写入的分片键（磁盘与 localStorage 双双失败时用于回滚）。
+   */
+  clearLocalKeys(): void {
+    for (let id = 0; id < COUNT; id++) {
+      try { this.plugin.app.saveLocalStorage("fns-hash-v1-" + id, null); } catch { /* ignore */ }
+    }
+    try { this.plugin.app.saveLocalStorage("fns-" + INDEX, null); } catch { /* ignore */ }
+  }
+
   persist(): boolean {
     if (!this.dirty.size) return true;
     // Never stamp an old baseline with a new vault identity.
@@ -183,7 +307,7 @@ export class HashPartitions {
       this.fingerprints[id] = rows.length ? checksum(raw) : null;
       if (!this.write("hash-v1-" + id, raw, this.mirror(id))) stored = false;
     }
-    const raw = JSON.stringify({ scope: this.scope(), generation: ++this.generation,
+    const raw = JSON.stringify({ scope: this.boundScope, generation: ++this.generation,
       ids: this.fingerprints, repair: [...this.repair] });
     this.dirty.clear();
     return this.write(INDEX, raw, this.indexMirror) && stored;

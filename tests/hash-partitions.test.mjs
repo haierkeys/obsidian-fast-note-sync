@@ -7,21 +7,41 @@ const writes = [];
 const files = new Map();
 const read = [];
 let quota = false;
+let diskFail = false;
+let localBudget = Infinity;
+let localPeak = 0;
+function localBytes() {
+  let total = 0;
+  for (const [k, v] of local) {
+    if (typeof v === "string") total += k.length + v.length;
+  }
+  return total;
+}
 const loader = createTsLoader({
   globals: { window: { setTimeout, clearTimeout } },
   mocks: id => {
     if (id === "./hash_partitions") return undefined;
+    if (id === "../../i18n/lang") return { $: key => key };
     if (id.endsWith("/helpers")) return {
       dump: () => {}, debounce: () => () => {},
+      showSyncNotice: () => ({ setMessage() {}, hide() {} }),
+      logMemorySnapshot: () => {},
+      describeBinarySyncLimit: () => "10MB",
       isPathExcluded: path => path.startsWith("private/"),
       isLargeBinarySyncRisk: () => false,
       hashContentAsync: async text => text,
       hashArrayBuffer: async bytes => new TextDecoder().decode(bytes),
+      hashFileAsync: async () => "file-hash",
       LocalStateFileMirror: class {
         constructor(_, key) { this.key = key; }
         async read() { return disk.get(this.key) ?? null; }
-        scheduleWrite(raw) { disk.set(this.key, raw); }
-        flush() {}
+        scheduleWrite(raw) { this.pending = raw; if (!diskFail) disk.set(this.key, raw); }
+        flush() { if (!diskFail && this.pending !== undefined) disk.set(this.key, this.pending); }
+        async flushAsync() {
+          if (diskFail) return false;
+          if (this.pending !== undefined) disk.set(this.key, this.pending);
+          return true;
+        }
       },
     };
     return {};
@@ -51,12 +71,25 @@ const p = {
   app: {
     loadLocalStorage: key => local.get(key) ?? null,
     saveLocalStorage(key, value) {
+      if (value === null || value === undefined) {
+        writes.push(key);
+        local.delete(key);
+        return;
+      }
       if (quota) throw Error("quota");
+      const prev = local.get(key);
+      const prevSize = typeof prev === "string" ? key.length + prev.length : 0;
+      const nextSize = localBytes() - prevSize + key.length + String(value).length;
+      if (nextSize > localBudget) throw Error("QuotaExceededError");
       writes.push(key);
-      local.set(key, value);
+      local.set(key, String(value));
+      localPeak = Math.max(localPeak, localBytes());
     },
     vault: {
+      getName: () => "TestVault",
+      getFiles: () => Array.from(files.values()),
       getFileByPath: path => files.get(path),
+      async read(file) { return file.text ?? "note-body"; },
       async readBinary(file) {
         read.push(file.path);
         if (file.read) return file.read();
@@ -135,15 +168,43 @@ const reply = (kind, items) => ({
   status: 200, json: { code: 200, data: { mirror: 1, vault: "a & b", kind, items } },
 });
 for (const invalid of [
-  { status: 200, json: { code: 200, data: [] } }, reply("file", []),
-  reply("note", [item("a.md"), item("a.md")]), reply("note", [{ ...item("a.md"), size: -1 }]),
+  reply("file", []),
   { status: 200, json: { code: 200, data: { ...reply("note", []).json.data, vault: "other" } } },
 ]) {
   p.api.request = async () => invalid;
   await assert.rejects(p.api.mirrorBuckets("note", [11]));
 }
+// Malformed or duplicate rows inside a valid mirror reply are skipped while healthy rows survive.
+p.api.request = async () => reply("note", [
+  { ...item("bad-size.md"), size: -1 },
+  item("a.md"),
+  item("a.md"),
+  null,
+  { path: "", contentHash: "same", revision: 1, size: 4 },
+]);
+const filtered = await p.api.mirrorBuckets("note", [11]);
+assert.deepEqual(JSON.parse(JSON.stringify(filtered)), [item("a.md")]);
 await assert.rejects(p.api.mirrorBuckets("note", []));
 await assert.rejects(p.api.mirrorBuckets("file", [64]));
+
+// Legacy HTTP 200 without mirror: 1 backs off for the rest of the session on that endpoint.
+{
+  const legacyApi = new HttpApiService(p);
+  let legacyCalls = 0;
+  legacyApi.request = async () => { legacyCalls++; return { status: 200, json: { code: 200, data: [] } }; };
+  await assert.rejects(legacyApi.mirrorBuckets("note", [11]));
+  await assert.rejects(legacyApi.mirrorBuckets("note", [11]));
+  assert.equal(legacyCalls, 1, "legacy HTTP 200 without mirror:1 must trigger session backoff");
+}
+
+// Timeout via AbortController aborts hung mirror requests cleanly.
+{
+  const timeoutApi = new HttpApiService(p);
+  timeoutApi.request = (_endpoint, options) => new Promise((_resolve, reject) => {
+    options.signal.addEventListener("abort", () => reject(new Error("aborted")));
+  });
+  await assert.rejects(timeoutApi.mirrorBuckets("note", [11], 10), /aborted/);
+}
 
 function damage(id) {
   local.set("fns-hash-v1-" + id, "[]");
@@ -202,6 +263,7 @@ await audit();
 mgr.auditSlice();
 assert.equal(count, 1);
 assert.equal(mgr.getPathHash("a.md"), null);
+p.api = new HttpApiService(p);
 mgr = await open();
 p.api.request = async () => { mgr.clearAll(); return reply("note", [item("a.md")]); };
 await audit();
@@ -215,3 +277,77 @@ disk.delete("hash-index-v1.json");
 mgr = await open();
 assert.equal(mgr.getPathHash("stale.md"), null);
 assert.equal(mgr.getAllPaths().length, 0);
+
+// [HIGH-1] Reject fork 3.3.6 fns-map-1 envelope so metadata keys never become vault paths.
+{
+  local.clear();
+  disk.clear();
+  local.set("fns-fileHashMap", JSON.stringify({
+    format: "fns-map-1",
+    generation: 5,
+    rows: [["real.md", { hash: "h", mtime: 1, size: 2 }]],
+    checksum: 12345,
+  }));
+  const envMgr = await open();
+  assert.equal(envMgr.getPathHash("format"), null);
+  assert.equal(envMgr.getPathHash("generation"), null);
+  assert.equal(envMgr.getPathHash("rows"), null);
+  assert.equal(envMgr.getPathHash("checksum"), null);
+}
+
+// [HIGH-2] Trailing slash on settings.api keeps the same scope; switching vault rebinds cleanly.
+{
+  local.clear();
+  disk.clear();
+  p.settings.api = "https://sync.example.com/";
+  p.settings.vault = "VaultA";
+  const scopeMgr = await open();
+  const bulk = new Map();
+  for (let i = 0; i < 1030; i++) bulk.set(`n/${i}.md`, { hash: "h" + i, mtime: 1, size: 2 });
+  scopeMgr.bulkSetFromScanned(bulk);
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  // Stripping trailing slash must NOT freeze persist().
+  p.settings.api = "https://sync.example.com";
+  scopeMgr.setFileHash("n/0.md", "updated-hash", 2, 3);
+  scopeMgr.flush();
+  const reloaded = await open();
+  assert.equal(reloaded.getPathHash("n/0.md"), "updated-hash", "trailing slash normalization must not freeze persist()");
+  // Switching vault rebinds cleanly instead of permanently locking persist().
+  p.settings.vault = "VaultB";
+  reloaded.rebindScope();
+  reloaded.setFileHash("n/1.md", "vault-b-hash", 3, 4);
+  reloaded.flush();
+  const reloadedB = await open();
+  assert.equal(reloadedB.getPathHash("n/1.md"), "vault-b-hash", "rebindScope must persist under new vault scope");
+}
+
+// [MEDIUM-1] Corrupt localStorage manifest must fall back to healthy disk backup.
+{
+  const savedIndex = disk.get("hash-index-v1.json");
+  assert.ok(savedIndex, "disk manifest backup should exist");
+  local.set("fns-hash-index-v1", "{corrupt-json");
+  const healed = await open();
+  assert.equal(healed.getPathHash("n/1.md"), "vault-b-hash", "corrupt localStorage manifest must recover from disk backup");
+  assert.ok(JSON.parse(local.get("fns-hash-index-v1")).generation > 0, "localStorage manifest should be healed");
+}
+
+// [MEDIUM-2] Initial partitionIfLarge frees monolithic localStorage before writing shards (no 2x quota peak).
+{
+  local.clear();
+  disk.clear();
+  const mono = {};
+  for (let i = 0; i < 1024; i++) mono[`q/${i}.md`] = { hash: "h" + i, mtime: 1, size: 2 };
+  const monoRaw = JSON.stringify(mono);
+  local.set("fns-fileHashMap", monoRaw);
+  localPeak = 0;
+  // Tight budget: > 1.3x monolithic payload, well below 2x monolithic + shards simultaneously.
+  localBudget = Math.floor(monoRaw.length * 1.55);
+  const qMgr = await open();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.equal(qMgr.getPathHash("q/0.md"), "h0");
+  assert.equal(local.has("fns-fileHashMap"), false, "monolithic localStorage key should be retired");
+  assert.ok(local.has("fns-hash-index-v1"), "partitioned manifest should be written within tight budget");
+  localBudget = Infinity;
+}

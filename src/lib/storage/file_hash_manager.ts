@@ -96,25 +96,88 @@ export class FileHashManager {
   private plugin: FastSync;
   readonly scanIndex = new ScanIndex();
   private partitions?: HashPartitions;
+  private partitioning = false;
+  private mutationSeq = 0;
   private recovering = false;
   private retryAfter = 0;
   private recoveryEpoch = 0;
 
-  private partitionIfLarge(): void {
-    if (this.partitions || Math.max(this.hashMap.size, this.syncHashMap.size) < 1024) return;
-    this.partitions = new HashPartitions(this.plugin, this.hashMap, this.syncHashMap);
-    this.partitions.reindex();
-    if (this.partitions.persist()) {
-      // Retire old snapshots only after the new keys have been saved successfully.
-      // 新分片全部写入成功后才能淘汰旧快照。
-      try {
-        this.plugin.app.saveLocalStorage(this.storageKey, "{}");
-        this.plugin.app.saveLocalStorage(this.syncStorageKey, "{}");
-      } catch (error) { dump("Could not retire old hash snapshots", error); }
-      this.mirror.scheduleWrite("{}");
-      this.syncMirror.scheduleWrite("{}");
+  private ensureScope(): boolean {
+    if (!this.partitions || this.partitions.isCurrentScope()) return false;
+    this.scanIndex.reset();
+    this.syncHashMap.clear();
+    this.recoveryEpoch++;
+    this.retryAfter = 0;
+    this.auditCursor = undefined;
+    this.partitions.rebind();
+    return true;
+  }
+
+  /** Rebind partitioned hash storage to the current (api, vault) scope after a runtime switch.
+   * 运行时切换远端 API 或库后，将分片哈希存储重新绑定到当前作用域。
+   */
+  rebindScope(): void {
+    if (this.ensureScope()) {
+      this.mutationSeq++;
+      this.saveToStorage();
     }
-    this.partitions.flush();
+  }
+
+  private retireMonolithicLocalStorage(): void {
+    try {
+      this.plugin.app.saveLocalStorage(this.storageKey, null);
+      this.plugin.app.saveLocalStorage(this.syncStorageKey, null);
+    } catch (error) { dump("Could not retire old hash snapshots", error); }
+  }
+
+  private retireMonolithicMirrors(): void {
+    this.mirror.scheduleWrite("{}");
+    this.syncMirror.scheduleWrite("{}");
+  }
+
+  private async partitionIfLarge(): Promise<void> {
+    if (this.partitions || this.partitioning || Math.max(this.hashMap.size, this.syncHashMap.size) < 1024) return;
+    this.partitioning = true;
+    const epoch = this.recoveryEpoch;
+    const startSeq = this.mutationSeq;
+    try {
+      const parts = new HashPartitions(this.plugin, this.hashMap, this.syncHashMap);
+      parts.reindex();
+      // Persist the partitioned disk backup first so monolithic localStorage keys can be freed
+      // before writing shards into localStorage (avoids holding 2x payloads during migration).
+      // 先将分片完整落盘到磁盘镜像，再释放 localStorage 中的整表旧键后写入分片，
+      // 避免迁移期间在 localStorage 中同时占用 2 倍配额。
+      const backup = await parts.persistDiskBackup();
+      if (this.partitions || this.recoveryEpoch !== epoch) return;
+      if (backup.ok) {
+        this.retireMonolithicLocalStorage();
+        this.partitions = parts;
+        if (this.mutationSeq !== startSeq) {
+          parts.reindex();
+          parts.persist();
+          parts.flush();
+        } else {
+          parts.writeLocalSnapshot(backup.shards, backup.indexRaw);
+        }
+        this.retireMonolithicMirrors();
+        return;
+      }
+      // Disk backup unavailable: try direct localStorage migration while keeping monolithic
+      // keys intact until every shard and manifest write succeeds.
+      // 磁盘备份不可用时，在保留旧整表键的前提下尝试直接写入 localStorage；失败则回滚分片键。
+      parts.reindex();
+      if (parts.persist()) {
+        this.partitions = parts;
+        this.retireMonolithicLocalStorage();
+        this.retireMonolithicMirrors();
+        parts.flush();
+      } else {
+        parts.clearLocalKeys();
+        dump("FileHashManager: partitioned migration deferred due to storage failure");
+      }
+    } finally {
+      this.partitioning = false;
+    }
   }
 
   /** Rebuild only equal, stable local bytes. Missing remote entries never imply deletion.
@@ -188,7 +251,7 @@ export class FileHashManager {
   auditSlice(): void {
     if (!this.isReady() || !this.plugin.settings.syncEnabled || this.plugin.isSyncing || this.plugin.syncState?.activeSyncContext) return;
     const parts = this.partitions;
-    if (parts?.repair.size && !this.recovering && Date.now() >= this.retryAfter && this.plugin.websocket?.isAuth) {
+    if (parts?.repair.size && parts.isCurrentScope() && !this.recovering && Date.now() >= this.retryAfter && this.plugin.websocket?.isAuth) {
       void this.recoverBuckets(parts);
     }
     this.auditCursor ??= this.hashMap.keys();
@@ -343,7 +406,7 @@ export class FileHashManager {
       this.saveSyncToStorage();
     }
 
-    this.partitionIfLarge();
+    await this.partitionIfLarge();
     this.isInitialized = true;
   }
 
@@ -371,8 +434,18 @@ export class FileHashManager {
    */
   private parseAndLoadSync(data: string): boolean {
     try {
-      const parsed = JSON.parse(data) as Record<string, string>;
-      this.syncHashMap = new Map(Object.entries(parsed));
+      const parsed: unknown = JSON.parse(data);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+      const record = parsed as Record<string, unknown>;
+      // Reject fork 3.3.6 fns-map-1 envelope objects so metadata keys are never loaded as vault paths.
+      // 拒绝 fork 3.3.6 的 fns-map-1 包装对象，避免元数据键被误读为库内文件路径。
+      if (record.format === "fns-map-1") return false;
+      const loaded = new Map<string, string>();
+      for (const [path, value] of Object.entries(record)) {
+        if (!path || typeof value !== "string" || !value) return false;
+        loaded.set(path, value);
+      }
+      this.syncHashMap = loaded;
       return true;
     } catch (error) {
       dump("FileHashManager: failed to parse sync baseline hash data", error);
@@ -512,6 +585,7 @@ export class FileHashManager {
     this.plugin.scannedNoteHashes.delete(file.path);
     this.plugin.scannedFileHashes.delete(file.path);
     if (this.hashMap.delete(file.path)) {
+      this.mutationSeq++;
       this.partitions?.touch(file.path);
       this.scheduleSave();
     }
@@ -550,6 +624,7 @@ export class FileHashManager {
    * @returns Baseline hash or null if absent / 基准哈希值，不存在时返回 null
    */
   getPathHash(path: string): string | null {
+    if (this.partitions && !this.partitions.isCurrentScope()) return null;
     return this.syncHashMap.get(path) || null;
   }
 
@@ -559,6 +634,7 @@ export class FileHashManager {
    * @returns Array of synced file paths / 已同步文件路径数组
    */
   getAllPaths(): string[] {
+    if (this.partitions && !this.partitions.isCurrentScope()) return [];
     return Array.from(this.syncHashMap.keys());
   }
 
@@ -571,6 +647,8 @@ export class FileHashManager {
    * @param size File size in bytes / 文件大小（字节）
    */
   setFileHash(path: string, hash: string, mtime: number = 0, size: number = 0): void {
+    this.ensureScope();
+    this.mutationSeq++;
     if (mtime === 0 && size === 0) this.scanIndex.touch(path);
     this.hashMap.set(path, { hash, mtime, size });
     this.syncHashMap.set(path, hash);
@@ -586,11 +664,13 @@ export class FileHashManager {
    * @param hash Content hash / 内容哈希
    */
   setBaselineHash(path: string, hash: string): void {
+    const rebound = this.ensureScope();
     this.scanIndex.touch(path);
     const cacheDeleted = this.hashMap.delete(path);
     const changed = this.syncHashMap.get(path) !== hash;
     if (changed) this.syncHashMap.set(path, hash);
-    if (changed || cacheDeleted) {
+    if (changed || cacheDeleted || rebound) {
+      this.mutationSeq++;
       this.partitions?.touch(path);
       this.scheduleSave();
     }
@@ -605,6 +685,7 @@ export class FileHashManager {
    * @param getStat Optional callback returning file stat metadata / 可选的文件状态查询回调
    */
   setFileHashes(entries: Iterable<[string, string]>, getStat?: (path: string) => { mtime?: number; size?: number } | null | undefined): void {
+    const rebound = this.ensureScope();
     let changed = false;
     for (const [path, hash] of entries) {
       this.scanIndex.touch(path);
@@ -613,7 +694,10 @@ export class FileHashManager {
       this.partitions?.touch(path);
       changed = true;
     }
-    if (changed) this.saveHashMapToStorage();
+    if (changed || rebound) {
+      this.mutationSeq++;
+      this.saveHashMapToStorage();
+    }
   }
 
   /**
@@ -625,6 +709,7 @@ export class FileHashManager {
   removeCachedHash(path: string): void {
     this.scanIndex.touch(path);
     if (this.hashMap.delete(path)) {
+      this.mutationSeq++;
       this.partitions?.touch(path);
       this.scheduleSave();
     }
@@ -640,6 +725,7 @@ export class FileHashManager {
     const deleted1 = this.hashMap.delete(path);
     const deleted2 = this.syncHashMap.delete(path);
     if (deleted1 || deleted2) {
+      this.mutationSeq++;
       this.partitions?.touch(path);
       this.scheduleSave();
     }
@@ -658,7 +744,10 @@ export class FileHashManager {
       changed = this.syncHashMap.delete(path) || changed;
       this.partitions?.touch(path);
     }
-    if (changed) this.scheduleSave();
+    if (changed) {
+      this.mutationSeq++;
+      this.scheduleSave();
+    }
   }
 
   /**
@@ -716,21 +805,38 @@ export class FileHashManager {
    */
   private parseAndLoad(data: string): boolean {
     try {
-      const parsed = JSON.parse(data) as Record<string, unknown>;
+      const parsed: unknown = JSON.parse(data);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+      const record = parsed as Record<string, unknown>;
+      // Reject fork 3.3.6 fns-map-1 envelope objects so metadata keys are never loaded as vault paths.
+      // 拒绝 fork 3.3.6 的 fns-map-1 包装对象，避免元数据键被误读为库内文件路径。
+      if (record.format === "fns-map-1") return false;
       // Data migration: if value is string, it is old-version data; need to migrate or default.
       // 数据迁移逻辑：如果值是字符串，说明是旧版数据，需要重新构建或设为默认值。
       const migratedMap = new Map<string, HashCache>();
       let needsSave = false;
 
-      for (const [path, value] of Object.entries(parsed)) {
+      for (const [path, value] of Object.entries(record)) {
+        if (!path) return false;
         if (typeof value === "string") {
+          if (!value) return false;
           // Old data: hash only. Set mtime/size to 0 so next sync triggers recalculation and updates to new format.
           // 旧版数据：只有哈希。由于缺失 mtime/size，我们将它们设为 0，
           // 这样下次同步时会重新触发计算并更新为新格式。
           migratedMap.set(path, { hash: value, mtime: 0, size: 0 });
           needsSave = true;
+        } else if (value && typeof value === "object" && !Array.isArray(value)) {
+          const entry = value as Partial<HashCache>;
+          if (
+            typeof entry.hash !== "string" || !entry.hash ||
+            typeof entry.mtime !== "number" || !Number.isFinite(entry.mtime) ||
+            typeof entry.size !== "number" || !Number.isSafeInteger(entry.size) || entry.size < 0
+          ) {
+            return false;
+          }
+          migratedMap.set(path, { hash: entry.hash, mtime: entry.mtime, size: entry.size });
         } else {
-          migratedMap.set(path, value as HashCache);
+          return false;
         }
       }
 
@@ -749,7 +855,10 @@ export class FileHashManager {
    * 仅将本地哈希缓存表 (hashMap) 保存到 localStorage 并镜像写入文件，不触碰同步基准表 (syncHashMap)。
    */
   private saveHashMapToStorage(): void {
-    if (this.isInitialized) this.partitionIfLarge();
+    if (this.isInitialized && !this.partitions && !this.partitioning &&
+        Math.max(this.hashMap.size, this.syncHashMap.size) >= 1024) {
+      void this.partitionIfLarge();
+    }
     if (this.partitions) { this.partitions.persist(); return; }
     let data: string;
     try {
@@ -836,6 +945,8 @@ export class FileHashManager {
     this.scanIndex.reset();
     this.hashMap.clear();
     this.syncHashMap.clear();
+    this.isDirty = false;
+    this.mutationSeq++;
     this.recoveryEpoch++;
     this.retryAfter = 0;
     this.auditCursor = undefined;
@@ -855,6 +966,7 @@ export class FileHashManager {
    */
   bulkSetFromScanned(scanned: Map<string, { hash: string; mtime: number; size: number }>): void {
     if (scanned.size === 0) return;
+    const rebound = this.ensureScope();
     let changed = false;
     for (const [path, cache] of scanned) {
       const existing = this.hashMap.get(path);
@@ -864,7 +976,8 @@ export class FileHashManager {
         changed = true;
       }
     }
-    if (changed) {
+    if (changed || rebound) {
+      this.mutationSeq++;
       // Persist only the local hash cache and its file mirror.
       // 仅触发本地缓存表的 localStorage 和文件镜像保存。
       this.saveHashMapToStorage();
@@ -890,6 +1003,7 @@ export class FileHashManager {
     }
 
     if (deletedCount > 0) {
+      this.mutationSeq++;
       dump(`FileHashManager: cleaned up ${deletedCount} hashes of excluded files`);
       this.scheduleSave();
     }
