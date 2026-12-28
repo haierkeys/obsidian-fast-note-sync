@@ -202,7 +202,18 @@ function makePlugin({ offlineDeleteSyncEnabled = false } = {}) {
   hashFileCalls = 0;
   noteReadCalls = 0;
   const fullFloors = new Map([["note", 0], ["file", 0], ["folder", 0], ["setting", 0]]);
-  const rewindRes = await scanVaultForSync(makePlugin({ offlineDeleteSyncEnabled: false }), {
+  const warm = makePlugin();
+  // A recently surveyed vault may have no dirty paths at all. Such a subset
+  // must never be used as the inventory for a server-requested replay.
+  const begin = incremental => ({
+    subset: incremental ? [] : undefined,
+    retry: new Set(),
+    current: () => true,
+    finish() {},
+  });
+  warm.fileHashManager.scanIndex = { begin: (_, incremental) => begin(incremental) };
+  warm.configHashManager.beginInventory = begin;
+  const rewindRes = await scanVaultForSync(warm, {
     context: "ctx-scan",
     isLoadLastTime: true,
     shouldSyncNotes: true,

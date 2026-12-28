@@ -406,6 +406,12 @@ export const isFolderSyncPathExcluded = function (path: string, plugin: FastSync
  */
 const CONFIG_EXCLUDE_SET = new Set<string>()
 
+// Always local, including before cache initialization and when explicitly whitelisted.
+// 分片和清单始终只保留在本地，即使缓存尚未初始化或命中白名单也是如此。
+function isHashPartition(path: string, pluginDir: string): boolean {
+  return path.startsWith(pluginDir + "/") && /^hash-(?:index-v1|v1-\d+)\.json$/.test(path.slice(pluginDir.length + 1))
+}
+
 /**
  * Checks whether a path explicitly matches the shared whitelist (`syncExcludeWhitelist`).
  * Returns true if the path is explicitly whitelisted and should bypass all exclude rules.
@@ -454,6 +460,7 @@ export const configIsPathExcluded = function (relativePath: string, plugin: Fast
     normalizedPath === `${pluginSelfDir}/configHashMap.json` ||
     normalizedPath === `${pluginSelfDir}/fileHashMap.json` ||
     normalizedPath === `${pluginSelfDir}/syncHashMap.json` ||
+    isHashPartition(normalizedPath, pluginSelfDir) ||
     normalizedPath === `${pluginSelfDir}/folderSnapshot.json` ||
     normalizedPath === `${pluginSelfDir}/conflict-notes` ||
     normalizedPath.startsWith(`${pluginSelfDir}/conflict-notes/`)
@@ -533,9 +540,9 @@ export const isPathInConfigSyncDirs = function (path: string, plugin: FastSync):
 
   // 2. Check localStorage virtual directory prefix.
   // 2. 检查是否为 localStorage 虚拟目录。
-  const storagePrefix = plugin.localStorageManager.syncPathPrefix
+  const storagePrefix = plugin.localStorageManager?.syncPathPrefix
 
-  if (normalizedPath === storagePrefix || normalizedPath.startsWith(storagePrefix)) return true
+  if (storagePrefix && (normalizedPath === storagePrefix || normalizedPath.startsWith(storagePrefix))) return true
 
   // 3. Check user-defined custom config sync directories.
   // 3. 检查是否为用户定义的自定义同步目录。
@@ -557,5 +564,6 @@ export const isPathInConfigSyncDirs = function (path: string, plugin: FastSync):
  * ```
  */
 export const configAddPathExcluded = function (relativePath: string, plugin: FastSync): void {
-  CONFIG_EXCLUDE_SET.add(relativePath)
+  // Avoid 65 additional regex checks per config file. / 避免每个配置文件额外执行 65 次正则检查。
+  if (!isHashPartition(relativePath, getPluginDir(plugin))) CONFIG_EXCLUDE_SET.add(relativePath)
 }

@@ -1,6 +1,6 @@
 import { normalizePath, App } from "obsidian";
 
-import { hashContent, dump, dumpError, configIsPathExcluded, getSafeCtime, isPathInConfigSyncDirs, showSyncNotice, isInWhitelist, hashFileAsync, checkAndNotifyCaseConflict, notifySyncFailureOnce, adapterRemove } from "../utils/helpers";
+import { hashContent, dump, dumpError, configIsPathExcluded, getConfigSyncCustomDirs, getSafeCtime, isPathInConfigSyncDirs, showSyncNotice, isInWhitelist, hashFileAsync, checkAndNotifyCaseConflict, notifySyncFailureOnce, adapterRemove } from "../utils/helpers";
 import { SyncLogManager } from "./sync_log_manager";
 import { ReceiveMessage, ReceiveMtimeMessage, ReceivePathMessage, SyncEndData } from "../utils/types";
 import type FastSync from "../../main";
@@ -14,6 +14,75 @@ import { $ } from "../../i18n/lang";
 export const CONFIG_ROOT_FILES_EXCLUDE = ["workspace.json", "workspace-mobile.json"]
 export const CONFIG_PLUGIN_EXTS_TO_WATCH = [".json", ".js", ".css"]
 export const CONFIG_THEME_EXTS_TO_WATCH = [".css", ".json"]
+
+/**
+ * Check whether a vault-relative raw event path falls within watched config sync rules
+ * (mirrors configAllPaths and ConfigManager.handleRawEvent).
+ * 判断库内相对路径是否属于受监控的配置同步规则（与 configAllPaths 及 ConfigManager.handleRawEvent 保持一致）。
+ * @param path Vault-relative path / 库内相对路径
+ * @param plugin Plugin instance / 插件实例
+ * @returns True if the path is watchable under config sync rules / 属于受监控配置路径时返回 true
+ */
+export const isWatchableConfigPath = function (path: string, plugin: FastSync): boolean {
+    if (!path) return false
+    const normalizedPath = normalizePath(path).replace(/\\/g, "/")
+    if (normalizedPath.includes("/.git") || normalizedPath.includes("/.DS_Store")) return false
+    if (!isPathInConfigSyncDirs(normalizedPath, plugin)) return false
+
+    const configDir = normalizePath(plugin.app.vault.configDir).replace(/\\/g, "/")
+    // Paths outside the core config dir (custom sync dirs or virtual paths) pass through unless excluded.
+    // 核心配置目录以外的路径（自定义同步目录或虚拟路径）全量放行（除非被排除）。
+    if (!normalizedPath.startsWith(configDir + "/")) {
+        return true
+    }
+
+    // Custom config sync subdirectories placed inside the core config dir are scanned recursively by configAllPaths.
+    // 位于核心配置目录内部的自定义配置同步子目录会由 configAllPaths 递归扫描，同样全量放行。
+    if (typeof getConfigSyncCustomDirs === "function") {
+        const customDirs = getConfigSyncCustomDirs(plugin)
+        if (customDirs.some((dir) => {
+            const normalizedDir = normalizePath(dir).replace(/\\/g, "/")
+            return normalizedDir !== "" && !normalizedDir.endsWith(configDir) &&
+                (normalizedPath === normalizedDir || normalizedPath.startsWith(normalizedDir + "/"))
+        })) {
+            return true
+        }
+    }
+
+    // Whitelist has highest priority: bypass all type/structure filtering if matched.
+    // 白名单最高优先级：命中则直接放行，不受任何文件类型/目录结构限制。
+    if (isInWhitelist(normalizedPath, plugin)) {
+        return true
+    }
+
+    const relativePathInConfig = normalizedPath.slice(configDir.length + 1)
+    const parts = relativePathInConfig.split("/")
+    const topDir = parts[0]
+    const lastSegment = parts[parts.length - 1] || ""
+    const fileName = lastSegment.includes(".") ? lastSegment : ""
+
+    if (parts.length === 1) {
+        // Root config: only sync JSON files not in the hard exclude list.
+        // 根配置：仅同步 JSON，且不在硬编码排除名单内。
+        return fileName.endsWith(".json") && !CONFIG_ROOT_FILES_EXCLUDE.includes(fileName)
+    }
+    if (topDir === "plugins" || topDir === "themes") {
+        if (parts.length === 2) {
+            // Plugin/theme directory change (name without dot, e.g. deleting a plugin directory).
+            // 插件/主题目录变动（不含点号的目录名，如删除整个插件目录）。
+            return parts[1] !== "" && !parts[1].includes(".")
+        }
+        if (parts.length === 3 && parts[1] !== "" && fileName !== "") {
+            const exts = topDir === "plugins" ? CONFIG_PLUGIN_EXTS_TO_WATCH : CONFIG_THEME_EXTS_TO_WATCH
+            return exts.some(ext => fileName.endsWith(ext))
+        }
+        return false
+    }
+    if (topDir === "snippets") {
+        return parts.length === 2 && fileName.endsWith(".css")
+    }
+    return false
+}
 
 
 /**
@@ -822,7 +891,7 @@ export const receiveConfigDeleteAck = function (data: { lastTime?: number; path?
  * @param plugin Plugin instance / 插件实例
  * @returns List of config file paths / 配置文件路径列表
  */
-export const configAllPaths = async function (configDirs: string[], plugin: FastSync): Promise<string[]> {
+export const configAllPaths = async function (configDirs: string[], plugin: FastSync, incomplete?: () => void): Promise<string[]> {
     const paths: string[] = []
     const adapter = plugin.app.vault.adapter
     const isExcluded = (p: string) => configIsPathExcluded(p, plugin)
@@ -845,6 +914,7 @@ export const configAllPaths = async function (configDirs: string[], plugin: Fast
                 await scanDirRecursive(folder)
             }
         } catch (e) {
+            incomplete?.()
             dump(`Error scanning directory ${dirPath}:`, e)
         }
     }
@@ -923,6 +993,7 @@ export const configAllPaths = async function (configDirs: string[], plugin: Fast
                 await scanDirRecursive(configDir)
             }
         } catch (e) {
+            incomplete?.()
             dump(`Error processing config dir ${configDir}:`, e)
         }
     }
