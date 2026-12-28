@@ -1638,6 +1638,8 @@ export default class FastSync extends Plugin {
    * @param setItem Optional identifier of the setting item that triggered reload / 可选的触发重载的设置项标识
    */
   reloadServices(forceRegister: boolean = true, setItem: string = "") {
+    this.eventManager?.watchCustomConfigDirs()
+
     if (setItem === "api" || !this.runApi) {
       this.runApi = this.settings.api;
       this.runWsApi = this.settings.api ? this.settings.api.replace(/^http/, "ws") : "";
