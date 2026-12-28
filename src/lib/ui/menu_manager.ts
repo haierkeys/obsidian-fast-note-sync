@@ -1,17 +1,18 @@
 import { Menu, MenuItem, setIcon, Platform, WorkspaceLeaf, normalizePath, Notice, type ItemView } from 'obsidian';
 
 import { startupSync, startupFullSync, resetSettingSyncTime, rebuildAllHashes, clearAllHashes, cancelSync } from '../sync/operator';
+import { isExternalDocumentPath, readConflictSide, readVaultNoteText, showSyncNotice } from '../utils/helpers';
 import { AppWithInternal, MenuItemWithDom, MenuWithHide, MenuItemWithInternal } from "../utils/types";
 import { NoteHistoryModal } from '../../views/note-history/history-modal';
 import { RecycleBinModal } from '../../views/recycle-bin-modal';
-import { isExternalDocumentPath, readConflictSide, readVaultNoteText, showSyncNotice } from '../utils/helpers';
 import { readConflictBackups } from '../sync/conflict_manager';
+import { SyncLogManager } from '../sync/sync_log_manager';
+import { StatusBarManager } from './status_bar_manager';
 import { ShareModal } from '../../views/share-modal';
 import { AboutModal } from '../../views/about-modal';
 import { $ } from "../../i18n/lang";
 import FastSync from "../../main";
-import { StatusBarManager } from './status_bar_manager';
-import { SyncLogManager } from '../sync/sync_log_manager';
+
 
 const isExternalPath = (path: string) =>
   typeof isExternalDocumentPath === "function" && isExternalDocumentPath(path);
@@ -404,7 +405,7 @@ export class MenuManager {
       }
 
       const itemView = view as unknown as Partial<ItemView>;
-      let btn: HTMLElement;
+      let btn: HTMLElement | null = null;
       if (typeof itemView.addAction === 'function') {
         // Use official ItemView.addAction() so Obsidian 1.16+ native mobile chrome (_navActions)
         // registers the button and syncs icon changes when recreating on status toggle.
@@ -414,7 +415,7 @@ export class MenuManager {
         btn = itemView.addAction(
           iconId,
           $("ui.menu.ribbon_title"),
-          (e: MouseEvent) => this.showRibbonMenu(e)
+          (e: MouseEvent) => this.showRibbonMenu(e, btn ?? undefined)
         );
         btn.addClass('fns-status-action', 'fns-ribbon-container');
       } else {
@@ -430,7 +431,8 @@ export class MenuManager {
         }
         btn.empty();
         setIcon(btn, iconId);
-        btn.onclick = (e: MouseEvent) => this.showRibbonMenu(e);
+        const fallbackBtn = btn;
+        btn.onclick = (e: MouseEvent) => this.showRibbonMenu(e, fallbackBtn);
       }
 
       btn.setAttribute('data-fns-icon', iconId);
@@ -597,8 +599,9 @@ export class MenuManager {
    * Builds and displays the main plugin context menu from the ribbon or header icon.
    * 构建并弹出 Ribbon 或顶栏图标对应的插件主菜单。
    * @param event Triggering mouse event, if available / 触发菜单的鼠标事件（可选）
+   * @param anchorEl Anchor button element used when the event lacks coordinates (e.g. mobile native chrome synthetic click) / 触发事件缺少坐标时的锚点按钮（例如移动端原生顶栏转发的合成点击）
    */
-  showRibbonMenu(event?: MouseEvent) {
+  showRibbonMenu(event?: MouseEvent, anchorEl?: HTMLElement) {
     if (this.activeMenu) {
       this.activeMenu.hide();
       this.activeMenu = null;
@@ -894,11 +897,34 @@ export class MenuManager {
       });
     }
 
-    if (event) {
+    // Native mobile chrome (_navActions) forwards taps as synthetic MouseEvents with (0, 0) coordinates;
+    // fall back to the .view-actions top-right rect (matching the native "More options" menu position)
+    // or the anchor button's rect so the menu does not jump to (0, 0).
+    // 移动端原生顶栏（_navActions）会将点击转发为坐标为 (0, 0) 的合成 MouseEvent；
+    // 此时参考 .view-actions 右上角坐标（与原生“更多选项”菜单弹出位置一致）或锚点按钮坐标，避免菜单偏移到 (0, 0)。
+    const hasEventCoords = Boolean(event && (event.clientX !== 0 || event.clientY !== 0));
+    const anchor = anchorEl ?? this.ribbonIcon;
+
+    if (hasEventCoords && event) {
       menu.showAtMouseEvent(event);
-    } else if (this.ribbonIcon) {
-      const rect = this.ribbonIcon.getBoundingClientRect();
-      menu.showAtPosition({ x: rect.left, y: rect.bottom });
+    } else if (anchor) {
+      menu.setParentElement(anchor);
+      const viewActionsEl = anchor.closest?.<HTMLElement>('.view-actions');
+      const viewActionsRect = viewActionsEl?.getBoundingClientRect();
+      const hasViewActionsRect = Boolean(viewActionsRect && (viewActionsRect.width > 0 || viewActionsRect.height > 0));
+      const rect = hasViewActionsRect && viewActionsRect ? viewActionsRect : anchor.getBoundingClientRect();
+      if (rect.width > 0 || rect.height > 0) {
+        const winWidth = anchor.ownerDocument?.defaultView?.innerWidth ?? 0;
+        const preferLeft = hasViewActionsRect || (winWidth > 0 && rect.left + rect.width / 2 > winWidth / 2);
+        menu.showAtPosition(
+          preferLeft
+            ? { x: rect.right, y: hasViewActionsRect ? rect.top : rect.bottom, overlap: true, left: true }
+            : { x: rect.left, y: rect.bottom },
+          anchor.ownerDocument
+        );
+      } else {
+        menu.showAtPosition({ x: 0, y: 0 });
+      }
     } else {
       menu.showAtPosition({ x: 0, y: 0 });
     }

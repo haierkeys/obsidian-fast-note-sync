@@ -2,7 +2,9 @@
 // 移动端顶栏同步菜单图标注入回归测试（兼容 Obsidian 1.16+ iOS 原生顶栏）。
 import assert from "node:assert/strict";
 import { test } from "node:test";
+
 import { loadTsModule } from "./helpers/load_ts.mjs";
+
 
 const noop = () => {};
 
@@ -165,6 +167,10 @@ function loadMenuManager({ isMobile = true, isMacOS = false, activeDoc } = {}) {
   class FakeMenu {
     constructor() {
       this.items = [];
+      this.parentEl = null;
+      this.shownAtMouseEvent = null;
+      this.shownAtPosition = null;
+      this.shownDoc = null;
       createdMenus.push(this);
     }
     addItem(cb) {
@@ -176,8 +182,17 @@ function loadMenuManager({ isMobile = true, isMacOS = false, activeDoc } = {}) {
     addSeparator() {
       return this;
     }
-    showAtMouseEvent() {}
-    showAtPosition() {}
+    setParentElement(el) {
+      this.parentEl = el;
+      return this;
+    }
+    showAtMouseEvent(evt) {
+      this.shownAtMouseEvent = evt;
+    }
+    showAtPosition(pos, doc) {
+      this.shownAtPosition = pos;
+      this.shownDoc = doc;
+    }
     hide() {}
   }
 
@@ -528,4 +543,48 @@ test("isUsingNativeMenu follows Obsidian platform defaults when nativeMenus conf
   const mobileClassic = loadMenuManager({ isMobile: true });
   const mmMobileClassic = new mobileClassic.MenuManager(createRibbonMenuPlugin({ nativeChrome: false }));
   assert.equal(mmMobileClassic.isUsingNativeMenu(), false);
+});
+
+test("showRibbonMenu anchors to .view-actions top-right on (0, 0) synthetic native-chrome click", () => {
+  const mobile = loadMenuManager({ isMobile: true });
+  const plugin = createRibbonMenuPlugin({ nativeChrome: true });
+  const mm = new mobile.MenuManager(plugin);
+
+  const ownerDoc = { defaultView: { innerWidth: 430 } };
+  const viewActions = createFakeEl("div", "view-actions mod-raised");
+  viewActions.getBoundingClientRect = () => ({ left: 281, top: 59, right: 418, bottom: 103, width: 137, height: 44 });
+  const anchorBtn = createFakeEl("button", "clickable-icon view-action fns-status-action");
+  anchorBtn.ownerDocument = ownerDoc;
+  anchorBtn.closest = (sel) => (sel === ".view-actions" ? viewActions : null);
+  anchorBtn.getBoundingClientRect = () => ({ left: 282, top: 59, right: 326, bottom: 102, width: 44, height: 43 });
+
+  // Synthetic (0, 0) click forwarded by Obsidian 1.16 _navActions
+  // Obsidian 1.16 _navActions 转发的 (0, 0) 合成点击
+  mm.showRibbonMenu({ clientX: 0, clientY: 0 }, anchorBtn);
+  const nativeMenu = mobile.createdMenus[0];
+  assert.equal(nativeMenu.shownAtMouseEvent, null);
+  assert.equal(nativeMenu.parentEl, anchorBtn);
+  assert.deepEqual({ ...nativeMenu.shownAtPosition }, { x: 418, y: 59, overlap: true, left: true });
+  assert.equal(nativeMenu.shownDoc, ownerDoc);
+
+  // Close active menu, then test real mouse/touch click with valid coordinates
+  // 关闭当前菜单，再测试带真实坐标的点击
+  nativeMenu.hide();
+  const realEvt = { clientX: 300, clientY: 80 };
+  mm.showRibbonMenu(realEvt, anchorBtn);
+  const realMenu = mobile.createdMenus[1];
+  assert.equal(realMenu.shownAtMouseEvent, realEvt);
+  assert.equal(realMenu.shownAtPosition, null);
+
+  // Close active menu, then test left-side ribbon icon fallback without event
+  // 关闭当前菜单，再测试左侧 ribbonIcon 无事件回退
+  realMenu.hide();
+  const desktopDoc = { defaultView: { innerWidth: 1200 } };
+  mm.ribbonIcon = createFakeEl("div", "fns-ribbon-container");
+  mm.ribbonIcon.ownerDocument = desktopDoc;
+  mm.ribbonIcon.getBoundingClientRect = () => ({ left: 10, top: 40, right: 40, bottom: 80, width: 30, height: 40 });
+  mm.showRibbonMenu();
+  const ribbonMenu = mobile.createdMenus[2];
+  assert.equal(ribbonMenu.parentEl, mm.ribbonIcon);
+  assert.deepEqual({ ...ribbonMenu.shownAtPosition }, { x: 10, y: 80 });
 });
