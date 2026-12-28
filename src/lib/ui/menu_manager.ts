@@ -1,4 +1,4 @@
-import { Menu, MenuItem, setIcon, Platform, WorkspaceLeaf, normalizePath, Notice } from 'obsidian';
+import { Menu, MenuItem, setIcon, Platform, WorkspaceLeaf, normalizePath, Notice, type ItemView } from 'obsidian';
 
 import { startupSync, startupFullSync, resetSettingSyncTime, rebuildAllHashes, clearAllHashes, cancelSync } from '../sync/operator';
 import { AppWithInternal, MenuItemWithDom, MenuWithHide, MenuItemWithInternal } from "../utils/types";
@@ -147,6 +147,9 @@ export class MenuManager {
     this.plugin.registerEvent(this.plugin.app.workspace.on("layout-change", () => {
       this.updateShareIconColor();
       void this.refreshUpgradeBadge();
+      if (Platform.isMobile && this.plugin.settings.mobileStatusDotPosition === 'menu-bar') {
+        this.updateMobileHeaderIcon(this.mobileHeaderIconStatus);
+      }
     }));
     this.plugin.registerEvent(
       this.plugin.app.workspace.on("active-leaf-change", () => {
@@ -185,6 +188,12 @@ export class MenuManager {
     });
 
     this.refreshConcurrencyIndicator();
+
+    // Ensure menu-bar status icon is injected once workspace layout is ready
+    // 工作区布局就绪后补齐一次 menu-bar 状态图标注入
+    if (Platform.isMobile && this.plugin.settings.mobileStatusDotPosition === 'menu-bar') {
+      this.updateMobileHeaderIcon(this.mobileHeaderIconStatus);
+    }
 
     this.plugin.addCommand({
       id: "start-full-sync",
@@ -377,26 +386,57 @@ export class MenuManager {
    */
   updateMobileHeaderIcon(status: boolean) {
     this.mobileHeaderIconStatus = status;
+    const iconId = status ? 'wifi' : 'wifi-off';
+
     this.plugin.app.workspace.iterateRootLeaves((leaf: WorkspaceLeaf) => {
+      const view = leaf.view;
+      if (!view?.containerEl) return;
+
       // containerEl is usually .workspace-leaf-content, query .view-actions downward
       // containerEl 通常是 .workspace-leaf-content，直接向下查询 .view-actions
-      const viewActions = (leaf.view.containerEl.querySelector('.view-actions')
-        ?? leaf.view.containerEl.closest?.('.workspace-leaf-content')?.querySelector('.view-actions')) as HTMLElement | null;
+      const viewActions = (view.containerEl.querySelector('.view-actions')
+        ?? view.containerEl.closest?.('.workspace-leaf-content')?.querySelector('.view-actions')) as HTMLElement | null;
       if (!viewActions) return;
 
-      let btn = viewActions.querySelector('.fns-status-action');
-      if (!btn) {
-        btn = viewActions.createEl('button', {
+      const existingBtns = Array.from(viewActions.querySelectorAll<HTMLElement>('.fns-status-action'));
+      if (existingBtns.length === 1 && existingBtns[0].getAttribute('data-fns-icon') === iconId) {
+        return;
+      }
+
+      const itemView = view as unknown as Partial<ItemView>;
+      let btn: HTMLElement;
+      if (typeof itemView.addAction === 'function') {
+        // Use official ItemView.addAction() so Obsidian 1.16+ native mobile chrome (_navActions)
+        // registers the button and syncs icon changes when recreating on status toggle.
+        // 通过官方 ItemView.addAction() 创建/替换按钮，确保 Obsidian 1.16+ 原生移动端顶栏
+        // （_navActions）能注册按钮并在状态切换时同步更新图标。
+        existingBtns.forEach(el => el.remove());
+        btn = itemView.addAction(
+          iconId,
+          $("ui.menu.ribbon_title"),
+          (e: MouseEvent) => this.showRibbonMenu(e)
+        );
+        btn.addClass('fns-status-action', 'fns-ribbon-container');
+      } else {
+        // Fallback for non-ItemView leaves that still expose .view-actions
+        // 非 ItemView 视图的降级兜底：直接向 .view-actions 注入按钮
+        existingBtns.slice(1).forEach(el => el.remove());
+        btn = existingBtns[0] ?? viewActions.createEl('button', {
           cls: 'clickable-icon view-action fns-status-action fns-ribbon-container',
           attr: { 'aria-label': $("ui.menu.ribbon_title") }
         });
-        viewActions.prepend(btn);
+        if (existingBtns.length === 0) {
+          viewActions.prepend(btn);
+        }
+        btn.empty();
+        setIcon(btn, iconId);
+        btn.onclick = (e: MouseEvent) => this.showRibbonMenu(e);
       }
 
-      btn.empty();
-      setIcon(btn as HTMLElement, status ? 'wifi' : 'wifi-off');
-      btn.createDiv("fns-ribbon-badge");
-      (btn as HTMLElement).onclick = (e: MouseEvent) => this.showRibbonMenu(e);
+      btn.setAttribute('data-fns-icon', iconId);
+      if (!btn.querySelector('.fns-ribbon-badge')) {
+        btn.createDiv("fns-ribbon-badge");
+      }
     });
     this.refreshUpgradeBadge();
   }
@@ -406,6 +446,10 @@ export class MenuManager {
    * 清理所有注入到 view-actions 中的 FNS 状态图标。
    */
   cleanupMobileHeaderIcons() {
+    this.plugin.app.workspace.iterateRootLeaves((leaf: WorkspaceLeaf) => {
+      const root = leaf.view?.containerEl?.closest?.('.workspace-leaf-content') ?? leaf.view?.containerEl;
+      root?.querySelectorAll('.fns-status-action').forEach(el => el.remove());
+    });
     activeDocument.querySelectorAll('.fns-status-action').forEach(el => el.remove());
   }
 
