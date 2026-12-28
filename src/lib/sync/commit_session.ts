@@ -98,6 +98,10 @@ export class CommitSession {
     });
   }
 
+  async settingHead(path: string) {
+    return (await this.heads("Setting", [path])).get(path)!;
+  }
+
   private async heads(kind: Kind, paths: string[], context?: string) {
     const result = new Map<string, Head>();
     for (let i = 0; i < paths.length; i += 200) {

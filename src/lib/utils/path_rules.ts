@@ -462,6 +462,8 @@ export const configIsPathExcluded = function (relativePath: string, plugin: Fast
     normalizedPath === `${pluginSelfDir}/syncHashMap.json` ||
     isHashPartition(normalizedPath, pluginSelfDir) ||
     normalizedPath === `${pluginSelfDir}/folderSnapshot.json` ||
+    normalizedPath === `${pluginSelfDir}/conflict-configs` ||
+    normalizedPath.startsWith(`${pluginSelfDir}/conflict-configs/`) ||
     normalizedPath === `${pluginSelfDir}/conflict-notes` ||
     normalizedPath.startsWith(`${pluginSelfDir}/conflict-notes/`)
   ) {

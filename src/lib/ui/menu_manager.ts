@@ -708,7 +708,7 @@ export class MenuManager {
 
     // Conflicted notes menu item
     // 冲突笔记选项
-    const conflictedCount = this.plugin.syncState.conflictedPaths.size;
+    const conflictedCount = (this.plugin.syncState.conflictedPaths.size) + (this.plugin.configConflicts?.paths().length ?? 0);
     if (this.plugin.websocket.isAuth && conflictedCount > 0) {
       menu.addSeparator();
       menu.addItem((item: MenuItem) => {
@@ -859,6 +859,11 @@ export class MenuManager {
    */
   async openConflictResolverForPath(path: string) {
     const normalizedPath = normalizePath(path);
+    if (this.plugin.configConflicts?.has(normalizedPath)) {
+      try { await this.plugin.configConflicts.open(normalizedPath); }
+      catch { new Notice($("ui.conflict.open_failed", { path: normalizedPath })); }
+      return;
+    }
     if (!this.plugin.syncState.conflictedPaths.has(normalizedPath)) {
       new Notice($("ui.conflict.resolved_notice") || "冲突已解决");
       return;

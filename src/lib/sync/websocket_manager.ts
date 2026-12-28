@@ -61,9 +61,13 @@ export class WebSocketManager {
   private commits?: CommitSession;
   public useResourceCommit() { return this.commits?.capabilities.resource === true; }
   public useNoteCommit() { return this.commits?.capabilities.note === true; }
-  public isConfigConflict(_path: string): boolean { return false; }
+  public settingHead(path: string) { return this.commits?.settingHead(path); }
+  public isConfigConflict(path: string): boolean { return this.plugin.configConflicts?.has(path) ?? false; }
   public async prepareCommits(notes: NoteSyncData, files: FileSyncData, configs: ConfigSyncData, folders: FolderSyncData) {
     try {
+      if (this.useResourceCommit() && this.plugin.settings.configSyncEnabled) {
+        await this.plugin.configConflicts?.initialize();
+      }
       await this.commits?.prepare(notes, files, configs, folders);
     } catch (error) {
       const frame = failure("", error);
@@ -531,7 +535,10 @@ export class WebSocketManager {
         const intent = injectedData as { vault: string; path: string; context?: string };
         return this.commits.send(action, intent, after, (ack, frame) => {
           if (frame.status === false || frame.code >= 300 || frame.code <= 0) {
-            if (action === "SettingModify" && !("clientOpId" in intent)) takeSentConfigUpload(this.plugin, intent.path);
+            if (action === "SettingModify") {
+              if (!("clientOpId" in intent)) takeSentConfigUpload(this.plugin, intent.path);
+              else if (typeof intent.clientOpId === "string") this.plugin.configConflicts?.rejectReceipt(intent.path, intent.clientOpId);
+            }
             if (action === "FileRename") {
               const index = this.plugin.pendingFileRenames.findIndex(entry => entry.newPath === intent.path);
               if (index >= 0) this.plugin.pendingFileRenames.splice(index, 1);

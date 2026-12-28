@@ -81,11 +81,11 @@ export class ConflictListModal extends Modal {
 const ConflictListView = ({ plugin, modal }: { plugin: FastSync, modal: ConflictListModal }) => {
     // Poll conflictedPaths to refresh when conflicts are resolved or added
     // 动态同步 conflictedPaths 列表，检测到发生解决或新增时刷新
-    const [conflicts, setConflicts] = React.useState<string[]>(Array.from(plugin.syncState.conflictedPaths));
+    const [conflicts, setConflicts] = React.useState<string[]>([...plugin.syncState.conflictedPaths, ...(plugin.configConflicts?.paths() ?? [])]);
 
     React.useEffect(() => {
         const timer = window.setInterval(() => {
-            const current = Array.from(plugin.syncState.conflictedPaths);
+            const current = [...plugin.syncState.conflictedPaths, ...(plugin.configConflicts?.paths() ?? [])];
             setConflicts(previous => {
                 if (current.length === previous.length && current.every((path, index) => path === previous[index])) {
                     return previous;
@@ -143,7 +143,7 @@ const ConflictListView = ({ plugin, modal }: { plugin: FastSync, modal: Conflict
                                 <div className="fns-ws-clients-item-top">
                                     <div className="fns-ws-clients-item-main">
                                         <div className="fns-ws-clients-item-icon-wrapper">
-                                            <LucideIcon icon="file-warning" size={16} style={{ color: 'var(--text-warning)' }} />
+                                            <LucideIcon icon={plugin.configConflicts?.has(path) ? "settings" : "file-warning"} size={16} style={{ color: 'var(--text-warning)' }} />
                                         </div>
                                         <div className="fns-ws-clients-item-identity">
                                             <div className="fns-ws-clients-item-name-row" style={{ fontWeight: 'bold' }}>
@@ -155,18 +155,18 @@ const ConflictListView = ({ plugin, modal }: { plugin: FastSync, modal: Conflict
                                         </div>
                                     </div>
                                     <div className="fns-conflict-item-actions">
-                                        <button
+                                        {!plugin.configConflicts?.has(path) && <button
                                             className="fns-conflict-remove-btn"
                                             aria-label={$("ui.conflict.remove_from_list")}
                                             title={$("ui.conflict.remove_from_list")}
                                             onClick={(e) => {
                                                 e.stopPropagation();
                                                 plugin.menuManager.removeConflictedPath(path);
-                                                setConflicts(Array.from(plugin.syncState.conflictedPaths));
+                                                setConflicts([...plugin.syncState.conflictedPaths, ...(plugin.configConflicts?.paths() ?? [])]);
                                             }}
                                         >
                                             <LucideIcon icon="x" size={14} />
-                                        </button>
+                                        </button>}
                                         <button
                                             className="fns-ws-clients-item-type-tag"
                                             onClick={(e) => {
