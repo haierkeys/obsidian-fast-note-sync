@@ -5,6 +5,7 @@
 export { nativeFetch, vaultDelete, adapterRemove, dump, dumpError, setLogEnabled, logLevel } from "../helpers_obsidian_bypass";
 
 export {
+  isExternalDocumentPath,
   getPluginDir,
   getFileName,
   getDirName,
@@ -166,3 +167,4 @@ export const isPathOrSubPathMatch = function (path: string, target: string, case
 
   return p1 === p2 || p1.startsWith(p2 + "/")
 }
+export { readVaultNoteText, UnreadableNonEmptyFileError, readConflictSide } from "./note_reader";

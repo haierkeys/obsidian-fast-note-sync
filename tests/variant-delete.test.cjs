@@ -79,9 +79,17 @@ const mod = {
       if (id.includes("http_api_service")) {
         return {
           HttpApiService: class {
-            async getFileInfo(filePath, signal) {
+            // Like the server: info also returns deleted files, unflagged; the list only holds live records
+            // 与服务端一致：info 对已删除的文件也返回记录且不带标志，列表只含未删除的记录
+            async getFileInfo(filePath) {
+              const { isRecycle: _deleted, ...record } = (await fileInfo(filePath)) ?? {};
+              return record;
+            }
+            async getFileList(_page, _pageSize, isRecycle, filePath, signal) {
               infoCalls.push({ path: filePath, signal, lockedDuringCall: isLocked });
-              return fileInfo(filePath, signal);
+              const record = await fileInfo(filePath, signal);
+              const similar = { path: filePath + ".bak" };
+              return { list: record && Boolean(record.isRecycle) === isRecycle ? [similar, record] : [similar] };
             }
           },
         };
@@ -192,7 +200,7 @@ function fixture(options = {}) {
   assert.equal(infoCalls.length, 1, "looked up once");
   assert.equal(infoCalls[0].path, nfc, "looked up the canonical path");
   assert.equal(infoCalls[0].lockedDuringCall, false, "lookup must run outside the path lock");
-  assert.ok(infoCalls[0].signal instanceof AbortSignal, "passed AbortSignal to getFileInfo");
+  assert.ok(infoCalls[0].signal instanceof AbortSignal, "passed AbortSignal to the lookup");
   assert.ok(logs.some((l) => l[1] === "FileDeleteVariantSkipped"), "logged the skip");
   assert.equal(f.metadata.get("lastFileSyncTime"), 250, "advanced lastFileSyncTime on skip");
   assert.deepEqual(f.completedCalls, [{ type: "file", pageIndex: 3 }], "accounted completion once");
