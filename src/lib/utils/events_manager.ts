@@ -3,8 +3,9 @@ import { TAbstractFile, Platform, TFile, TFolder, Menu, MenuItem, normalizePath 
 import { noteModify, noteDelete, noteRename, noteDeleteByPath } from "../sync/operator_note";
 import { fileModify, fileDelete, fileRename, fileDeleteByPath } from "../sync/operator_file";
 import { folderModify, folderDelete, folderRename } from "../sync/operator_folder";
+import { getConfigSyncCustomDirs } from "./path_rules";
 import { NoteHistoryModal } from "../../views/note-history/history-modal";
-import { dump, getConfigSyncCustomDirs, isPathInConfigSyncDirs } from "./helpers";
+import { dump, isPathInConfigSyncDirs } from "./helpers";
 import { ShareModal } from "../../views/share-modal";
 import type FastSync from "../../main";
 import { $ } from "../../i18n/lang";
