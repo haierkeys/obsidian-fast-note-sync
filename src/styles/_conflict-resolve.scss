@@ -513,11 +513,13 @@
   .conflict-side-badge.is-unreadable,
   .conflict-unreadable-banner {
     color: var(--text-error);
-    background: var(--background-modifier-error);
+    background: color-mix(in srgb, var(--color-red, #ef4444) 12%, var(--background-primary));
+    border: 1px solid color-mix(in srgb, var(--color-red, #ef4444) 35%, transparent);
   }
 
   .conflict-unreadable-banner {
     padding: var(--size-4-2);
+    border-radius: var(--radius-s);
     overflow-wrap: anywhere;
   }
 }

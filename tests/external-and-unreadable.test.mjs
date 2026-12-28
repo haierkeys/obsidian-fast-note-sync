@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
+import { loadTsModule } from "./helpers/load_ts.mjs";
 
 const noop = () => {};
 
@@ -322,4 +323,332 @@ test("conflict loading distinguishes an unavailable side and a real empty file",
   }
   app.vault.readBinary = async () => new Uint8Array([32, 32]).buffer;
   await assert.rejects(realHelpers.readVaultNoteText(app, new FakeTFile("A.md", 0)));
+});
+
+test("receiveNoteUpload cleans up ignoredFiles and completes paginated sync on unreadable or failed reads", async () => {
+  const logs = [];
+  const notices = [];
+  const helpersStub = {
+    ...realHelpers,
+    isPathExcluded: () => false,
+    hashContent: (s) => `h${s.length}`,
+    hashContentAsync: async (s) => `h${s.length}`,
+    getSafeCtime: (stat) => stat?.ctime ?? 0,
+    checkAndNotifyCaseConflict: () => false,
+    notifySyncFailureOnce: (_plugin, p, msg) => notices.push([p, msg]),
+    getPluginDir: () => ".obsidian/plugins/fast-note-sync",
+  };
+  const noteOps = loadTsModule("src/lib/sync/operator_note.ts", {
+    globals: { window: { setTimeout: (fn) => { fn(); return 1; }, clearTimeout() {} } },
+    mocks: (id) => {
+      if (id === "obsidian") return { TFile: FakeTFile, TAbstractFile: class {}, normalizePath };
+      if (id.includes("utils/helpers")) return helpersStub;
+      if (id.includes("remote_path_guard")) return { blockAliasedRemoteMutation: () => false };
+      if (id.includes("sync_log_manager")) {
+        return { SyncLogManager: { getInstance: () => ({ addLog: (...a) => logs.push(a) }) } };
+      }
+      return undefined;
+    },
+  });
+
+  for (const scenario of [
+    { name: "silent empty on non-empty file", size: 256, read: async () => "" },
+    { name: "generic read failure on zero-byte file", size: 0, read: async () => { throw new Error("EIO"); } },
+  ]) {
+    logs.length = 0;
+    notices.length = 0;
+    const file = new FakeTFile("Notes/Locked.md", scenario.size, 2000);
+    const ignored = new Set();
+    const sent = [];
+    const completed = [];
+    const plugin = {
+      settings: { syncEnabled: true, readonlySyncEnabled: false, vault: "v" },
+      app: {
+        vault: {
+          getFileByPath: (p) => (p === file.path ? file : null),
+          read: scenario.read,
+          adapter: { stat: async () => ({ size: scenario.size, mtime: 2000, ctime: 2000 }) },
+        },
+      },
+      lockManager: { withLock: async (_k, fn) => fn() },
+      websocket: { SendMessage: async (...args) => sent.push(args) },
+      syncState: {
+        conflictedPaths: new Set(),
+        newConflictedPathsThisRound: new Set(),
+        pendingNotePushPageIndex: new Map(),
+      },
+      fileHashManager: {
+        getPathHash: () => "base-hash",
+        getValidHash: () => null,
+      },
+      lastSyncMtime: new Map(),
+      pendingNoteModifies: new Map(),
+      pendingNoteDeleteAcks: new Set(),
+      localStorageManager: { savePending: noop },
+      concurrencyLimiter: { waitForSlot: async () => true, releaseSlot: noop },
+      isIgnoredFile: (p) => ignored.has(p),
+      addIgnoredFile: (p) => ignored.add(p),
+      removeIgnoredFile: (p) => ignored.delete(p),
+      noteSyncTasks: { failed: 0 },
+      recordSyncCompleted: (...a) => completed.push(a),
+    };
+
+    await noteOps.receiveNoteUpload({ path: file.path, pageIndex: 4 }, plugin);
+
+    assert.equal(sent.length, 0, `${scenario.name}: must not upload unreadable/failed file`);
+    assert.equal(ignored.size, 0, `${scenario.name}: must clean up ignoredFiles`);
+    assert.equal(plugin.syncState.pendingNotePushPageIndex.size, 0, `${scenario.name}: must clear pendingNotePushPageIndex`);
+    assert.deepEqual(completed, [["note", 4]], `${scenario.name}: must record paginated completion`);
+    assert.equal(plugin.noteSyncTasks.failed, 1, `${scenario.name}: must increment failed task counter`);
+    assert.equal(plugin.pendingNoteModifies.size, 0, `${scenario.name}: must not record pending modify`);
+    assert.equal(logs.some((l) => l[0] === "send" && l[1] === "NoteModify" && l[3] === "error" && l[4] === file.path), true, `${scenario.name}: must log error`);
+    assert.equal(notices.length, 1, `${scenario.name}: must notify failure once`);
+  }
+});
+
+test("noteModify and noteRename catch UnreadableNonEmptyFileError cleanly without unhandled rejection", async () => {
+  const logs = [];
+  const notices = [];
+  const helpersStub = {
+    ...realHelpers,
+    isPathExcluded: () => false,
+    hashContent: (s) => `h${s.length}`,
+    hashContentAsync: async (s) => `h${s.length}`,
+    getSafeCtime: (stat) => stat?.ctime ?? 0,
+    checkAndNotifyCaseConflict: () => false,
+    notifySyncFailureOnce: (_plugin, p, msg) => notices.push([p, msg]),
+    getPluginDir: () => ".obsidian/plugins/fast-note-sync",
+  };
+  const noteOps = loadTsModule("src/lib/sync/operator_note.ts", {
+    globals: { window: { setTimeout: (fn) => { fn(); return 1; }, clearTimeout() {} } },
+    mocks: (id) => {
+      if (id === "obsidian") return { TFile: FakeTFile, TAbstractFile: class {}, normalizePath };
+      if (id.includes("utils/helpers")) return helpersStub;
+      if (id.includes("remote_path_guard")) return { blockAliasedRemoteMutation: () => false };
+      if (id.includes("sync_log_manager")) {
+        return { SyncLogManager: { getInstance: () => ({ addLog: (...a) => logs.push(a) }) } };
+      }
+      return undefined;
+    },
+  });
+
+  const file = new FakeTFile("Notes/Unreadable.md", 128, 3000);
+  const ignored = new Set();
+  const sent = [];
+  const plugin = {
+    settings: { syncEnabled: true, readonlySyncEnabled: false, vault: "v" },
+    app: {
+      vault: {
+        getFileByPath: (p) => (p === file.path ? file : null),
+        read: async () => "",
+        adapter: { stat: async () => ({ size: 128, mtime: 3000, ctime: 3000 }) },
+      },
+    },
+    lockManager: { withLock: async (_k, fn) => fn() },
+    websocket: { SendMessage: async (...args) => sent.push(args) },
+    syncState: {
+      conflictedPaths: new Set(),
+      newConflictedPathsThisRound: new Set(),
+      pendingNotePushPageIndex: new Map(),
+    },
+    fileHashManager: {
+      getPathHash: () => null,
+      getValidHash: () => null,
+    },
+    lastSyncMtime: new Map(),
+    lastSyncPathRenamed: new Set(),
+    pendingNoteModifies: new Map(),
+    pendingNoteRenames: new Map(),
+    pendingNoteDeleteAcks: new Set(),
+    localStorageManager: { savePending: noop },
+    concurrencyLimiter: { waitForSlot: async () => true, releaseSlot: noop },
+    isIgnoredFile: (p) => ignored.has(p),
+    addIgnoredFile: (p) => ignored.add(p),
+    removeIgnoredFile: (p) => ignored.delete(p),
+  };
+
+  await noteOps.noteModify(file, plugin, true);
+  assert.equal(sent.length, 0, "noteModify: must not send NoteModify for unreadable file");
+  assert.equal(ignored.size, 0, "noteModify: must clean up ignoredFiles");
+  assert.equal(plugin.pendingNoteModifies.size, 0, "noteModify: must not add pendingNoteModifies");
+  assert.equal(logs.some((l) => l[1] === "NoteModify" && l[3] === "error" && l[4] === file.path), true);
+  assert.equal(notices.length, 1);
+
+  await noteOps.noteRename(file, "Notes/Old.md", plugin, true);
+  assert.equal(sent.length, 0, "noteRename: must not send NoteRename for unreadable file");
+  assert.equal(ignored.size, 0, "noteRename: must clean up ignoredFiles");
+  assert.equal(plugin.pendingNoteRenames.size, 0, "noteRename: must not add pendingNoteRenames");
+  assert.equal(logs.some((l) => l[1] === "NoteRename" && l[3] === "error" && l[4] === file.path), true);
+  assert.equal(notices.length, 2);
+});
+
+test("MenuManager status-bar History and Share handlers block external document paths", () => {
+  const openedHistory = [];
+  const openedShare = [];
+  const notices = [];
+  const makeEl = () => {
+    const listeners = new Map();
+    const classes = new Set();
+    const svgClasses = new Set();
+    const svg = { toggleClass: (cls, active) => (active ? svgClasses.add(cls) : svgClasses.delete(cls)), classes: svgClasses };
+    return {
+      listeners,
+      classes,
+      svg,
+      addClass: (c) => classes.add(c),
+      removeClass: (c) => classes.delete(c),
+      setAttribute: noop,
+      removeAttribute: noop,
+      querySelector: (sel) => (sel === "svg" ? svg : null),
+      addEventListener: (event, cb) => listeners.set(event, cb),
+      click: () => listeners.get("click")?.(),
+    };
+  };
+
+  const menuMod = loadTsModule("src/lib/ui/menu_manager.ts", {
+    mocks: (id) => {
+      if (id === "obsidian") {
+        return {
+          Menu: class {},
+          MenuItem: class {},
+          setIcon: noop,
+          Platform: { isMobile: false },
+          WorkspaceLeaf: class {},
+          normalizePath,
+          Notice: class { constructor(msg) { notices.push(msg); } },
+        };
+      }
+      if (id.includes("sync/operator")) return {};
+      if (id.includes("history-modal")) {
+        return {
+          NoteHistoryModal: class {
+            constructor(_app, _plugin, path) { this.path = path; }
+            open() { openedHistory.push(this.path); }
+          },
+        };
+      }
+      if (id.includes("share-modal")) {
+        return {
+          ShareModal: class {
+            constructor(_app, _plugin, path) { this.path = path; }
+            open() { openedShare.push(this.path); }
+          },
+        };
+      }
+      if (id.includes("recycle-bin-modal") || id.includes("about-modal") || id.includes("status_bar_manager") || id.includes("sync_log_manager") || id.includes("conflict_manager")) {
+        return {};
+      }
+      if (id.includes("i18n/lang")) return { $: (k) => k };
+      if (id.includes("utils/helpers")) {
+        return {
+          ...realHelpers,
+          showSyncNotice: (msg) => notices.push(msg),
+        };
+      }
+      return undefined;
+    },
+  });
+
+  let activeFile = new FakeTFile("file:C:/Users/example/AGENTS.md", 10);
+  const plugin = {
+    settings: { concurrencyControlEnabled: false, showConcurrencyIndicator: false, maxConcurrentUploads: 3 },
+    manifest: { id: "fast-note-sync" },
+    addStatusBarItem: () => makeEl(),
+    registerEvent: noop,
+    addCommand: noop,
+    shareIndicatorManager: { hasPath: () => true },
+    app: {
+      workspace: {
+        getActiveFile: () => activeFile,
+        on: () => ({}),
+      },
+    },
+  };
+
+  const mm = new menuMod.MenuManager(plugin);
+  mm.init();
+
+  mm.historyStatusBarItem.click();
+  mm.shareStatusBarItem.click();
+  mm.updateShareIconColor();
+
+  assert.deepEqual(openedHistory, [], "external document must not open NoteHistoryModal");
+  assert.deepEqual(openedShare, [], "external document must not open ShareModal");
+  assert.deepEqual(notices, ["ui.history.md_only", "ui.history.md_only"]);
+  assert.equal(mm.shareStatusBarItem.svg.classes.has("fns-success-text"), false, "external document must not highlight share icon");
+
+  activeFile = new FakeTFile("Notes/Inside.md", 10);
+  mm.historyStatusBarItem.click();
+  mm.shareStatusBarItem.click();
+  mm.updateShareIconColor();
+
+  assert.deepEqual(openedHistory, ["Notes/Inside.md"]);
+  assert.deepEqual(openedShare, ["Notes/Inside.md"]);
+  assert.equal(mm.shareStatusBarItem.svg.classes.has("fns-success-text"), true);
+});
+
+test("pruneStaleConflictBackups safely drops external conflictedPaths and still prunes stale backups", async () => {
+  const conflictMod = loadTsModule("src/lib/sync/conflict_manager.ts", {
+    mocks: (id) => {
+      if (id === "obsidian") return { normalizePath };
+      if (id.includes("utils/helpers")) {
+        return {
+          ...realHelpers,
+          getPluginDir: () => ".obsidian/plugins/fast-note-sync",
+          hashContent: (s) => `h${s.length}`,
+        };
+      }
+      return undefined;
+    },
+  });
+
+  const external = "file:C:/Users/example/AGENTS.md";
+  const keepPath = "Notes/Keep.md";
+  const keepPaths = conflictMod.getConflictBackupPaths({ manifest: { id: "fast-note-sync" } }, keepPath);
+  const staleBackup = `${keepPaths.conflictDir}/Notes_Old_h12.remote.md`;
+  const removed = [];
+  const persisted = [];
+  let badgeUpdates = 0;
+
+  const plugin = {
+    manifest: { id: "fast-note-sync" },
+    app: {
+      vault: {
+        adapter: {
+          exists: async () => true,
+          list: async () => ({ files: [keepPaths.baseBackupPath, keepPaths.remoteBackupPath, staleBackup], folders: [] }),
+          remove: async (f) => removed.push(f),
+        },
+      },
+    },
+    syncState: {
+      conflictedPaths: new Set([external, keepPath]),
+      newConflictedPathsThisRound: new Set([external, keepPath]),
+    },
+    localStorageManager: {
+      setConflictedPaths: (paths) => persisted.push(Array.from(paths)),
+    },
+    statusBarManager: {
+      updateConflictBadge: () => { badgeUpdates++; },
+    },
+  };
+
+  await conflictMod.pruneStaleConflictBackups(plugin);
+
+  assert.deepEqual(Array.from(plugin.syncState.conflictedPaths), [keepPath], "external path pruned from conflictedPaths");
+  assert.deepEqual(Array.from(plugin.syncState.newConflictedPathsThisRound), [keepPath], "external path pruned from newConflictedPathsThisRound");
+  assert.deepEqual(persisted, [[keepPath]], "cleaned conflictedPaths persisted");
+  assert.equal(badgeUpdates, 1, "conflict badge refreshed");
+  assert.deepEqual(removed, [staleBackup], "stale vault backup removed while active vault backups preserved");
+
+  // clearConflictBackupsForPath must also safely no-op on external paths
+  let adapterTouched = false;
+  await conflictMod.clearConflictBackupsForPath(
+    {
+      manifest: { id: "fast-note-sync" },
+      app: { vault: { adapter: { exists: async () => { adapterTouched = true; return false; } } } },
+    },
+    external,
+  );
+  assert.equal(adapterTouched, false, "clearConflictBackupsForPath must skip external paths without vault adapter access");
 });

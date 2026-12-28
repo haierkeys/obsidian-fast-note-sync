@@ -13,12 +13,19 @@ import {
 import { TFile, TAbstractFile, normalizePath } from "obsidian";
 
 import { ReceiveMessage, ReceiveMtimeMessage, ReceivePathMessage, SyncEndData } from "../utils/types";
-import { readVaultNoteText, hashContent, hashContentAsync, dump, dumpError, isPathExcluded, getSafeCtime, checkAndNotifyCaseConflict, notifySyncFailureOnce } from "../utils/helpers";
+import { readVaultNoteText, UnreadableNonEmptyFileError, hashContent, hashContentAsync, dump, dumpError, isPathExcluded, getSafeCtime, checkAndNotifyCaseConflict, notifySyncFailureOnce } from "../utils/helpers";
 import { SyncLogManager } from "./sync_log_manager";
 import type FastSync from "../../main";
 
 const readNote = (plugin: FastSync, file: TFile) =>
   typeof readVaultNoteText === "function" ? readVaultNoteText(plugin.app, file) : plugin.app.vault.read(file);
+
+const isUnreadableNonEmptyFileError = (error: unknown): error is UnreadableNonEmptyFileError =>
+  (typeof UnreadableNonEmptyFileError === "function"
+    && typeof UnreadableNonEmptyFileError.prototype === "object"
+    && UnreadableNonEmptyFileError.prototype !== null
+    && error instanceof UnreadableNonEmptyFileError)
+  || (typeof error === "object" && error !== null && (error as { name?: unknown }).name === "UnreadableNonEmptyFileError");
 
 export {
   probeEmptyNoteInsteadOfUpload,
@@ -249,6 +256,15 @@ export const noteModify = async function (file: TAbstractFile, plugin: FastSync,
       recordNoteUploadSnapshot(plugin, file.path, { hash: contentHash, mtime: sentMtime, size: sentSize })
       void plugin.websocket.SendMessage("NoteModify", data)
       dump(`Note modify send`, data.path, data.contentHash, data.mtime, data.pathHash)
+    } catch (e) {
+      if (isUnreadableNonEmptyFileError(e)) {
+        const message = e instanceof Error ? e.message : String(e)
+        dumpError(`[FastSync] Skip noteModify for unreadable non-empty file: ${file.path}`, e)
+        SyncLogManager.getInstance().addLog('send', 'NoteModify', message, 'error', file.path)
+        if (typeof notifySyncFailureOnce === "function") notifySyncFailureOnce(plugin, file.path, message)
+        return
+      }
+      throw e
     } finally {
       plugin.removeIgnoredFile(file.path)
     }
@@ -418,6 +434,15 @@ export const noteRename = async function (file: TAbstractFile, oldfile: string, 
       if (!await plugin.concurrencyLimiter.waitForSlot(file.path, true)) return
       void plugin.websocket.SendMessage("NoteRename", data)
       dump(`Note rename send`, data.path, data.pathHash)
+    } catch (e) {
+      if (isUnreadableNonEmptyFileError(e)) {
+        const message = e instanceof Error ? e.message : String(e)
+        dumpError(`[FastSync] Skip noteRename for unreadable non-empty file: ${file.path}`, e)
+        SyncLogManager.getInstance().addLog('send', 'NoteRename', message, 'error', file.path)
+        if (typeof notifySyncFailureOnce === "function") notifySyncFailureOnce(plugin, file.path, message)
+        return
+      }
+      throw e
     } finally {
       plugin.removeIgnoredFile(file.path)
     }
@@ -634,65 +659,97 @@ export const receiveNoteUpload = async function (data: ReceivePathMessage, plugi
   }
 
   plugin.addIgnoredFile(file.path)
+  let slotAcquired = false
+  let handedOffToSend = false
 
-  const baseHash = plugin.fileHashManager.getPathHash(file.path)
-  // Try to get from cache
-  // 尝试从缓存获取
-  let contentHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
-  const content = await readNote(plugin, file);
-  if (contentHash === null) contentHash = await hashContentAsync(content);
+  try {
+    const baseHash = plugin.fileHashManager.getPathHash(file.path)
+    // Try to get from cache
+    // 尝试从缓存获取
+    let contentHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
+    const content = await readNote(plugin, file);
+    if (contentHash === null) contentHash = await hashContentAsync(content);
 
-  // #205: empty + never synced + not conflicted -> do not answer the NeedPush upload, probe the
-  // server first; the page item is counted complete right away, and the probe verdict
-  // (Modify/Delete) arrives as a non-paginated item, never blocking the page flow
-  // #205：空白 + 从未同步 + 非冲突 → 不响应 NeedPush 上传，先探测服务端是否已有该笔记；
-  // 该页条目立即记为完成，探测结论（Modify/Delete）作为非分页项到达，不阻塞翻页
-  if (probeEmptyNoteInsteadOfUpload(plugin, file.path, content, baseHash)) {
-    plugin.removeIgnoredFile(file.path);
-    // The probe verdict carries no pageIndex and no NoteModifyAck will follow; drop the page
-    // mapping just recorded so the later keep-branch re-upload's Ack cannot double-count this page
-    // 探测结论不带 pageIndex，也不会回 NoteModifyAck；清掉刚登记的页归属，避免之后保留
-    // 重传的 Ack 把同一页重复归账
+    // #205: empty + never synced + not conflicted -> do not answer the NeedPush upload, probe the
+    // server first; the page item is counted complete right away, and the probe verdict
+    // (Modify/Delete) arrives as a non-paginated item, never blocking the page flow
+    // #205：空白 + 从未同步 + 非冲突 → 不响应 NeedPush 上传，先探测服务端是否已有该笔记；
+    // 该页条目立即记为完成，探测结论（Modify/Delete）作为非分页项到达，不阻塞翻页
+    if (probeEmptyNoteInsteadOfUpload(plugin, file.path, content, baseHash)) {
+      // The probe verdict carries no pageIndex and no NoteModifyAck will follow; drop the page
+      // mapping just recorded so the later keep-branch re-upload's Ack cannot double-count this page
+      // 探测结论不带 pageIndex，也不会回 NoteModifyAck；清掉刚登记的页归属，避免之后保留
+      // 重传的 Ack 把同一页重复归账
+      plugin.syncState.pendingNotePushPageIndex.delete(file.path);
+      plugin.recordSyncCompleted('note', data.pageIndex);
+      return
+    }
+
+    if (content.length === 0) {
+      dump(`Empty note upload: ${data.path}`);
+    }
+
+    // 发送快照取自构造 sendData 所用的同一份 file.stat，避免与已读到的 content 不一致
+    // Capture the sent stat from the same read as content, before any await on the limiter
+    const sentMtime = file.stat.mtime
+    const sentSize = file.stat.size
+    const sendData = {
+      vault: plugin.settings.vault,
+      ctime: getSafeCtime(file.stat),
+      mtime: sentMtime,
+      path: file.path,
+      pathHash: hashContent(file.path),
+      content: content,
+      contentHash: contentHash,
+      // Always pass baseHash info; set baseHashMissing if unavailable
+      // 始终传递 baseHash 信息，如果不可用则标记 baseHashMissing
+      ...(baseHash !== null ? { baseHash } : { baseHashMissing: true }),
+    }
+    // Store hash in pending map; hashManager is written only after NoteModifyAck arrives.
+    // Overwrites any stale pending entry left by a previously interrupted noteModify.
+    // 将 hash 写入 pending map，等待 NoteModifyAck 确认后再写 hashManager
+    // 若此路径已有旧 pending（来自中断的 noteModify），覆盖为最新 hash
+    plugin.pendingNoteModifies.set(file.path, contentHash)
+    plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
+    if (!await plugin.concurrencyLimiter.waitForSlot(file.path)) {
+      plugin.syncState.pendingNotePushPageIndex.delete(file.path)
+      return
+    }
+    slotAcquired = true
+    recordNoteUploadSnapshot(plugin, file.path, { hash: contentHash, mtime: sentMtime, size: sentSize })
+    let removedByCallback = false
+    const clearIgnored = () => {
+      if (removedByCallback) return
+      removedByCallback = true
+      plugin.removeIgnoredFile(file.path)
+    }
+    const sendPromise = Promise.resolve(
+      plugin.websocket.SendMessage("NoteModify", sendData, undefined, clearIgnored, (data as ReceivePathMessage & { context?: string }).context)
+    )
+    handedOffToSend = true
+    void sendPromise.then(clearIgnored, (err) => {
+      clearIgnored()
+      dumpError(`[FastSync] Failed to send NoteModify: ${file.path}`, err)
+    })
+    dump(`Note modify send`, sendData.path, sendData.contentHash, sendData.mtime, sendData.pathHash)
+  } catch (e) {
+    dumpError(`[FastSync] Failed to receiveNoteUpload: ${file.path}`, e);
+    const message = e instanceof Error ? e.message : String(e);
+    SyncLogManager.getInstance().addLog('send', 'NoteModify', message, 'error', data.path);
+    if (typeof notifySyncFailureOnce === "function") notifySyncFailureOnce(plugin, data.path, message);
+    if (plugin.noteSyncTasks) {
+      plugin.noteSyncTasks.failed++;
+    }
+    if (slotAcquired) {
+      plugin.concurrencyLimiter.releaseSlot?.(file.path);
+    }
     plugin.syncState.pendingNotePushPageIndex.delete(file.path);
     plugin.recordSyncCompleted('note', data.pageIndex);
-    return
+  } finally {
+    if (!handedOffToSend) {
+      plugin.removeIgnoredFile(file.path);
+    }
   }
-
-  if (content.length === 0) {
-    dump(`Empty note upload: ${data.path}`);
-  }
-
-  // 发送快照取自构造 sendData 所用的同一份 file.stat，避免与已读到的 content 不一致
-  // Capture the sent stat from the same read as content, before any await on the limiter
-  const sentMtime = file.stat.mtime
-  const sentSize = file.stat.size
-  const sendData = {
-    vault: plugin.settings.vault,
-    ctime: getSafeCtime(file.stat),
-    mtime: sentMtime,
-    path: file.path,
-    pathHash: hashContent(file.path),
-    content: content,
-    contentHash: contentHash,
-    // Always pass baseHash info; set baseHashMissing if unavailable
-    // 始终传递 baseHash 信息，如果不可用则标记 baseHashMissing
-    ...(baseHash !== null ? { baseHash } : { baseHashMissing: true }),
-  }
-  // Store hash in pending map; hashManager is written only after NoteModifyAck arrives.
-  // Overwrites any stale pending entry left by a previously interrupted noteModify.
-  // 将 hash 写入 pending map，等待 NoteModifyAck 确认后再写 hashManager
-  // 若此路径已有旧 pending（来自中断的 noteModify），覆盖为最新 hash
-  plugin.pendingNoteModifies.set(file.path, contentHash)
-  plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
-  if (!await plugin.concurrencyLimiter.waitForSlot(file.path)) {
-    plugin.removeIgnoredFile(file.path)
-    return
-  }
-  recordNoteUploadSnapshot(plugin, file.path, { hash: contentHash, mtime: sentMtime, size: sentSize })
-  void plugin.websocket.SendMessage("NoteModify", sendData, undefined, () => {
-    plugin.removeIgnoredFile(file.path)
-  }, (data as ReceivePathMessage & { context?: string }).context)
-  dump(`Note modify send`, sendData.path, sendData.contentHash, sendData.mtime, sendData.pathHash)
 }
 
 /**

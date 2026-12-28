@@ -120,7 +120,7 @@ export class MenuManager {
     this.historyStatusBarItem.setAttribute("title", $("ui.history.title"));
     this.historyStatusBarItem.addEventListener("click", () => {
       const activeFile = this.plugin.app.workspace.getActiveFile();
-      if (activeFile && activeFile.extension === "md") {
+      if (activeFile && activeFile.extension === "md" && !isExternalPath(activeFile.path)) {
         new NoteHistoryModal(this.plugin.app, this.plugin, activeFile.path).open();
       } else {
         showSyncNotice($("ui.history.md_only"));
@@ -135,7 +135,7 @@ export class MenuManager {
     this.shareStatusBarItem.setAttribute("title", $("ui.share.title"));
     this.shareStatusBarItem.addEventListener("click", () => {
       const activeFile = this.plugin.app.workspace.getActiveFile();
-      if (activeFile && activeFile.extension === "md") {
+      if (activeFile && activeFile.extension === "md" && !isExternalPath(activeFile.path)) {
         new ShareModal(this.plugin.app, this.plugin, activeFile.path).open();
       } else {
         showSyncNotice($("ui.history.md_only"));
@@ -833,6 +833,7 @@ export class MenuManager {
     if (!this.shareStatusBarItem) return;
     const activeFile = this.plugin.app.workspace.getActiveFile();
     const isShared = activeFile
+      && !isExternalPath(activeFile.path)
       && this.plugin.shareIndicatorManager?.hasPath(activeFile.path);
 
     const svg = this.shareStatusBarItem.querySelector("svg");

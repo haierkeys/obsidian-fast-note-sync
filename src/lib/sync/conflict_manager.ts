@@ -131,6 +131,7 @@ export async function readConflictBackups(
  * @param notePath Vault-relative note path / 库内相对笔记路径
  */
 export async function clearConflictBackupsForPath(plugin: FastSync, notePath: string): Promise<void> {
+  if (isExternalPath(notePath)) return;
   const paths = getConflictBackupPaths(plugin, notePath);
   const adapter = plugin.app.vault.adapter;
   const deletePromises: Promise<void>[] = [];
@@ -164,10 +165,28 @@ export async function pruneStaleConflictBackups(plugin: FastSync): Promise<void>
   const adapter = plugin.app.vault.adapter;
   const conflictDir = getConflictDir(plugin);
   try {
+    // Drop any external document paths that may have leaked into conflictedPaths before computing backup paths.
+    // 在计算备份路径前，先清理可能残留在 conflictedPaths 中的外部文档路径。
+    const externalPaths: string[] = [];
+    for (const p of plugin.syncState.conflictedPaths) {
+      if (isExternalPath(p)) {
+        externalPaths.push(p);
+      }
+    }
+    if (externalPaths.length > 0) {
+      for (const p of externalPaths) {
+        plugin.syncState.conflictedPaths.delete(p);
+        plugin.syncState.newConflictedPathsThisRound?.delete(p);
+      }
+      plugin.localStorageManager?.setConflictedPaths(plugin.syncState.conflictedPaths);
+      plugin.statusBarManager?.updateConflictBadge();
+    }
+
     if (!(await adapter.exists(conflictDir))) return;
     const files = await adapter.list(conflictDir);
     const keep = new Set<string>();
     for (const p of plugin.syncState.conflictedPaths) {
+      if (isExternalPath(p)) continue;
       const paths = getConflictBackupPaths(plugin, p);
       keep.add(paths.baseBackupPath);
       keep.add(paths.remoteBackupPath);
