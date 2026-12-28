@@ -114,8 +114,11 @@
 }
 
 /* Status Bar & Ribbon */
-.fns-status-bar-check { display: flex; }
-.fns-status-bar-check.fns-hidden { display: none; }
+.fns-status-bar-check,
+.fns-status-bar-alert { display: flex; }
+
+.fns-status-bar-check.fns-hidden,
+.fns-status-bar-alert.fns-hidden { display: none; }
 .fns-status-bar-progress { display: flex; }
 .fns-status-bar-item { display: flex; align-items: center; }
 

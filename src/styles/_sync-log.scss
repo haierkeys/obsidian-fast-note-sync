@@ -545,7 +545,9 @@
       z-index: 2;
     }
     .fns-timeline-marker svg { width: 14px; height: 14px; }
-    &.fns-sync-log-status-error, &.is-cancelled-card { --event-color: var(--text-error); }
+    &.fns-sync-log-status-error { --event-color: var(--text-error); }
+    &.fns-sync-log-status-warning { --event-color: var(--text-warning); }
+    &.is-cancelled-card { --event-color: var(--text-warning); }
   }
 
 .fns-sync-log-item {
@@ -561,14 +563,22 @@
 
     .fns-sync-log-item-header {
       display: flex;
-      align-items: center;
+
+      // 与信息首行对齐，长信息换行时时间不会被居中到两行之间
+      // Align to the first line of the info so the time stays level when it wraps
+      align-items: flex-start;
       gap: 8px;
       font-size: 12px;
+      line-height: 1.35;
       width: 100%;
+
+      .fns-sync-log-time {
+        line-height: 1.35;
+      }
 
       .fns-sync-log-action {
         display: flex;
-        align-items: center;
+        align-items: flex-start;
         gap: 5px;
         font-weight: bold;
         flex: 1;
@@ -580,6 +590,7 @@
         align-items: center;
         justify-content: center;
         flex: none;
+        height: 1.35em;
         color: var(--log-type-color, var(--event-color));
       }
 
@@ -589,10 +600,11 @@
       }
 
       .fns-sync-log-action-text {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        // 完整展示信息，不省略号截断 / Show the full info without ellipsis truncation
         min-width: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        line-height: 1.35;
       }
 
       .fns-sync-log-type-tag {
@@ -637,6 +649,10 @@
 
           &.status-error {
             color: var(--text-error);
+          }
+
+          &.status-warning {
+            color: var(--text-warning);
           }
 
           &.status-pending {
@@ -777,6 +793,10 @@
       background-color: rgb(var(--color-red-rgb), 0.1);
     }
 
+    &.fns-sync-log-status-warning {
+      background-color: color-mix(in srgb, var(--text-warning) 8%, transparent);
+    }
+
     // Direction is shown in the tag.
     &.fns-sync-log-type-send {
       .fns-sync-log-type-tag {
@@ -822,11 +842,18 @@
       padding: 4px 8px;
     }
 
-    &.is-failed-card,
-    &.is-cancelled-card {
+    &.is-failed-card {
       .fns-summary-header {
         .fns-summary-title {
           color: var(--text-error);
+        }
+      }
+    }
+
+    &.is-cancelled-card {
+      .fns-summary-header {
+        .fns-summary-title {
+          color: var(--text-warning);
         }
       }
     }
@@ -874,6 +901,16 @@
           background-color: var(--background-modifier-border);
           color: var(--text-muted);
           font-weight: 500;
+
+          &.is-failed {
+            color: var(--text-error);
+            background-color: color-mix(in srgb, var(--text-error) 14%, transparent);
+          }
+
+          &.is-warning {
+            color: var(--text-warning);
+            background-color: color-mix(in srgb, var(--text-warning) 16%, transparent);
+          }
         }
       }
     }

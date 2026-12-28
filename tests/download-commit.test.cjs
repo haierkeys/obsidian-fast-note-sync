@@ -48,6 +48,22 @@ const results=[];async function run(name,setup,expect){const f=fixture();await s
   const s=p.fileDownloadSessions.get('s2');assert.ok(s,'reply for a pending request with newer server metadata must proceed');
   assert.equal(s.contentHash,'7');assert.equal(s.pageIndex,2);assert.ok(s.commitGuard,'guard carried to the real session');
   assert.equal(p.fileDownloadSessions.has('temp_example.bin'),false);}
+ {// A server rename redirects a running download: the content must land on the new path.
+  const redirect=async({temp=false,before=()=>{},after=()=>{}}={})=>{
+   const f=fixture(),p=f.plugin;f.files.delete('example.bin');p.app.vault.adapter={exists:async()=>true,mkdir:async()=>{}};before(f);
+   const s=await f.session('a',2);
+   if(temp){p.fileDownloadSessions.clear();p.fileDownloadSessions.set('temp_example.bin',{...s,sessionId:'',totalChunks:0,chunks:new Map()});}
+   await m.exports.receiveFileSyncRename({oldPath:'example.bin',path:'moved.bin',contentHash:'2',pageIndex:3},p);
+   after(f);
+   if(temp){await m.exports.receiveFileSyncChunkDownload({path:'example.bin',sessionId:'a',totalChunks:1,size:1,chunkSize:1,contentHash:'2',ctime:1,mtime:50},p);
+    Object.assign(p.fileDownloadSessions.get('a'),{tempDir:undefined}).chunks=new Map([[0,Uint8Array.from([2]).buffer]]);}
+   await m.exports.testComplete(p.fileDownloadSessions.get('a'),p);return f;};
+  for(const temp of [false,true]){const f=await redirect({temp});
+   assert.deepEqual(f.files.get('moved.bin')?.bytes,[2],'redirected download lands on the new path, temp='+temp);
+   assert.equal(f.files.has('example.bin'),false);assert.equal(f.plugin.fileSyncTasks.failed,0);}
+  const g=await redirect({after:f=>{f.files.set('moved.bin',new TFile('moved.bin'));}});
+  assert.deepEqual(g.files.get('moved.bin').bytes,[0],'a local file created at the new path after the redirect is kept');
+  assert.equal(g.plugin.fileSyncTasks.failed,1);}
  assert.equal(results[0].protectionPassed,true,'control must work');
  for(const r of results)assert.equal(r.protectionPassed,true,r.name);
  console.log('download commit race tests passed ('+results.length+' cases)');

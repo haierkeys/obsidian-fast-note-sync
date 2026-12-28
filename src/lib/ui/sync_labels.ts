@@ -9,6 +9,7 @@ export function oneWayLabel(direction: "push" | "pull", incremental: boolean) {
 export function eventIcon(log: Pick<SyncLog, "action" | "status" | "type" | "category">) {
   const action = log.action;
   if (/Conflict/.test(action)) return "git-merge";
+  if (log.status === "warning") return "alert-triangle";
   if (log.status === "error") return "circle-alert";
   if (log.status === "cancelled") return "circle-x";
   if (log.category === "summary" || /SyncEnd/.test(action)) return "circle-check";
