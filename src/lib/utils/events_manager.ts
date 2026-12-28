@@ -4,10 +4,13 @@ import { noteModify, noteDelete, noteRename, noteDeleteByPath } from "../sync/op
 import { fileModify, fileDelete, fileRename, fileDeleteByPath } from "../sync/operator_file";
 import { folderModify, folderDelete, folderRename } from "../sync/operator_folder";
 import { NoteHistoryModal } from "../../views/note-history/history-modal";
-import { dump, isPathInConfigSyncDirs } from "./helpers";
+import { isExternalDocumentPath, dump, isPathInConfigSyncDirs } from "./helpers";
 import { ShareModal } from "../../views/share-modal";
 import type FastSync from "../../main";
 import { $ } from "../../i18n/lang";
+
+const isExternalPath = (path: string) =>
+  typeof isExternalDocumentPath === "function" && isExternalDocumentPath(path);
 
 
 /**
@@ -187,6 +190,7 @@ export class EventManager {
   }
 
   private watchModify = (file: TAbstractFile, ctx?: unknown) => {
+    if (isExternalPath(file.path)) return
     // Verify WebSocket authentication status.
     // 检查 WebSocket 认证状态。
     if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
@@ -215,6 +219,7 @@ export class EventManager {
   }
 
   private watchDelete = (file: TAbstractFile, ctx?: unknown) => {
+    if (isExternalPath(file.path)) return
     // Verify WebSocket authentication status.
     // 检查 WebSocket 认证状态。
     if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
@@ -236,6 +241,8 @@ export class EventManager {
   }
 
   private watchRename = (file: TAbstractFile, oldFile: string, ctx?: unknown) => {
+    if (isExternalPath(file.path)) return
+    if (isExternalPath(oldFile)) return this.watchModify(file, ctx)
     // Verify WebSocket authentication status.
     // 检查 WebSocket 认证状态。
     if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
@@ -313,6 +320,7 @@ export class EventManager {
   }
 
   private watchRaw = (path: string, ctx?: unknown) => {
+    if (isExternalPath(path)) return
     if (!path) return
 
     // Verify WebSocket authentication status.
@@ -401,6 +409,7 @@ export class EventManager {
   }
 
   private watchFileMenu = (menu: Menu, file: TAbstractFile) => {
+    if (isExternalPath(file.path)) return
     if (!(file instanceof TFile) || !file.path.endsWith(".md")) return
 
     menu.addItem((item: MenuItem) => {
