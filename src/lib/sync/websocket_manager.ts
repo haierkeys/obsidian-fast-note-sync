@@ -1,16 +1,18 @@
+import { CommitSession, negotiateCommits, failure } from "./commit_session";
+import type { ConfigSyncData, FileSyncData, FolderSyncData, NoteSyncData } from "../utils/types";
 import { handleFileChunkDownload, receiveSyncChunkError, BINARY_PREFIX_FILE_SYNC } from "./operator_file";
-import { dump } from "../utils/helpers";
+import { dump, showSyncNotice } from "../utils/helpers";
 import { enSendDTOToProtobuf, deReceivePacket } from "../../pb/protobuf_mapper";
 import { receiveOperators } from "./operator";
 import { getSyncRuntime } from "./sync_runtime";
 import { cleanupNoteUploadGuards } from "./operator_note";
-import { cleanupConfigUploadSnapshots } from "./operator_config";
+import { cleanupConfigUploadSnapshots, takeSentConfigUpload } from "./operator_config";
 import { SyncLogManager } from "./sync_log_manager";
 import * as WSAction from "./websocket_action";
 import { WebSocketClient } from "./websocket_client";
 import type FastSync from "../../main";
 import { isStructuredMessageData } from "./websocket_types";
-import { handleWebSocketErrorResponse } from "./websocket_error_handler";
+import { handleWebSocketErrorResponse, formatAuthorizationError } from "./websocket_error_handler";
 import { WebSocketMessageFilter } from "./websocket_message_filter";
 import { WebSocketHandshakeCoordinator } from "./websocket_handshake";
 
@@ -56,6 +58,20 @@ function cursorCoversDomains(stored: string | undefined, current: string): boole
  */
 export class WebSocketManager {
   public client: WebSocketClient;
+  private commits?: CommitSession;
+  public useResourceCommit() { return this.commits?.capabilities.resource === true; }
+  public useNoteCommit() { return this.commits?.capabilities.note === true; }
+  public isConfigConflict(_path: string): boolean { return false; }
+  public async prepareCommits(notes: NoteSyncData, files: FileSyncData, configs: ConfigSyncData, folders: FolderSyncData) {
+    try {
+      await this.commits?.prepare(notes, files, configs, folders);
+    } catch (error) {
+      const frame = failure("", error);
+      if (frame.code === 441) handleWebSocketErrorResponse(frame, this.plugin, "NoteCommitAck");
+      else showSyncNotice(frame.details || frame.message || "Sync failed", 10000);
+      throw error;
+    }
+  }
   private head?: ReplayHeadState;
   private roundHead?: ReplayRoundHead;
   private headPending = false;
@@ -322,6 +338,8 @@ export class WebSocketManager {
         dump("Service authorization");
       },
       onClose: (_client, code, reason) => {
+        this.commits?.close();
+        this.commits = undefined;
         this.head = this.roundHead = undefined;
         this.resolveHeadWaiters();
         if (this.plugin.fileDownloadSessions) {
@@ -476,6 +494,8 @@ export class WebSocketManager {
    * @param setUnregistered Whether to disable auto-reconnect / 是否禁用自动重连
    */
   public unRegister(setUnregistered = false) {
+    this.commits?.close();
+    this.commits = undefined;
     this.client.unRegister(setUnregistered);
   }
   /**
@@ -504,7 +524,30 @@ export class WebSocketManager {
    * @returns Promise from underlying client SendMessage / 底层客户端 SendMessage 返回的 Promise
    */
   public SendMessage(action: WSAction.WSSendAction, data: unknown, before?: () => boolean, after?: () => void, context?: string) {
-    const injectedData = this.injectContext(data, context);
+    let injectedData = this.injectContext(data, context);
+    if (this.commits && injectedData && typeof injectedData === "object") {
+      if (this.commits.accepts(action)) {
+        if (before?.()) return Promise.resolve(true);
+        const intent = injectedData as { vault: string; path: string; context?: string };
+        return this.commits.send(action, intent, after, (ack, frame) => {
+          if (frame.status === false || frame.code >= 300 || frame.code <= 0) {
+            if (action === "SettingModify" && !("clientOpId" in intent)) takeSentConfigUpload(this.plugin, intent.path);
+            if (action === "FileUploadCheck") {
+              const tracker = getSyncRuntime(this.plugin).uploadTracker;
+              tracker.clearTracking(intent.path);
+              tracker.clearSentUploadsForPath(intent.path);
+            }
+            handleWebSocketErrorResponse(frame, this.plugin, ack);
+          } else {
+            this.handleStructuredMessage(ack, frame);
+          }
+        });
+      }
+      if (!("direction" in injectedData) && ((action === "NoteSync" && this.useNoteCommit()) ||
+        ((action === "FileSync" || action === "FolderSync") && this.useResourceCommit()))) {
+        injectedData = { ...injectedData, direction: "pull" };
+      }
+    }
     return this.client.SendMessage(action, injectedData, before, () => {
       // Record the send event in sync logs.
       // 在同步日志中记录发送事件。
@@ -576,6 +619,12 @@ export class WebSocketManager {
       return;
     }
 
+    if (data.code === 316) {
+      this.unRegister(true);
+      showSyncNotice(formatAuthorizationError(data), 10000);
+      return;
+    }
+    if (this.commits?.receive(msgAction, data)) return;
     // Log received message.
     // 记录接收到的消息。
     if (msgAction) {
@@ -583,6 +632,20 @@ export class WebSocketManager {
     }
 
     if (msgAction === WSAction.ClientReceiveAuth) {
+      this.commits?.close();
+      this.commits = undefined;
+      if (data.code > 0 && data.code < 300 && data.data?.commitProtocol) {
+        const capabilities = negotiateCommits(data.data);
+        if (capabilities.blocked) {
+          this.unRegister(true);
+          showSyncNotice("Incompatible sync protocol. Update the plugin or server.", 10000);
+          return;
+        }
+        if (capabilities.note || capabilities.resource) {
+          this.commits = new CommitSession(this.plugin, capabilities,
+            (action, body, cancelled, sent) => this.client.SendMessage(action, body, cancelled, sent));
+        }
+      }
       this.getHandshakeCoordinator().handleAuthResponse(data, this.plugin, this.client, () => {
         this.sendClientInfo();
         if (data.data) this.watch(data.data);

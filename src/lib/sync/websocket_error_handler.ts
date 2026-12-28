@@ -184,7 +184,13 @@ export function handleWebSocketErrorResponse(
 
   // Handle conflict error code.
   // 处理冲突相关错误码。
-  if (data.code === ERROR_SYNC_CONFLICT) {
+  if (data.code === 441 && msgAction.startsWith("Note") && errorPath) {
+    const conflict = data.data?.conflict as Record<string, unknown> | undefined;
+    if (conflict?.path === errorPath && typeof conflict.content === "string" && conflict.contentOmitted !== true) {
+      void handleConflictError({ ...data, data: { path: errorPath, serverContent: conflict.content, serverHash: conflict.revision } }, plugin);
+    }
+  }
+  if (data.code === ERROR_SYNC_CONFLICT && !/^(File|Setting|Folder)/.test(msgAction)) {
     void handleConflictError(data, plugin);
     const payloadData = data.data;
     let path: unknown = null;

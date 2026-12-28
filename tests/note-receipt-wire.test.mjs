@@ -13,4 +13,4 @@ for (const [type, packet] of [
   assert.equal(decoded.clientOpId, value.clientOpId);
   assert.equal(type.decode(Buffer.from("1204612e6d64", "hex")).clientOpId, "");
 }
-assert.equal(proto.v1.NoteRenameAckMessage.decode(Buffer.from("1204612e6d64", "hex")).clientOpId, undefined);
+assert.equal(proto.v1.NoteRenameAckMessage.decode(Buffer.from("1204612e6d64", "hex")).clientOpId, "");

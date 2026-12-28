@@ -58,7 +58,7 @@ const recordSentConfigUpload = (plugin: FastSync, path: string, hash: string, mt
     }
 };
 
-const takeSentConfigUpload = (plugin: FastSync, path: string): SentConfigUploadSnapshot | undefined => {
+export const takeSentConfigUpload = (plugin: FastSync, path: string): SentConfigUploadSnapshot | undefined => {
     const map = sentConfigUploads.get(plugin);
     const queue = map?.get(sentConfigUploadKey(path));
     if (!map || !queue || queue.length === 0) return undefined;
@@ -151,7 +151,7 @@ export const configModify = async function (path: string, plugin: FastSync, even
                 if (stat) {
                     contentHash = await hashFileAsync(plugin.app, filePath)
                     const contentBuf = await plugin.app.vault.adapter.readBinary(filePath)
-                    contentStr = new TextDecoder().decode(contentBuf)
+                    contentStr = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(contentBuf)
                     contentSize = stat.size
                     mtime = stat.mtime
                     ctime = getSafeCtime(stat)
@@ -440,7 +440,7 @@ export const receiveConfigUpload = async function (data: ReceivePathMessage, plu
             if (stat) {
                 contentHash = await hashFileAsync(plugin.app, filePath);
                 const contentBufRead = await plugin.app.vault.adapter.readBinary(filePath);
-                contentStr = new TextDecoder().decode(contentBufRead);
+                contentStr = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(contentBufRead);
                 // Keep compatibility logic
                 // 保持兼容性逻辑
                 contentBuf = contentBufRead;

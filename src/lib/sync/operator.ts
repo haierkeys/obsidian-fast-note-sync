@@ -131,6 +131,7 @@ export const handleRequestSend = async function (
   configData: ConfigSyncData,
   folderData: FolderSyncData,
 ): Promise<void> {
+  await plugin.websocket?.prepareCommits?.(noteData, fileData, configData, folderData);
   return dispatchSyncRequests(
     plugin,
     getSyncRuntime(plugin).batchSessions,
@@ -401,7 +402,7 @@ async function receiveSyncEndWrapper(
   if (type === "note") {
     plugin.fileHashManager.removeFileHashes(plugin.pendingDeleteNotePaths);
     plugin.pendingDeleteNotePaths.clear();
-    plugin.fileHashManager.setFileHashes(plugin.pendingNoteModifies, (path) => plugin.app.vault.getFileByPath(path)?.stat);
+    if (!plugin.websocket?.useNoteCommit?.()) plugin.fileHashManager.setFileHashes(plugin.pendingNoteModifies, (path) => plugin.app.vault.getFileByPath(path)?.stat);
     plugin.pendingNoteModifies.clear();
     plugin.localStorageManager.clearPending("pendingNoteModifies");
     commitScannedHashes(plugin.scannedNoteHashes, (m) => plugin.fileHashManager.bulkSetFromScanned(m));
@@ -409,7 +410,7 @@ async function receiveSyncEndWrapper(
   } else if (type === "file") {
     plugin.fileHashManager.removeFileHashes(plugin.pendingDeleteFilePaths);
     plugin.pendingDeleteFilePaths.clear();
-    plugin.fileHashManager.setFileHashes(plugin.pendingUploadHashes, (path) => plugin.app.vault.getFileByPath(path)?.stat);
+    if (!plugin.websocket?.useResourceCommit?.()) plugin.fileHashManager.setFileHashes(plugin.pendingUploadHashes, (path) => plugin.app.vault.getFileByPath(path)?.stat);
     plugin.pendingUploadHashes.clear();
     plugin.localStorageManager.clearPending("pendingUploadHashes");
     commitScannedHashes(plugin.scannedFileHashes, (m) => plugin.fileHashManager.bulkSetFromScanned(m));
@@ -421,7 +422,7 @@ async function receiveSyncEndWrapper(
   } else if (type === "config") {
     if (plugin.configHashManager && plugin.configHashManager.isReady()) {
       plugin.configHashManager.removeFileHashes(plugin.pendingDeleteConfigPaths);
-      await plugin.configHashManager.setFileHashes(plugin.pendingConfigModifies, async (path) => {
+      if (!plugin.websocket?.useResourceCommit?.()) await plugin.configHashManager.setFileHashes(plugin.pendingConfigModifies, async (path) => {
         const isVirtual = path.startsWith(plugin.localStorageManager.syncPathPrefix);
         if (isVirtual) {
           return {
