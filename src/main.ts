@@ -1555,10 +1555,6 @@ export default class FastSync extends Plugin {
       // 去除尾部斜杠。
       this.settings.api = this.settings.api.replace(/\/+$/, "")
     }
-    this.fileHashManager?.cleanupExcludedHashes()
-    this.configHashManager?.cleanupExcludedHashes()
-    // FolderHashManager has no cleanupExcludedHashes yet, but filters automatically during init.
-    // 文件夹暂未实现 cleanupExcludedHashes，但 FolderHashManager 初始化时会自动过滤。
 
     // Split rules: store plugin-directory rules in LocalStorage and the rest in data.json.
     // 拆分规则：将匹配插件自身目录的规则存入 LocalStorage，其余存入 data.json。
@@ -1619,6 +1615,11 @@ export default class FastSync extends Plugin {
     };
 
     await this.saveData(settingsToSave)
+
+    this.fileHashManager?.cleanupExcludedHashes()
+    this.configHashManager?.cleanupExcludedHashes()
+    // FolderHashManager has no cleanupExcludedHashes yet, but filters automatically during init.
+    // 文件夹暂未实现 cleanupExcludedHashes，但 FolderHashManager 初始化时会自动过滤。
   }
 
   /**

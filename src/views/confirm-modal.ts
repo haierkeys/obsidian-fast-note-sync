@@ -4,6 +4,23 @@ import { $ } from "../i18n/lang";
 
 
 /**
+ * Optional presentation and interaction overrides for ConfirmModal.
+ * ConfirmModal 的可选展示与交互配置。
+ */
+export interface ConfirmModalOptions {
+    /**
+     * Render the body message inside a bounded, scrollable neutral preview container.
+     * 在限高、可滚动的中性预览容器中渲染正文内容。
+     */
+    scrollablePreview?: boolean;
+    /**
+     * Disable confirming the dialog via the Enter key.
+     * 禁用通过回车键直接确认弹窗。
+     */
+    disableEnterConfirm?: boolean;
+}
+
+/**
  * Generic confirmation modal dialog supporting warning styling and Enter/Escape shortcuts.
  * 通用确认弹窗，支持警告样式及 Enter/Escape 快捷键。
  */
@@ -16,6 +33,8 @@ export class ConfirmModal extends Modal {
 
     private isWarning: boolean;
     private onCancel?: () => void;
+    private scrollablePreview: boolean;
+    private disableEnterConfirm: boolean;
     private decided: boolean = false;
 
     /**
@@ -29,6 +48,7 @@ export class ConfirmModal extends Modal {
      * @param cancelLabel Optional cancel button label / 可选的取消按钮文案
      * @param isWarning Whether to style confirm button as destructive / 是否将确认按钮样式设为危险警告
      * @param onCancel Optional callback invoked on cancel or dismiss / 取消或关闭时调用的可选回调
+     * @param options Optional display/interaction overrides / 可选的展示与交互配置
      */
     constructor(
         app: App,
@@ -38,7 +58,8 @@ export class ConfirmModal extends Modal {
         confirmLabel?: string,
         cancelLabel?: string,
         isWarning: boolean = true,
-        onCancel?: () => void
+        onCancel?: () => void,
+        options?: ConfirmModalOptions
     ) {
         super(app);
         this.titleText = title;
@@ -48,6 +69,8 @@ export class ConfirmModal extends Modal {
         this.cancelLabel = cancelLabel || $("ui.button.cancel") || "Cancel";
         this.isWarning = isWarning;
         this.onCancel = onCancel;
+        this.scrollablePreview = options?.scrollablePreview ?? false;
+        this.disableEnterConfirm = options?.disableEnterConfirm ?? false;
     }
 
     /**
@@ -58,8 +81,11 @@ export class ConfirmModal extends Modal {
         const { contentEl, titleEl } = this;
         titleEl.setText(this.titleText);
 
+        const messageClass = this.scrollablePreview
+            ? "fns-modal-preview-message fns-modal-pre-wrap"
+            : (this.isWarning ? "fns-modal-warning-message" : "fns-modal-info-message") + " fns-modal-pre-wrap";
         const messageEl = contentEl.createDiv({
-        cls: (this.isWarning ? "fns-modal-warning-message" : "fns-modal-info-message") + " fns-modal-pre-wrap"
+            cls: messageClass
         });
         messageEl.setText(this.message);
 
@@ -91,14 +117,16 @@ export class ConfirmModal extends Modal {
                 })
             );
 
-        // Bind Enter key to confirm
-        // 绑定键盘回车键确认
-        this.scope.register([], "Enter", (evt) => {
-            evt.preventDefault();
-            this.decided = true;
-            this.close();
-            this.onConfirm();
-        });
+        if (!this.disableEnterConfirm) {
+            // Bind Enter key to confirm
+            // 绑定键盘回车键确认
+            this.scope.register([], "Enter", (evt) => {
+                evt.preventDefault();
+                this.decided = true;
+                this.close();
+                this.onConfirm();
+            });
+        }
     }
 
     /**

@@ -1,5 +1,7 @@
+import { ConfirmModal } from "../../views/confirm-modal";
+import { buildExclusionsExport, newExclusions, readExclusions } from "./shared_exclusions";
 import type { SettingDefinitionRender } from "obsidian";
-import { parseRules } from "../utils/helpers";
+import { parseRules, showSyncNotice } from "../utils/helpers";
 import { $ } from "../../i18n/lang";
 import { attachRuleSetting, createSettingDef, renderDefinitionsLegacy, type SettingTabRenderContext } from "./setting_helpers";
 
@@ -258,6 +260,121 @@ export function getSyncSettingDefinitions(ctx: SettingTabRenderContext): Setting
             }
           }),
         );
+      },
+    }),
+    createSettingDef(ctx, "SYNC", {
+      id: "sync-share-exclusions",
+      name: $("ui.exclusions.share"),
+      rawDesc: $("ui.exclusions.desc"),
+      configure: setting => {
+        const { plugin, app } = ctx;
+        const configDir = app.vault.configDir;
+        let editor: HTMLTextAreaElement;
+        setting.setClass("fns-setting-item-vertical").addTextArea(text => {
+          editor = text.inputEl;
+          editor.rows = 5;
+          editor.setAttribute("aria-label", $("ui.exclusions.share"));
+        }).addButton(button => button.setButtonText($("ui.exclusions.generate")).onClick(() => {
+          const exported = buildExclusionsExport(
+            parseRules(plugin.settings.syncExcludeFolders),
+            parseRules(plugin.settings.syncExcludeExtensions),
+            configDir,
+          );
+          if (exported.status === "empty") {
+            editor.value = "";
+            showSyncNotice(
+              exported.omittedCount > 0
+                ? $("ui.exclusions.empty_omitted", { omitted: exported.omittedCount })
+                : $("ui.exclusions.empty"),
+              5000,
+            );
+            return;
+          }
+          if (exported.status === "too_many_rules") {
+            editor.value = "";
+            showSyncNotice($("ui.exclusions.too_many", { count: exported.exportedCount }), 5000);
+            return;
+          }
+          if (exported.status === "too_large") {
+            editor.value = "";
+            showSyncNotice($("ui.exclusions.too_large"), 5000);
+            return;
+          }
+          editor.value = exported.text;
+          editor.focus();
+          editor.select();
+          if (exported.omittedCount > 0) {
+            showSyncNotice(
+              $("ui.exclusions.generated_with_omitted", {
+                count: exported.exportedCount,
+                omitted: exported.omittedCount,
+              }),
+              5000,
+            );
+          } else {
+            showSyncNotice($("ui.exclusions.generated", { count: exported.exportedCount }), 3000);
+          }
+        })).addButton(button => button.setButtonText($("ui.exclusions.review")).onClick(() => {
+          const bundle = readExclusions(editor.value, configDir);
+          if (!bundle) {
+            showSyncNotice($("ui.exclusions.invalid"), 5000);
+            return;
+          }
+          const settings = plugin.settings;
+          const before = [settings.syncExcludeFolders, settings.syncExcludeExtensions];
+          const folders = parseRules(before[0]);
+          const extensions = parseRules(before[1]);
+          const additions = newExclusions(folders, bundle.folders);
+          const suffixes = newExclusions(extensions, bundle.extensions, true);
+          if (!additions.length && !suffixes.length) {
+            showSyncNotice($("ui.exclusions.no_new"), 5000);
+            return;
+          }
+          const preview = JSON.stringify({ folders: additions, extensions: suffixes }, null, 2);
+          new ConfirmModal(
+            app,
+            $("ui.exclusions.share"),
+            preview,
+            () => {
+              if (plugin.isSyncing || plugin.syncState.activeSyncContext) {
+                showSyncNotice($("ui.exclusions.sync_in_progress"), 5000);
+                return;
+              }
+              if (
+                !editor.isConnected ||
+                settings !== plugin.settings ||
+                settings.syncExcludeFolders !== before[0] ||
+                settings.syncExcludeExtensions !== before[1]
+              ) {
+                showSyncNotice($("ui.exclusions.changed"), 5000);
+                return;
+              }
+              if (additions.length) settings.syncExcludeFolders = JSON.stringify([...folders, ...additions]);
+              if (suffixes.length) settings.syncExcludeExtensions = JSON.stringify([...extensions, ...suffixes]);
+              const applied = [settings.syncExcludeFolders, settings.syncExcludeExtensions];
+              void Promise.resolve()
+                .then(() => plugin.saveSettings())
+                .then(
+                  () => {
+                    plugin.reloadServices(true);
+                    if (editor.isConnected) {
+                      ctx.refresh();
+                    }
+                  },
+                  () => {
+                    if (settings.syncExcludeFolders === applied[0]) settings.syncExcludeFolders = before[0];
+                    if (settings.syncExcludeExtensions === applied[1]) settings.syncExcludeExtensions = before[1];
+                    showSyncNotice($("ui.exclusions.failed"), 5000);
+                  },
+                );
+            },
+            $("ui.button.save"),
+            undefined,
+            false,
+            undefined,
+            { scrollablePreview: true, disableEnterConfirm: true },
+          ).open();
+        }));
       },
     }),
     createSettingDef(ctx, "SYNC", {
