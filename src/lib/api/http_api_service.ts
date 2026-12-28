@@ -171,6 +171,17 @@ export class HttpApiService {
         return !!(res && res.code > 0 && res.code < 300);
     }
 
+    // The mirror never falls back to unguarded legacy writes on an older server.
+    async mirrorRequest(kind: "note" | "file" | "folder", query = "", change?: object) {
+        const vault = this.plugin.settings.vault;
+        const response = await this.request(`/api/${kind}/mirror?vault=${encodeURIComponent(vault)}${query}`,
+            change ? {method: "POST", body: JSON.stringify(change)} : {method: "GET"});
+        const data = (response.json as ApiResponse<Record<string, unknown>> | null)?.data;
+        if (response.status !== 200 || !this.isSuccess(response.json) || !data ||
+            data.mirror !== 2 || data.vault !== vault || data.kind !== kind) throw Error("Mirror request rejected");
+        return data;
+    }
+
     /**
      * Probes API redirects and updates the runtime `runApi` base URL.
      * Should be called after plugin load, after saving settings, and before starting WebSocket.

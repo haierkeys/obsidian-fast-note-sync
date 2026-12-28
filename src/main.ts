@@ -10,6 +10,7 @@ import { AppWithInternal } from "./lib/utils/types";
 import { LocalStorageManager } from "./lib/storage/local_storage_manager";
 import { ConcurrencyLimiter } from "./lib/sync/concurrency_limiter";
 import { ConfigHashManager } from "./lib/storage/config_hash_manager";
+import { MirrorModal } from "./views/mirror-modal";
 import { RecycleBinModal } from "./views/recycle-bin-modal";
 import { FileCloudPreview } from "./lib/storage/file_cloud_preview";
 import { FileHashManager } from "./lib/storage/file_hash_manager";
@@ -1116,6 +1117,16 @@ export default class FastSync extends Plugin {
 
       // 2. Register commands.
       // 2. 注册命令。
+      let loaded = true;
+      this.register(() => { loaded = false; });
+      for (const direction of ["pull", "push", "cleanup"] as const) {
+        this.addCommand({
+          id: "mirror-" + direction,
+          name: $(`mirror.${direction}`),
+          callback: () => new MirrorModal(this, direction, () => loaded).open(),
+        });
+      }
+
       this.addCommand({
         id: "open-recycle-bin",
         name: $("ui.recycle_bin.title"),
