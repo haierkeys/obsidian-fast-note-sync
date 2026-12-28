@@ -1203,6 +1203,77 @@ button.fns-floating-status[data-tone=warning] {
   --fns-ball-size: 44px;
 }
 
+.setting-item:has(> .fns-floating-sections-control) {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.setting-item:has(> .fns-floating-sections-control) > .setting-item-info {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.setting-item:has(> .fns-floating-sections-control) > .setting-item-control.fns-floating-sections-control {
+  flex: 0 0 auto;
+  width: min(100%, 11rem);
+  max-width: 100%;
+  min-width: 0;
+  padding-inline: 0;
+  box-sizing: border-box;
+}
+.setting-item:has(> .fns-floating-sections-control) .fns-floating-sections-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+}
+.setting-item:has(> .fns-floating-sections-control) .fns-floating-section-cell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.setting-item:has(> .fns-floating-sections-control) .setting-item-control button.fns-floating-section-toggle {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  white-space: nowrap;
+}
+.setting-item:has(> .fns-floating-sections-control) .fns-floating-section-toggle-label {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.setting-item-control.fns-floating-sections-control button.fns-floating-section-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  min-height: 34px;
+  background: transparent;
+  border: 1px solid var(--background-modifier-border);
+  color: var(--text-muted);
+  box-shadow: none;
+}
+.setting-item-control.fns-floating-sections-control button.fns-floating-section-toggle[aria-pressed=true] {
+  color: var(--interactive-accent);
+  border-color: var(--interactive-accent);
+  background: color-mix(in srgb, var(--interactive-accent) 12%, transparent);
+}
+.setting-item-control.fns-floating-sections-control button.fns-floating-section-toggle span:first-child {
+  display: inline-flex;
+  flex: none;
+  --icon-size: 15px;
+}
+.setting-item-control.fns-floating-sections-control button.fns-floating-section-preview {
+  width: 34px;
+  height: 34px;
+  justify-content: center;
+}
+
 /* Conflict resolution modal styles / 冲突解决弹窗样式 */
 .conflict-resolve-modal.modal {
   width: 80vw;

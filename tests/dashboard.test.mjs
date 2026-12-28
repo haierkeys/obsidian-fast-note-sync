@@ -203,6 +203,19 @@ function createMockElement(tag = "div") {
   // Dashboard render deduplicates identical local/remote vault names and delegates checklist nav to navigateToTab
   let closedCount = 0;
   const root = createMockElement("div");
+  plugin.getCompletedTasks = () => 3;
+  plugin.getTotalTasks = () => 8;
+  const controls = createMockElement("div");
+  dashboard.renderSections(controls);
+  const cells = controls.children[0].children;
+  assert.equal(cells.length, 4);
+  assert.ok(cells.every(cell => cell.children.length === 2));
+  cells[1].children[0].onclick();
+  assert.equal(cells[1].children[0].getAttribute("aria-pressed"), "false");
+  const popup = createMockElement("div");
+  dashboard.render(popup, () => {}, true)();
+  assert.equal(popup.children[0].children[3].hidden, true);
+  assert.equal(popup.children[0].children[4].hidden, false);
   const updateView = dashboard.render(root, () => { closedCount++; }, false);
   updateView();
   const body = root.children[0];
@@ -213,7 +226,9 @@ function createMockElement(tag = "div") {
   updateView();
   assert.equal(detail.text, "ui.tools.device · LocalVault · RemoteVault", "distinct local and remote vault names should both appear");
 
-  const guide = body.children[4];
+  assert.equal(body.children[3].hidden, false);
+  assert.match(body.children[3].text, /3 \/ 8/);
+  const guide = body.children[6];
   const navContainer = guide.children[3];
   assert.equal(navContainer.children.length, 3);
   navContainer.children[0].onclick();

@@ -223,6 +223,13 @@ export function getDisplaySettingDefinitions(ctx: SettingTabRenderContext): Sett
         );
       },
     }),
+    createSettingDef(ctx, "DISPLAY", {
+      id: "display-dashboard-sections",
+      name: $("ui.tools.sections"),
+      rawDesc: $("ui.tools.sectionsHint"),
+      visible: () => Boolean(ctx.plugin.dashboard?.preferences.floating),
+      configure: (setting) => ctx.plugin.dashboard?.renderSections(setting.controlEl),
+    }),
     ...(["panel", "sync"] as const).map((id) => {
       const label = {
         panel: $("ui.tools.panel"),

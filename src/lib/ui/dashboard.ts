@@ -6,15 +6,25 @@ import { ConflictListModal } from "../../views/conflict-list-modal";
 import { mountStatusControls, type SyncDisplay } from "./floating";
 
 const LOCAL_KEY = "fast-note-sync-dashboard";
+const sections = [
+  ["metrics", "activity"], ["cumulative", "cloud-sync"], ["stats", "hard-drive"], ["summary", "list-checks"]
+] as const;
+type Section = typeof sections[number][0];
+const sectionName = (section: Section) => $(`ui.tools.${section}` as const);
+
 const shortcuts = ["panel", "sync"] as const;
 type Shortcut = typeof shortcuts[number];
-type Preferences = Record<Shortcut | "floating", boolean> & { action: Shortcut | "log" | "popup" };
+type Preferences = Record<Shortcut | Section | "floating", boolean> & { action: Shortcut | "log" | "popup" };
 
 /** Display controls are device-specific. Never interpret malformed storage as a sync action.
  * 各端独立配置控件。存储格式异常时不执行同步。 */
 export function readPreferences(value: unknown): Preferences {
   const v = (value && typeof value === "object" ? value : {}) as Partial<Preferences>;
   return {
+    metrics: v.metrics !== false,
+    cumulative: v.cumulative !== false,
+    stats: v.stats !== false,
+    summary: v.summary !== false,
     panel: v.panel === true,
     sync: v.sync === true,
     floating: v.floating === true,
@@ -95,6 +105,44 @@ export class SyncDashboard {
     this.mount();
   }
 
+  renderSections(control: HTMLElement) {
+    control.addClass("fns-floating-sections-control");
+    const grid = control.createDiv({ cls: "fns-floating-sections-grid", attr: { role: "group", "aria-label": $("ui.tools.sections") } });
+    for (const [id, icon] of sections) {
+      const cell = grid.createDiv("fns-floating-section-cell");
+      const label = sectionName(id);
+      const toggle = cell.createEl("button", { cls: "fns-floating-section-toggle",
+        attr: { type: "button", "aria-pressed": String(this.preferences[id]), title: label } });
+      setIcon(toggle.createSpan({ attr: { "aria-hidden": "true" } }), icon);
+      toggle.createSpan({ cls: "fns-floating-section-toggle-label", text: label });
+      toggle.onclick = () => {
+        this.configure({ [id]: !this.preferences[id] });
+        toggle.setAttribute("aria-pressed", String(this.preferences[id]));
+      };
+      const preview = cell.createEl("button", { cls: "clickable-icon fns-floating-section-preview",
+        attr: { type: "button", "aria-label": $("ui.tools.preview") + " · " + label } });
+      setIcon(preview, "eye");
+      preview.onclick = () => {
+        const modal = new Modal(this.plugin.app);
+        modal.setTitle(label);
+        modal.contentEl.createDiv({ cls: "fns-dashboard-detail", text: this.sectionText(id) });
+        modal.open();
+      };
+    }
+  }
+
+  private sectionText(id: Section) {
+    const p = this.plugin;
+    switch (id) {
+      case "metrics": return [$("ui.tools.device"), p.app.vault.getName(), p.settings.vault]
+        .filter((value, index, all) => value && all.indexOf(value) === index).join(" · ");
+      case "cumulative": return $("ui.tools.progress") + " · " + p.getCompletedTasks() + " / " + p.getTotalTasks();
+      case "stats": return $("ui.tools.files") + " " + (p.fileHashManager?.getStats().totalFiles ?? 0) +
+        " · " + $("ui.log.category_config") + " " + (p.configHashManager?.getStats().totalConfigs ?? 0);
+      case "summary": return getDisplay(p, this.progress).label;
+    }
+  }
+
   private mount() {
     if (this.disposed) return;
     const { plugin, preferences } = this;
@@ -146,6 +194,8 @@ export class SyncDashboard {
     const status = body.createDiv("fns-dashboard-status");
     const bar = body.createEl("progress", { attr: { max: "100", "aria-label": $("ui.tools.progress") } });
     const detail = body.createDiv("fns-dashboard-detail");
+    const totals = body.createDiv("fns-dashboard-detail");
+    const stats = body.createDiv("fns-dashboard-detail");
     const actions = body.createDiv("fns-dashboard-actions");
     const button = (label: string, icon: string, run: () => void) => {
       const btn = actions.createEl("button", { attr: { type: "button" } });
@@ -185,7 +235,13 @@ export class SyncDashboard {
       const display = getDisplay(plugin, this.progress);
       const { settings: s, websocket } = plugin;
       status.setText(display.label);
-      bar.hidden = display.progress === undefined;
+      status.hidden = compact && !this.preferences.summary;
+      detail.hidden = compact && !this.preferences.metrics;
+      totals.hidden = compact && !this.preferences.cumulative;
+      stats.hidden = compact && !this.preferences.stats;
+      if (!totals.hidden) totals.setText(this.sectionText("cumulative"));
+      if (!stats.hidden) stats.setText(this.sectionText("stats"));
+      bar.hidden = status.hidden || display.progress === undefined;
       bar.value = display.progress ?? 0;
       const localVault = plugin.app.vault.getName();
       const remoteVault = s.vault;
