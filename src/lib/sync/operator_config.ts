@@ -524,6 +524,7 @@ export const receiveConfigSyncMtime = async function (data: ReceiveMtimeMessage,
             const content = await plugin.app.vault.adapter.readBinary(filePath)
             await plugin.app.vault.adapter.writeBinary(filePath, content, { ...(data.ctime > 0 && { ctime: data.ctime }), ...(data.mtime > 0 && { mtime: data.mtime }) })
             remoteSyncedTime = true
+            SyncLogManager.getInstance().resolveFailures?.(["ConfigMtime"], filePath);
         }
     } catch (e) {
         dumpError("[updateConfigFileTime] error:", e)

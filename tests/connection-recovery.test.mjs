@@ -126,3 +126,27 @@ plugin.settings.api = api;
 manager.resolveFailures(["NoteModify"], "note.md");
 assert.equal(manager.canRecover(log), false);
 assert.deepEqual(choices(manager.getLogs()[0]), []);
+
+{
+  const batch = new SyncLogManager();
+  batch.init({settings:{vault:"Work",api:"https://work.example"},getClientName:()=>"test"});
+  const add = (id,action,path,code,status="error",vault="Work") =>
+    batch.addOrUpdateLog({id,action,path,status,code,type:"receive",vault},{skipPersist:true});
+  const closed = id => !!batch.getLogs().find(r=>r.id===id).resolvedAt;
+  add("first","NoteModify","one.md",433);
+  add("again","NoteModify","one.md",433);
+  add("other","NoteModify","two.md",433);
+  add("elsewhere","NoteModify","one.md",433,"error","Other");
+  add("local","NoteModify","one.md");
+  add("config","ConfigModify",".obsidian/app.json");
+  add("metadata","ConfigMtime",".obsidian/app.json");
+  add("round","SyncEnd",undefined,200,"success");
+  assert.ok(!closed("first"));
+  add("ack","NoteModifyAck","one.md",200,"success");
+  assert.ok(closed("first") && closed("again"));
+  for(const id of ["other","elsewhere","local","config","metadata"]) assert.ok(!closed(id),id);
+  add("applied","ConfigAppliedScan",".obsidian/app.json",200,"success");
+  assert.ok(closed("config") && closed("metadata"));
+  assert.ok(!closed("other"));
+  batch.dispose();
+}

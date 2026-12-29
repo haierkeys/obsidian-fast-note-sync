@@ -378,7 +378,7 @@ export class SyncLogManager {
                     sent.push("FileUpload", "FileCommit", "FileModify");
                 }
                 if (action === "SettingModifyAck" || action === "SettingCommitAck") {
-                    matches.push("SettingModifyAck", "SettingCommitAck", "SettingCommit", "ConfigModifyConflict");
+                    matches.push("SettingModifyCheck", "SettingModifyAck", "SettingCommitAck", "SettingCommit", "ConfigModifyConflict");
                     sent.push("ConfigUpload", "ConfigModify", "SettingModify", "SettingCommit");
                 }
                 if (action === "SettingDeleteAck" || action === "SettingCommitDeleteAck") {
@@ -386,7 +386,7 @@ export class SyncLogManager {
                     sent.push("SettingDelete", "SettingCommitDelete", "ConfigDelete");
                 }
                 if (action === "NoteModifyAck" || action === "NoteCommitAck") {
-                    matches.push("NoteModifyAck", "NoteCommitAck", "NoteCommit", "NoteModifyConflict", "NoteDeleteConflict");
+                    matches.push("NoteModifyCheck", "NoteModifyAck", "NoteCommitAck", "NoteCommit", "NoteModifyConflict", "NoteDeleteConflict");
                     sent.push("NoteModify", "NoteCommit");
                 }
                 if (action === "NoteDeleteAck" || action === "NoteCommitDeleteAck") {
@@ -417,12 +417,21 @@ export class SyncLogManager {
                     matches.push("FolderRenameAck", "FolderCommitRenameAck", "FolderCommitRename");
                     sent.push("FolderRename", "FolderCommitRename");
                 }
+                // Business-code failures are server rejections. A later accepted write can
+                // settle them, but cannot prove a previously failed local write succeeded.
+                const writeAck = /^(Note|Setting)(Modify|Commit)Ack$/.exec(action);
+                if (writeAck) {
+                    const note = writeAck[1] === "Note";
+                    this.resolveFailures(note ? ["NoteModify", "NoteCommit"] : ["SettingModify", "ConfigModify", "SettingCommit"],
+                        event.path, event.vault, undefined, note ? [433, 440, 441] : [473, 478]);
+                }
                 this.resolveFailures(matches,event.path,event.vault);
                 this.resolveFailures(sent,event.path,event.vault,"send");
             } else if (action === "FileDownload" && event.progress === 100) {
                 this.resolveFailures(["FileDownload", "FileCommit", "FileCommitAck", "FileDownloadConflict"],event.path,event.vault);
             } else if (action === "ConfigAppliedScan" || action === "ConfigAppliedLive") {
-                this.resolveFailures(["SettingSyncModify","ConfigAppliedScan","ConfigAppliedLive","ConfigModify","SettingCommit","SettingCommitAck","SettingCommitDelete","SettingCommitDeleteAck","ConfigModifyConflict"],event.path,event.vault,"receive");
+                this.resolveFailures(["TransferRetry", "IndexRecovery", "ScanRetry"],event.path,event.vault);
+                this.resolveFailures(["ConfigMtime","SettingModify","SettingModifyCheck","SettingSyncModify","ConfigAppliedScan","ConfigAppliedLive","ConfigModify","SettingCommit","SettingCommitAck","SettingCommitDelete","SettingCommitDeleteAck","ConfigModifyConflict"],event.path,event.vault,"receive");
             }
         }
         this.notify();
@@ -458,13 +467,13 @@ export class SyncLogManager {
     }
 
     // Preserve the historical error and its original message in "failed only".
-    public resolveFailures(actions: readonly string[], path = "", vault = this.plugin?.settings.vault, type?: LogType) {
+    public resolveFailures(actions: readonly string[], path = "", vault = this.plugin?.settings.vault, type?: LogType, codes?: readonly number[]) {
         const rows = this.openFailures.get(path);
         if (!rows) return;
         let changed = false, unread = false;
         for (const [id,server] of rows) {
             const log = this.logs.get(id);
-            if (!log || (type && type !== log.type) || log.vault !== vault || server !== (this.plugin?.settings.api || "") ||
+            if (!log || (codes && (log.code === undefined || !codes.includes(log.code))) || (type && type !== log.type) || log.vault !== vault || server !== (this.plugin?.settings.api || "") ||
                 (log.status !== "error" && log.status !== "warning") || log.resolvedAt || !actions.includes(log.action)) continue;
             this.logs.set(id,{...log,resolvedAt:Date.now()});
             this.untrack(log);

@@ -583,6 +583,8 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
         // Record synced mtime for local event echo interception
         // 记录同步后的 mtime 用于拦截
         plugin.lastSyncMtime.set(data.path, data.mtime)
+        SyncLogManager.getInstance().resolveFailures?.(["NoteMtime", "NoteModifyCheck", "NoteModify", "NoteSyncModify"], normalizedPath, plugin.settings.vault, "receive");
+        SyncLogManager.getInstance().resolveFailures?.(["TransferRetry", "IndexRecovery", "ScanRetry"], normalizedPath);
         // Server version overrides local; clear pending to avoid incremental filter bypass loop
         // 服务端版本已覆盖本地，清理 pending 避免增量过滤器旁路导致该笔记无限重传
         plugin.pendingNoteModifies.delete(data.path)
@@ -783,6 +785,7 @@ export const receiveNoteSyncMtime = async function (data: ReceiveMtimeMessage, p
           // Record synced mtime
           // 记录 mtime
           plugin.lastSyncMtime.set(data.path, data.mtime)
+          SyncLogManager.getInstance().resolveFailures?.(["NoteMtime"], normalizedPath);
           // Server UpdateMtime means content hash matches what client sent; commit pending hash to hashManager.
           // UpdateMtime is also a response to NoteModify, so consume its send snapshot to keep the Ack FIFO aligned.
           // 服务端走 UpdateMtime 说明内容 hash 与客户端发送的一致，提交 pending hash 到 hashManager；
