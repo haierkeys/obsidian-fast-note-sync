@@ -82,23 +82,30 @@ const realHelpers = {
   hashContent: String,
 };
 
+const hashManagerHelpers = {
+  ...realHelpers,
+  debounce: (fn) => Object.assign((...args) => fn(...args), { cancel: noop }),
+  LocalStateFileMirror: class {
+    async read() { return null; }
+    async write() {}
+    scheduleWrite() {}
+    async flush() {}
+    async remove() {}
+  },
+};
+
 const fileHashMod = loadTs("lib/storage/file_hash_manager.ts", (id) => {
   switch (id) {
     case "../../i18n/lang": return { $: String };
     case "obsidian":
       return { Platform: { isAndroidApp: false, isMobile: false } };
+    case "./hash_partitions":
+      return loadTs("lib/storage/hash_partitions.ts", (subId) => {
+        if (subId === "../utils/helpers") return hashManagerHelpers;
+        throw new Error(`Unexpected require in hash_partitions.ts: ${subId}`);
+      });
     case "../utils/helpers":
-      return {
-        ...realHelpers,
-        debounce: (fn) => Object.assign((...args) => fn(...args), { cancel: noop }),
-        LocalStateFileMirror: class {
-          async read() { return null; }
-          async write() {}
-          scheduleWrite() {}
-          async flush() {}
-          async remove() {}
-        },
-      };
+      return hashManagerHelpers;
     default:
       throw new Error(`Unexpected require in file_hash_manager.ts: ${id}`);
   }

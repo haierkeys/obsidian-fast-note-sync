@@ -32,6 +32,8 @@ export class LocalStateFileMirror {
   private isWriting: boolean = false;
   private rerunAfterWrite: boolean = false;
   private writeTimer: number | null = null;
+  private activeWrite: Promise<void> | null = null;
+  private lastWriteOk: boolean = true;
 
   /**
    * Initializes the mirror under the plugin directory and excludes it from config sync.
@@ -106,18 +108,26 @@ export class LocalStateFileMirror {
     this.isWriting = true;
     this.pendingWrite = false;
     const data = this.latestData;
-    void this.plugin.app.vault.adapter.write(this.mirrorPath, data)
+    const writePromise = this.plugin.app.vault.adapter.write(this.mirrorPath, data)
+      .then(() => {
+        this.lastWriteOk = true;
+      })
       .catch((error) => {
+        this.lastWriteOk = false;
         dump(`LocalStateFileMirror: failed to write mirror file: ${this.mirrorPath}`, error);
       })
       .finally(() => {
         this.isWriting = false;
+        if (this.activeWrite === writePromise) {
+          this.activeWrite = null;
+        }
         if (this.rerunAfterWrite) {
           this.rerunAfterWrite = false;
           this.pendingWrite = true;
           this.doWrite();
         }
       });
+    this.activeWrite = writePromise;
   }
 
   /**
@@ -136,6 +146,25 @@ export class LocalStateFileMirror {
     }
     if (!this.pendingWrite) return;
     this.doWrite();
+  }
+
+  /**
+   * Cancels the debounce timer, triggers any pending write immediately, and awaits completion.
+   * 取消防抖计时器，立即触发未落盘写入，并等待写入完成。
+   *
+   * @returns True if the final write succeeded (or nothing was pending), false on adapter error / 最终写入成功（或无待写数据）返回 true，写入异常返回 false
+   */
+  async flushAsync(): Promise<boolean> {
+    this.flush();
+    while (this.activeWrite || this.pendingWrite) {
+      if (!this.activeWrite && this.pendingWrite) {
+        this.doWrite();
+      }
+      if (this.activeWrite) {
+        await this.activeWrite;
+      }
+    }
+    return this.lastWriteOk;
   }
 }
 
