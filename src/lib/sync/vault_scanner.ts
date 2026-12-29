@@ -1,5 +1,5 @@
 import { TFile, TFolder, normalizePath } from "obsidian";
-import {
+import { readVaultNoteText,
   hashContent,
   hashContentAsync,
   dump,
@@ -232,7 +232,7 @@ export async function scanVaultForSync(
               await scheduleHashTask(async () => {
                 try {
                   const contentHash = await Promise.race([
-                    plugin.app.vault.read(file).then((content) => hashContentAsync(content)),
+                    (typeof readVaultNoteText === "function" ? readVaultNoteText(plugin.app, file) : plugin.app.vault.read(file)).then((content) => hashContentAsync(content)),
                     new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error(`Hash timeout`)), 15000)),
                   ]);
                   if (!current()) return;
