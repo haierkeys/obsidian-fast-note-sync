@@ -18,6 +18,39 @@
   white-space: pre-wrap;
 }
 
+.fns-cleanup-list {
+  max-height: 45vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+
+  label {
+    display: flex;
+    align-items: center;
+    gap: var(--size-4-2);
+    padding-block: var(--size-4-2);
+    cursor: pointer;
+  }
+
+  label[hidden] {
+    display: none;
+  }
+
+  span {
+    overflow-wrap: anywhere;
+  }
+
+  small {
+    display: block;
+    color: var(--text-muted);
+  }
+}
+
+input.fns-cleanup-search {
+  display: block;
+  width: 100%;
+  margin-block: var(--size-4-2);
+}
+
 .fast-note-sync-settings-tag {
   border-top: none;
   padding: 0;
