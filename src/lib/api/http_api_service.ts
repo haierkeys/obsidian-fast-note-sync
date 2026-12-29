@@ -1,5 +1,4 @@
-
-
+import { HealthAdvice } from "./health_advice";
 import { requestUrl } from "obsidian";
 import { hashContent, addRandomParam, showSyncNotice, dump, dumpError, nativeFetch, isAllowedRedirect } from "../utils/helpers";
 import { CLIENT_TYPE } from "../utils/types";
@@ -153,6 +152,17 @@ export interface ApiResponse<T = unknown> {
  * 统一的 HTTP API 服务类。
  */
 export class HttpApiService {
+    private readonly healthAdvice = new HealthAdvice();
+
+    private reportHealth(base: string, data: unknown): void {
+        try {
+            for (const advice of this.healthAdvice.read(base, data)) {
+                showSyncNotice($(`ui.health.${advice}` as const), 12000);
+            }
+        } catch {
+            // Optional hints must never change connection or retry behaviour.
+        }
+    }
     /**
      * Creates an HttpApiService instance.
      * 创建 HttpApiService 实例。
@@ -197,7 +207,8 @@ export class HttpApiService {
             // 如果未开启自动重定向检测，使用标准请求检查健康状态
             if (!this.plugin.settings.autoRedirectEnabled) {
                 try {
-                    const { status } = await this.request("/api/health", { method: "GET", signal: controller.signal, noAuth: true });
+                    const { status, json } = await this.request("/api/health", { method: "GET", signal: controller.signal, noAuth: true });
+                    if (status === 200 && json && typeof json === "object" && "data" in json && this.isSuccess(json)) this.reportHealth(base, json.data);
                     // 2xx indicates healthy; 404 indicates a legacy server (connection still allowed)
                     // 2xx 表示健康，404 表示旧版服务端（也允许连接）
                     const isOk = (status >= 200 && status < 300) || status === 404;
@@ -235,6 +246,9 @@ export class HttpApiService {
             // 进一步校验业务状态码（若返回的是 JSON）
             try {
                 const json = (await res.clone().json()) as ApiResponse<unknown>;
+                if (res.ok && this.isSuccess(json) && (!res.url || isAllowedRedirect(probeUrl, res.url, this.plugin.settings.allowedRedirectDomains))) {
+                    this.reportHealth(base, json.data);
+                }
                 return (res.ok || res.status === 404) && (res.status === 404 || this.isSuccess(json));
             } catch {
                 // Fall back to HTTP status code when the response is not JSON
