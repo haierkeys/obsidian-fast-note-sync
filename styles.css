@@ -2361,17 +2361,32 @@
   color: var(--text-warning);
   animation: fns-loading-pulsate 1s infinite ease-in-out;
 }
+.fns-sync-log-container .fns-sync-log-item .fns-sync-log-path, .fns-sync-log-container .fns-sync-log-item .fns-sync-log-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 4px;
+  padding-inline: 5px;
+  line-height: 1.45;
+}
+.fns-sync-log-container .fns-sync-log-item .fns-sync-log-path .fns-log-detail-icon, .fns-sync-log-container .fns-sync-log-item .fns-sync-log-message .fns-log-detail-icon {
+  flex: none;
+  width: 14px;
+  height: 1.45em;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+.fns-sync-log-container .fns-sync-log-item .fns-sync-log-path .fns-log-detail-icon svg, .fns-sync-log-container .fns-sync-log-item .fns-sync-log-message .fns-log-detail-icon svg {
+  width: 14px;
+  height: 14px;
+}
 .fns-sync-log-container .fns-sync-log-item .fns-sync-log-path {
   font-size: 11px;
-  margin-top: 4px;
   color: var(--text-muted);
   word-break: break-all;
   background-color: rgba(0, 0, 0, 0.03);
-  padding: 2px 4px;
+  padding-block: 2px;
   border-radius: 2px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 .fns-sync-log-container .fns-sync-log-item .fns-sync-log-path .fns-path-label {
   flex: 1;
@@ -2413,7 +2428,6 @@
 .fns-sync-log-container .fns-sync-log-item .fns-sync-log-message {
   overflow-wrap: anywhere;
   font-size: var(--font-ui-smaller);
-  margin-top: 4px;
   color: var(--text-normal);
 }
 .fns-sync-log-container .fns-sync-log-item .fns-sync-log-footer {
@@ -2739,7 +2753,7 @@
   }
 }
 
-.fns-inline-icon, .fns-sync-log-message .lucide-icon {
+.fns-inline-icon {
   display: inline-flex;
   vertical-align: middle;
   margin-inline-end: var(--size-2-2);

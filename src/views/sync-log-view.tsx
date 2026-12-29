@@ -1575,6 +1575,7 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
                                             activatePath();
                                         }}
                                     >
+                                        <LucideIcon icon="folder" size={14} className="fns-log-detail-icon" />
                                         <span className="fns-path-label">
                                             {log.path}
                                             {isOpenable && <LucideIcon icon="external-link" className="fns-path-open-icon" />}
@@ -1598,8 +1599,12 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
                                     }
                                     return (
                                         <div className="fns-sync-log-message">
-                                            {log.action.startsWith("VaultScanning_") && log.status === "pending" && <LucideIcon icon="search" size={13} />}
-                                            {renderedMessage}
+                                            <LucideIcon
+                                                icon={log.action.startsWith("VaultScanning_") && log.status === "pending" ? "search" : "message-square-text"}
+                                                size={14}
+                                                className="fns-log-detail-icon"
+                                            />
+                                            <span>{renderedMessage}</span>
                                         </div>
                                     );
                                 })()}
