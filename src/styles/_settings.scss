@@ -18,6 +18,22 @@
   white-space: pre-wrap;
 }
 
+.fns-modal-preview-message {
+  color: var(--text-normal);
+  background-color: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  padding: 12px;
+  margin-bottom: 20px;
+  max-height: min(50vh, 360px);
+  overflow: auto;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .fast-note-sync-settings-tag {
   border-top: none;
   padding: 0;
