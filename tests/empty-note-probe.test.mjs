@@ -10,6 +10,7 @@ import { loadTsModule } from "./helpers/load_ts.mjs";
 class TFile { constructor(p) { this.path = p; this.stat = { size: 0, mtime: 5, ctime: 1 }; } }
 const logs = [];
 const helpers = new Proxy({
+  readVaultNoteText: (app, file) => app.vault.read(file),
   isPathExcluded: () => false,
   checkAndNotifyCaseConflict: () => false,
   hashContent: (s) => `h${s.length}`,
