@@ -463,6 +463,7 @@ export default {
   "ui.button.goto_feedback": "Github フィードバックリンクへ移動",
   "ui.title.notice": "フィードバック通知",
 
+  "mirror.pickFile": "単一ファイルの同期 · ローカルとクラウドを検索",
   "mirror.pullFile": "このファイルをダウンロード",
   "mirror.pushFile": "このファイルをアップロード",
   "mirror.pullFileHint": "クラウド版を使う場合、このローカルファイルだけを更新します。上書き前の内容は .trash に保存します。",

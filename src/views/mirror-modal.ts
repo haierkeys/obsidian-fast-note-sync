@@ -1,4 +1,4 @@
-import { Modal, Setting } from "obsidian";
+import { FuzzySuggestModal, Modal, Setting, Notice } from "obsidian";
 import type FastSync from "../main";
 import { $ } from "../i18n/lang";
 import { MirrorReview, type Change, type Direction, type FileTarget } from "../lib/sync/mirror";
@@ -79,5 +79,47 @@ export class MirrorModal extends Modal {
   onClose() {
     this.opened = false;
     this.contentEl.empty();
+  }
+}
+
+type FileChoice = { path:string; direction:"pull" | "push" };
+
+export async function pickMirrorFile(plugin: FastSync, loaded: () => boolean) {
+  const {api, apiToken, vault} = plugin.settings;
+  const server = plugin.runApi;
+  const current = () => loaded() && plugin.settings.api === api && plugin.settings.apiToken === apiToken &&
+    plugin.settings.vault === vault && plugin.runApi === server;
+  if (!plugin.settings.manualSyncEnabled || !plugin.settings.syncEnabled || !plugin.websocket.isAuth) {
+    new Notice($("mirror.requirements"));
+    return;
+  }
+  const notice = new Notice($("mirror.scanning"), 0);
+  try {
+    const items = await new MirrorReview(plugin, "pull", current, loaded).fileOptions();
+    if (!current()) return;
+    if (!items.length) {
+      new Notice($("mirror.empty"));
+      return;
+    }
+    class Picker extends FuzzySuggestModal<FileChoice> {
+      getItems() { return items; }
+      getItemText(item: FileChoice) {
+        return $(item.direction === "pull" ? "mirror.pullFile" : "mirror.pushFile") + " · " + item.path;
+      }
+      onChooseItem(item: FileChoice) {
+        if (!current() || !plugin.canMirrorFile(item.direction, item.path)) {
+          new Notice($("mirror.fileUnavailable"));
+          return;
+        }
+        plugin.openMirrorReview(item.direction, item.path);
+      }
+    }
+    const picker = new Picker(plugin.app);
+    picker.setPlaceholder($("mirror.pickFile"));
+    picker.open();
+  } catch {
+    if (current()) new Notice($("mirror.fileUnavailable"));
+  } finally {
+    notice.hide();
   }
 }

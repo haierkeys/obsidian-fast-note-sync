@@ -286,3 +286,33 @@ test("explicit attachment deletion rechecks cloud absence and acknowledged local
     assert.equal(t.sent.length+t.backups.size,0);
   }
 });
+
+test("file picker lists eligible directions without history or local content reads", async () => {
+  const f = fixture("pull", {"new.md":"n","local.png":"x","gone.png":"x","Both.md":"a","same.md":"b"},
+    {"cloud.pdf":"x","gone.png":null,"both.md":"b","same.md":"b","skip/a.md":"ignored"});
+  f.plugin.app.vault.readBinary = () => { throw Error("unexpected local read"); };
+  const choices = async () => Array.from(await f.review.fileOptions(), row => row.direction + " " + row.path).sort();
+  assert.deepEqual(await choices(), ["pull cloud.pdf","pull same.md","push local.png","push new.md","push same.md"]);
+  f.plugin.settings.readonlySyncEnabled = true;
+  assert.deepEqual(await choices(), ["pull cloud.pdf","pull same.md"]);
+  f.plugin.settings.vault = "other";
+  await assert.rejects(choices);
+  assert.equal(f.sent.length, 0);
+});
+
+test("explicit local trash is bound to the reviewed attachment without accessing the server", async () => {
+  const path = "Café.png";
+  const f = fixture("pull", {[path]:"local","keep.md":"unchanged"}, {}, {path});
+  f.plugin.api.mirrorRequest = () => assert.fail("local operation contacted server");
+  const stale = await f.review.prepareLocalTrash();
+  f.files.get(path).text = "other";
+  await assert.rejects(stale);
+  assert.equal(f.files.size, 2);
+  const confirmed = await f.review.prepareLocalTrash();
+  await confirmed();
+  assert.equal(f.backups.get(path), "other");
+  assert.deepEqual([...f.files.keys()], ["keep.md"]);
+  await assert.rejects(confirmed);
+  await assert.rejects(fixture("pull", {"n.md":"note"}, {}, {path:"n.md"}).review.prepareLocalTrash());
+  await assert.rejects(fixture("pull", {[path]:"x"}).review.prepareLocalTrash());
+});

@@ -463,6 +463,7 @@ export default {
   "ui.button.goto_feedback": "Github 피드백 링크로 이동",
   "ui.title.notice": "피드백 알림",
 
+  "mirror.pickFile": "단일 파일 동기화 · 로컬 및 서버 파일 검색",
   "mirror.pullFile": "이 파일만 내려받기",
   "mirror.pushFile": "이 파일만 올리기",
   "mirror.pullFileHint": "클라우드 버전으로 이 로컬 파일만 업데이트합니다. 덮어쓰기 전에 기존 내용을 .trash에 백업합니다.",

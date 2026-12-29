@@ -10,8 +10,8 @@ import { AppWithInternal } from "./lib/utils/types";
 import { LocalStorageManager } from "./lib/storage/local_storage_manager";
 import { ConcurrencyLimiter } from "./lib/sync/concurrency_limiter";
 import { ConfigHashManager } from "./lib/storage/config_hash_manager";
-import { canMirrorFile } from "./lib/sync/mirror";
-import { MirrorModal } from "./views/mirror-modal";
+import { canMirrorFile, MirrorReview } from "./lib/sync/mirror";
+import { MirrorModal, pickMirrorFile } from "./views/mirror-modal";
 import { RecycleBinModal } from "./views/recycle-bin-modal";
 import { FileCloudPreview } from "./lib/storage/file_cloud_preview";
 import { FileHashManager } from "./lib/storage/file_hash_manager";
@@ -67,6 +67,18 @@ export default class FastSync extends Plugin {
 
   canMirrorFile(direction: "pull" | "push", path: string) {
     return this.mirrorLoaded && canMirrorFile(this, direction, path);
+  }
+
+  prepareVariantTrash(path: string, current: () => boolean) {
+    return new MirrorReview(this, "pull", current, () => this.mirrorLoaded, {path}).prepareLocalTrash();
+  }
+
+  async compareMirrorFile(path: string, current: () => boolean) {
+    if (!this.canMirrorFile("pull", path)) return;
+    const review = new MirrorReview(this, "pull", current, () => this.mirrorLoaded, {path});
+    const [row] = await review.scan();
+    if (!row.local || !row.remote || !current()) return;
+    return row.op === "verify";
   }
 
   openMirrorReview(direction: "pull" | "push", path?: string) {
@@ -1137,6 +1149,11 @@ export default class FastSync extends Plugin {
       // 2. 注册命令。
       this.mirrorLoaded = true;
       this.register(() => { this.mirrorLoaded = false; });
+      this.addCommand({
+        id: "mirror-single-file",
+        name: $("mirror.pickFile"),
+        callback: () => pickMirrorFile(this, () => this.mirrorLoaded),
+      });
       for (const direction of ["pull", "push", "cleanup"] as const) {
         this.addCommand({
           id: "mirror-" + direction,

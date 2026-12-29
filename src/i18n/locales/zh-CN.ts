@@ -463,6 +463,7 @@ export default {
   "ui.button.goto_feedback": "跳转 Github 反馈链接",
   "ui.title.notice": "反馈提示",
 
+  "mirror.pickFile": "单文件同步 · 搜索本地与云端文件",
   "mirror.pullFile": "单向拉取此文件",
   "mirror.pushFile": "单向推送此文件",
   "mirror.pullFileHint": "云端版本正确时，只更新这个本地文件。覆盖前将旧内容备份到 .trash。",

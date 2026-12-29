@@ -250,6 +250,62 @@ export class MirrorReview {
     return {kind, path, op, local, remote, excluded:false};
   }
 
+  // Explicit, local-only disposal after a failed Unicode variant lookup. Never infer
+  // deletion from an empty remote search or route this through a vault mirror.
+  async prepareLocalTrash() {
+    this.guard();
+    check(this.target && !this.target.retryDelete && this.direction === "pull");
+    const path = this.target.path;
+    const p = this.p, vault = p.app.vault;
+    const original = vault.getFileByPath(path);
+    const before = await this.local(path);
+    this.guard();
+    check(original && before?.kind === "file" && before.digest && !active.has(p));
+    return async () => {
+      this.guard();
+      check(!active.has(p));
+      active.add(p);
+      try {
+        check(await p.lockManager.withLock(path, async () => {
+          this.guard();
+          check(same(before, await this.local(path)) && vault.getFileByPath(path) === original);
+          this.guard();
+          await vault.adapter.trashLocal(path);
+          check(!await vault.adapter.exists(path));
+          this.guard();
+          p.fileHashManager.removeFileHash(path);
+          p.lastSyncMtime.delete(path);
+          return true;
+        }));
+      } finally {
+        active.delete(p);
+      }
+    };
+  }
+
+  // List both sides without reading local bytes or requiring any history records.
+  async fileOptions() {
+    check(!this.target && this.direction === "pull");
+    const remote = await this.remote();
+    const files = this.p.app.vault.getAllLoadedFiles().filter((file): file is TFile => file instanceof TFile);
+    const paths = new Set([...files.map(file => file.path), ...remote.keys()]);
+    const names = new Map<string, string>();
+    for (const path of paths) {
+      const key = normalizePath(path).toLowerCase();
+      names.set(key, names.has(key) ? "" : path);
+    }
+    const options: {path:string; direction:"pull" | "push"}[] = [];
+    for (const path of names.values()) {
+      if (!path) continue;
+      const row = remote.get(path);
+      if (row && (!live(row) || row.kind === "folder" || !allowed(this.p, row))) continue;
+      if (row && canMirrorFile(this.p, "pull", path)) options.push({path, direction:"pull"});
+      if (canMirrorFile(this.p, "push", path)) options.push({path, direction:"push"});
+    }
+    this.guard();
+    return options;
+  }
+
   async scan() {
     this.guard();
     this.reviewed = [];

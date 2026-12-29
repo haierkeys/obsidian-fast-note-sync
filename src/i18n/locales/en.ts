@@ -463,6 +463,7 @@ export default {
   "ui.button.goto_feedback": "Go to GitHub feedback link",
   "ui.title.notice": "Feedback Notice",
 
+  "mirror.pickFile": "Sync one file · Search local and remote files",
   "mirror.pullFile": "Pull this file",
   "mirror.pushFile": "Push this file",
   "mirror.pullFileHint": "Choose the cloud version to update only this local file. Any previous local contents will be backed up in .trash.",
