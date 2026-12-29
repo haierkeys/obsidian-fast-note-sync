@@ -12,20 +12,15 @@ interface HistoryDetailProps {
     path: string;
 }
 
-/**
- * Render the detail of a note history version (original content or diff lines).
- * 渲染笔记历史版本详情（原始内容或差异行）。
- * @param props Component props: content, diffs, display flags and path / 组件属性：内容、差异、显示开关与路径
- * @returns Rendered history detail element / 渲染后的历史详情元素
- */
 export const HistoryDetail: React.FC<HistoryDetailProps> = ({ content, diffs, showOnlyDiff, showOriginal, path }) => {
-    // Process diff data and convert it into lines
     // 处理差异数据，将其转换为行
     const renderLines = () => {
+        const safeContent = content || "";
+        const safeDiffs = diffs?.length ? diffs : [{ Type: 0, Text: safeContent }];
+
         if (showOriginal) {
-            // Show content only, without diffs
             // 只显示内容，不显示差异
-            const contentLines = content.split('\n');
+            const contentLines = safeContent.split('\n');
             return contentLines.map((line, index) => (
                 <div key={index} className="history-detail-line type-normal">
                     <div className="line-number">{index + 1}</div>
@@ -49,9 +44,9 @@ export const HistoryDetail: React.FC<HistoryDetailProps> = ({ content, diffs, sh
         let currentLine: Line = { segments: [], hasChange: false };
         let lineNumberCounter = 1;
 
-        diffs.forEach(diff => {
+        safeDiffs.forEach(diff => {
             const type = diff.Type === 1 ? 'add' : diff.Type === -1 ? 'delete' : 'normal';
-            const textLines = diff.Text.split('\n');
+            const textLines = (diff.Text || "").split('\n');
 
             textLines.forEach((text, index) => {
                 if (index > 0) {
@@ -59,8 +54,13 @@ export const HistoryDetail: React.FC<HistoryDetailProps> = ({ content, diffs, sh
                     currentLine = { segments: [], hasChange: false };
                 }
 
-                if (text !== "" || textLines.length === 1) {
-                    currentLine.segments.push({ type, text });
+                const isLineTerminatedHere = index < textLines.length - 1;
+                const hasContentOrNewline = text !== "" || isLineTerminatedHere;
+
+                if (hasContentOrNewline) {
+                    if (text !== "" || type !== 'normal') {
+                        currentLine.segments.push({ type, text });
+                    }
                     if (type !== 'normal') {
                         currentLine.hasChange = true;
                     }
@@ -70,7 +70,9 @@ export const HistoryDetail: React.FC<HistoryDetailProps> = ({ content, diffs, sh
                 }
             });
         });
-        lines.push(currentLine);
+        if (currentLine.segments.length > 0 || currentLine.lineNumber !== undefined || currentLine.hasChange || lines.length === 0) {
+            lines.push(currentLine);
+        }
 
         const filteredLines = showOnlyDiff
             ? lines.filter(line => line.hasChange)
@@ -105,9 +107,11 @@ export const HistoryDetail: React.FC<HistoryDetailProps> = ({ content, diffs, sh
     const [copied, setCopied] = React.useState(false);
 
     const handleCopy = () => {
-        void navigator.clipboard.writeText(content).then(() => {
+        void navigator.clipboard.writeText(content || "").then(() => {
             setCopied(true);
             window.setTimeout(() => setCopied(false), 2000);
+        }).catch((err) => {
+            console.error("Failed to copy history content:", err);
         });
     };
 
