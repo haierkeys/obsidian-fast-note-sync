@@ -83,6 +83,7 @@ export async function scanVaultForSync(
   options: {
     context: string;
     isLoadLastTime: boolean;
+    deepScan?: boolean;
     shouldSyncNotes: boolean;
     shouldSyncConfigs: boolean;
     hashingLogId: string;
@@ -90,6 +91,7 @@ export async function scanVaultForSync(
 ): Promise<VaultScanResult> {
   const { context, isLoadLastTime, shouldSyncNotes, shouldSyncConfigs, hashingLogId } = options;
 
+  const deepScan = !isLoadLastTime && options.deepScan === true;
   const notes: SnapFile[] = [],
     files: SnapFile[] = [],
     configs: SnapFile[] = [],
@@ -113,6 +115,7 @@ export async function scanVaultForSync(
     const MAX_HASH_PER_CYCLE =
       plugin.settings.hashSyncLimitEnabled !== false ? (plugin.settings.hashSyncLimit ?? 20000) : Infinity;
     let hashComputeCount = 0;
+    let limitReached = false;
 
     // PERF: bounded concurrency for cache-miss hash computation (6-way).
     // 性能优化：缓存未命中时使用 6 路有界并发计算哈希。
@@ -208,7 +211,7 @@ export async function scanVaultForSync(
               continue;
             }
 
-            const cachedNoteHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
+            const cachedNoteHash = deepScan ? null : plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
             if (cachedNoteHash !== null) {
               const baseHash = plugin.fileHashManager.getPathHash(file.path);
               notes.push({
@@ -221,7 +224,10 @@ export async function scanVaultForSync(
                 ...(baseHash !== null ? { baseHash } : { baseHashMissing: true }),
               });
             } else {
-              if (hashComputeCount >= MAX_HASH_PER_CYCLE) continue;
+              if (hashComputeCount >= MAX_HASH_PER_CYCLE) {
+                limitReached = true;
+                continue;
+              }
               hashComputeCount++;
               const notePath = file.path,
                 noteMtime = file.stat.mtime,
@@ -270,7 +276,7 @@ export async function scanVaultForSync(
               continue;
             }
 
-            const cachedFileHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
+            const cachedFileHash = deepScan ? null : plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
             if (cachedFileHash !== null) {
               const baseHash = plugin.fileHashManager.getPathHash(file.path);
               plugin.syncState?.announcedUploadHashes?.set(file.path, cachedFileHash);
@@ -284,7 +290,10 @@ export async function scanVaultForSync(
                 ...(baseHash !== null ? { baseHash } : { baseHashMissing: true }),
               });
             } else {
-              if (hashComputeCount >= MAX_HASH_PER_CYCLE) continue;
+              if (hashComputeCount >= MAX_HASH_PER_CYCLE) {
+                limitReached = true;
+                continue;
+              }
               hashComputeCount++;
               const attPath = file.path,
                 attMtime = file.stat.mtime,
@@ -325,6 +334,9 @@ export async function scanVaultForSync(
       await Promise.all(Array.from(hashInFlight));
     }
 
+    // A deep scan must not send a partial inventory when the user's hash cap
+    // is reached. Normal rounds retain the existing cache and batching policy.
+    if (deepScan && limitReached) throw Error("DEEP_SCAN_LIMIT");
     commitScannedHashes(plugin.scannedNoteHashes, (m) => plugin.fileHashManager.bulkSetFromScanned(m));
     commitScannedHashes(plugin.scannedFileHashes, (m) => plugin.fileHashManager.bulkSetFromScanned(m));
     dump(`[ScanPerf] Scan done: ${hashComputeCount}/${MAX_HASH_PER_CYCLE} hashes computed, notes=${notes.length}, files=${files.length}, folders=${folders.length}`);
@@ -442,7 +454,7 @@ export async function scanVaultForSync(
         });
       }
 
-      let contentHash = plugin.configHashManager.getValidHash(path, stat.mtime, stat.size);
+      let contentHash = deepScan ? null : plugin.configHashManager.getValidHash(path, stat.mtime, stat.size);
       if (contentHash === null) {
         try {
           contentHash = await hashFileAsync(plugin.app, path);

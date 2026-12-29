@@ -3286,6 +3286,60 @@
   flex: 1 1 auto;
 }
 
+button.fns-log-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+}
+@media (pointer: coarse) {
+  button.fns-log-retry-btn {
+    min-height: 44px;
+  }
+}
+
+.fns-summary-header:has(.fns-log-retry-btn),
+.fns-sync-log-item-header:has(.fns-log-retry-btn) {
+  flex-wrap: wrap;
+}
+
+.fns-solutions {
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.fns-solutions > code {
+  display: block;
+  margin-block: 6px;
+  white-space: normal;
+  font-size: var(--font-ui-small);
+}
+.fns-solutions button.fns-solution {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 12px;
+  width: 100%;
+  min-height: 48px;
+  height: auto;
+  white-space: normal;
+  text-align: start;
+  line-height: 1.45;
+}
+.fns-solutions button.fns-solution > :first-child {
+  color: var(--text-accent);
+}
+.fns-solutions button.fns-solution.is-destructive > :first-child, .fns-solutions button.fns-solution.is-destructive strong {
+  color: var(--text-error);
+}
+.fns-solutions button.fns-solution small {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
 /* Mobile toast & status dot styles / 移动端同步 Toast 与状态点样式 */
 /* ===== 移动端同步 Toast / Mobile Sync Toast ===== */
 .fns-mobile-toast {
@@ -6304,3 +6358,5 @@ body .suggestion-container {
 .fns-clickable {
   cursor: pointer;
 }
+
+/*# sourceMappingURL=styles.css.map */

@@ -44,7 +44,7 @@ response = { status: 403, json: { message: "secret" } };
 const plugin = {
   settings: { api, apiToken: "secret", vault: "A", networkLibrary: "requestUrl", syncEnabled: true },
   syncState: { conflictedPaths: new Set() },
-  websocket: { isAuth: true, isRegister: true },
+  websocket: { isAuth: true, isRegister: true, isConnected: () => true },
   getClientName: () => "device",
 };
 await Promise.all([testConnection(plugin), testConnection(plugin)]);
@@ -60,7 +60,7 @@ timers.values().next().value();
 assert.equal((await pending).result, "timeout");
 assert.equal(timers.size, 0);
 
-const { recoveryFor } = loadTsModule("src/lib/ui/log_recovery.ts");
+const { recoveryChoices } = loadTsModule("src/lib/ui/log_recovery.ts");
 const { SyncLogManager } = loadTsModule("src/lib/sync/sync_log_manager.ts", {
   globals: { window },
   mocks: {
@@ -73,17 +73,37 @@ manager.init(plugin);
 manager.addOrUpdateLog({ id: "1", action: "NoteModify", type: "receive", path: "note.md", status: "error" }, { skipPersist: true });
 const [log] = manager.getLogs();
 assert.equal(manager.canRecover(log), true);
-assert.equal(recoveryFor(log, plugin), "sync");
+const choices = (row, client = plugin) => [...recoveryChoices(row, client)];
+assert.deepEqual(choices(log), ["history", "sync"]);
 for (const extPath of ["file:/external", "obsidian://open?vault=A", "C:/Users/note.md", "/etc/passwd", "../escape.md", "  "]) {
-  assert.equal(recoveryFor({ ...log, path: extPath }, plugin), undefined);
+  assert.deepEqual(choices({ ...log, path: extPath }), []);
 }
-assert.equal(recoveryFor({ ...log, code: 307 }, plugin), "settings");
-assert.equal(recoveryFor({ ...log, code: 455 }, plugin), "recycle");
+for (const status of ["success", "pending", "cancelled", "info"]) {
+  assert.deepEqual(choices({ ...log, status }), []);
+}
+assert.deepEqual(choices({ ...log, code: 307 }), ["settings"]);
+const file = { ...log, path: "a.png", category: "attachment", action: "FileModify", status: "warning" };
+assert.deepEqual(choices({ ...file, code: 455 }), ["recycle", "inspect", "sync"]);
+const round = { ...log, action: "SyncFailed", path: undefined };
+assert.deepEqual(choices(round), ["probe", "sync", "full", "deep", "settings"]);
+const mirror = {
+  ...plugin, settings: { ...plugin.settings, manualSyncEnabled: true },
+  canMirrorFile: () => true, openMirrorReview() {}, reviewLocalAttachmentDeletion() {},
+  app: { vault: { getFileByPath: path => ({ path }) } },
+};
+assert.deepEqual(choices(round, mirror), ["probe", "sync", "full", "deep", "pullVault", "pushVault", "settings"]);
+assert.deepEqual(choices(file, mirror), ["inspect", "pullFile", "pushFile", "sync"]);
+const deletion = { ...file, status: "error", action: "FileDelete", localDelete: true };
+assert.deepEqual(choices(deletion, mirror), ["retryDelete", "recycle", "inspect", "sync"]);
+assert.deepEqual(choices({ ...deletion, code: 459 }, mirror), ["recycle", "inspect", "sync"]);
+mirror.settings.readonlySyncEnabled = true;
+assert.ok(!choices(round, mirror).includes("pushVault"));
+assert.ok(!choices(file, mirror).includes("pushFile"));
 plugin.syncState.conflictedPaths.add("note.md");
-assert.equal(recoveryFor(log, plugin), "conflict");
+assert.deepEqual(choices(log), ["conflict", "history"]);
 plugin.syncState.conflictedPaths.clear();
 plugin.websocket.isAuth = false;
-assert.equal(recoveryFor(log, plugin), "probe");
+assert.deepEqual(choices(log), ["probe", "settings"]);
 plugin.settings.vault = "B";
 assert.equal(manager.canRecover(log), false);
 plugin.settings.vault = "A";
@@ -92,4 +112,4 @@ assert.equal(manager.canRecover(log), false);
 plugin.settings.api = api;
 manager.resolveFailures(["NoteModify"], "note.md");
 assert.equal(manager.canRecover(log), false);
-assert.equal(recoveryFor(manager.getLogs()[0], plugin), undefined);
+assert.deepEqual(choices(manager.getLogs()[0]), []);

@@ -43,7 +43,9 @@ export function logRows(logs: SyncLog[], developer: boolean): SyncLog[] {
                 pending.delete(key);
                 if (index !== undefined) {
                     const start = rows[index];
-                    rows[index] = { ...log, id: start.id, timestamp: start.timestamp,
+                    // Recovery checks the live error object, not its send placeholder.
+                    rows[index] = log.status === "error" || log.status === "warning" ? log :
+                        { ...log, id: start.id, timestamp: start.timestamp,
                         clientName: log.clientName || start.clientName };
                     continue;
                 }

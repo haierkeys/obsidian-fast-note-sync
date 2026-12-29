@@ -1039,6 +1039,8 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
   }
 
   let keptLocal: TFile | null = null;
+  let trashFailed = false;
+  const {vault, api, apiToken} = plugin.settings;
   await plugin.lockManager.withLock(normalizedPath, async () => {
     const file = plugin.app.vault.getFileByPath(normalizedPath);
     if (file instanceof TFile) {
@@ -1068,7 +1070,9 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
       plugin.addIgnoredFile(normalizedPath);
       plugin.lastSyncPathDeleted.add(normalizedPath);
       try {
+        trashFailed = true;
         await plugin.app.fileManager.trashFile(file);
+        trashFailed = false;
         plugin.fileHashManager.removeFileHash(normalizedPath);
         plugin.lastSyncMtime.delete(normalizedPath);
         // Server deleted the path: drop old upload snapshots and pending hashes so a late old Ack
@@ -1088,8 +1092,12 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
     }
   }, { maxRetries: 5, retryInterval: 100 }).catch((e) => {
     dumpError(`[FastSync] Failed to receiveFileSyncDelete: ${normalizedPath}`, e);
-    const message = e instanceof Error ? e.message : String(e);
-    SyncLogManager.getInstance().addLog("receive", "FileDelete", message, "error", data.path);
+    const code = (e as {code?: unknown})?.code;
+    const reason = e instanceof Error ? e.message : String(e);
+    const message = typeof code === "string" && !reason.includes(code) ? code + " · " + reason : reason;
+    const localDelete = trashFailed && plugin.settings.api === api && plugin.settings.apiToken === apiToken &&
+      plugin.settings.vault === vault && normalizedPath === data.path;
+    SyncLogManager.getInstance().addLog("receive", "FileDelete", message, "error", data.path, vault, {localDelete});
     notifySyncFailureOnce(plugin, data.path, message);
     plugin.fileSyncTasks.failed++;
   });

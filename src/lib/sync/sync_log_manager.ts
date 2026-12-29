@@ -53,6 +53,7 @@ export interface SyncLog {
     automatic?: boolean;
     resolvedAt?: number;
     code?: number;
+    localDelete?: boolean;
     failureIds?: readonly string[];
     id: string;
     timestamp: number;
@@ -288,6 +289,7 @@ export class SyncLogManager {
             // --- 保持原有顺序，避免分页时由于状态更新导致记录在页面间跳变 ---
             // --- Keep original order to prevent items jumping between pages during status updates ---
             // Map.set 更新已存在的 key 不会改变其迭代顺序位置，天然保序
+            if (existingLog.status === "warning") this.untrack(existingLog);
             if (existingLog.status === "error") {
                 this.untrack(existingLog);
                 // Sessions can reuse an ID on retry. Retain the failed attempt separately.
@@ -306,7 +308,7 @@ export class SyncLogManager {
             }
             if (statusChanged) updatedLog.resolvedAt = undefined;
             this.logs.set(log.id, updatedLog);
-            if (updatedLog.status === "error" && !updatedLog.resolvedAt) this.track(updatedLog);
+            if ((updatedLog.status === "error" || updatedLog.status === "warning") && !updatedLog.resolvedAt) this.track(updatedLog);
 
             if (statusChanged) {
                 this.queueOrigin(updatedLog);
@@ -324,7 +326,7 @@ export class SyncLogManager {
             const newLog: SyncLog = {
                 id: log.id,
                 failureIds: log.failureIds,
-                code: log.code,
+                code: log.code, localDelete: log.localDelete,
                 timestamp: log.timestamp || Date.now(),
                 automatic: log.automatic ?? !(this.plugin?.isSyncing && this.plugin.manualLogRound),
                 type: log.type,
@@ -338,8 +340,8 @@ export class SyncLogManager {
             };
             this.logs.set(log.id, newLog);
             this.queueOrigin(newLog);
+            if (newLog.status === "warning" || newLog.status === "error") this.track(newLog);
             if (newLog.status === 'error') {
-                this.track(newLog);
                 this.onStatusTransition(log.id, undefined, 'error');
             }
             mirrorSyncLog?.(newLog);
@@ -372,7 +374,7 @@ export class SyncLogManager {
                 const sent = [baseAction];
                 if (action.includes("Commit")) matches.push(baseAction);
                 if (action === "FileUploadAck" || action === "FileCommitAck") {
-                    matches.push("FileUploadCheck", "FileUpload", "FileUploadAck", "FileCommit", "FileCommitAck");
+                    matches.push("FileDeleteConflict", "FileUploadCheck", "FileUpload", "FileUploadAck", "FileCommit", "FileCommitAck");
                     sent.push("FileUpload", "FileCommit", "FileModify");
                 }
                 if (action === "SettingModifyAck" || action === "SettingCommitAck") {
@@ -444,7 +446,7 @@ export class SyncLogManager {
 
     public canRecover(log: SyncLog): boolean {
         const settings = this.plugin?.settings;
-        return !!settings && log.status === "error" && !log.resolvedAt && this.logs.get(log.id) === log &&
+        return !!settings && (log.status === "error" || log.status === "warning") && !log.resolvedAt && this.logs.get(log.id) === log &&
             log.vault === settings.vault && this.openFailures.get(log.path || "")?.get(log.id) === settings.api;
     }
 
@@ -463,7 +465,7 @@ export class SyncLogManager {
         for (const [id,server] of rows) {
             const log = this.logs.get(id);
             if (!log || (type && type !== log.type) || log.vault !== vault || server !== (this.plugin?.settings.api || "") ||
-                log.status !== "error" || log.resolvedAt || !actions.includes(log.action)) continue;
+                (log.status !== "error" && log.status !== "warning") || log.resolvedAt || !actions.includes(log.action)) continue;
             this.logs.set(id,{...log,resolvedAt:Date.now()});
             this.untrack(log);
             if (this.unreadFailures.delete(id)) unread = true;
@@ -501,7 +503,7 @@ export class SyncLogManager {
             if (!path) continue;
             for (const [id, server] of Array.from(rows.entries())) {
                 const log = this.logs.get(id);
-                if (!log || log.vault !== vault || server !== currentServer || log.status !== "error" || log.resolvedAt) continue;
+                if (!log || log.vault !== vault || server !== currentServer || (log.status !== "error" && log.status !== "warning") || log.resolvedAt) continue;
                 if (!predicate(path, log)) continue;
                 this.logs.set(id, { ...log, resolvedAt: now });
                 this.untrack(log);
@@ -532,6 +534,7 @@ export class SyncLogManager {
     private evictOldestNonError(): boolean {
         for (const [key, log] of this.logs) {
             if (log.status !== 'error') {
+                if (log.status === 'warning') this.untrack(log);
                 this.logs.delete(key);
                 return true;
             }
@@ -644,7 +647,7 @@ export class SyncLogManager {
         }
     }
 
-    public addLog(type: LogType, action: string, message?: string, status: LogStatus = 'success', path?: string, vault?: string, opts?: { skipPersist?: boolean; clientName?: string; code?: number }) {
+    public addLog(type: LogType, action: string, message?: string, status: LogStatus = 'success', path?: string, vault?: string, opts?: { skipPersist?: boolean; clientName?: string; code?: number; localDelete?: boolean }) {
         const id = Math.random().toString(36).substring(2, 11);
         this.addOrUpdateLog({
             id,
@@ -655,7 +658,7 @@ export class SyncLogManager {
             path,
             vault,
             clientName: opts?.clientName,
-            code: opts?.code,
+            code: opts?.code, localDelete: opts?.localDelete,
             timestamp: Date.now()
         }, opts);
         return id;
@@ -849,7 +852,7 @@ export class SyncLogManager {
             const normalized = log.path.replace(/\\/g, "/").replace(/\/+$/, "");
             if (normalized !== from) continue;
             if (this.plugin && log.vault && log.vault !== this.plugin.settings.vault) continue;
-            const moved = { ...log, path: to, latestDevice: undefined };
+            const moved = { ...log, path: to, latestDevice: undefined, localDelete: undefined };
             const server = this.openFailures.get(log.path)?.get(id);
             if (server !== undefined) {
                 this.untrack(log);
