@@ -2243,7 +2243,7 @@
   display: inline-flex;
   align-items: center;
   flex: none;
-  gap: 2px;
+  gap: 1px;
   padding: 0 1px;
   margin: 0;
   height: 1.35em;
@@ -2258,8 +2258,8 @@
   background: transparent;
 }
 .fns-sync-log-container .fns-sync-log-item button.fns-log-retry-btn svg {
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
 }
 .fns-sync-log-container .fns-sync-log-item button.fns-log-retry-btn:hover, .fns-sync-log-container .fns-sync-log-item button.fns-log-retry-btn:focus-visible {
   background: var(--background-modifier-hover);

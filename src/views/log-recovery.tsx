@@ -152,6 +152,6 @@ export function RecoveryButton({log, plugin, title}: {log: SyncLog; plugin: Reco
             event.stopPropagation();
             if (available()) openSolutions(plugin, log, title);
         }}>
-        <LucideIcon icon="wrench" size={14} />{label}
+        <LucideIcon icon="wrench" size={12} />{label}
     </button>;
 }

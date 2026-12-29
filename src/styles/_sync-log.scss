@@ -584,7 +584,7 @@
       display: inline-flex;
       align-items: center;
       flex: none;
-      gap: 2px;
+      gap: 1px;
       padding: 0 1px;
       margin: 0;
       height: 1.35em;
@@ -598,7 +598,7 @@
       box-shadow: none;
       background: transparent;
 
-      svg { width: 14px; height: 14px; }
+      svg { width: 12px; height: 12px; }
       &:hover, &:focus-visible { background: var(--background-modifier-hover); }
 
       @media (pointer: coarse) {
