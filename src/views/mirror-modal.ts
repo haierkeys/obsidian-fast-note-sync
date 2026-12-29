@@ -1,18 +1,22 @@
 import { Modal, Setting } from "obsidian";
 import type FastSync from "../main";
 import { $ } from "../i18n/lang";
-import { MirrorReview, type Change, type Direction } from "../lib/sync/mirror";
+import { MirrorReview, type Change, type Direction, type FileTarget } from "../lib/sync/mirror";
 
 export class MirrorModal extends Modal {
   private opened = false;
 
-  constructor(private plugin: FastSync, private direction: Direction, private loaded: () => boolean) {
+  constructor(private plugin: FastSync, private direction: Direction, private loaded: () => boolean,
+              private target?: FileTarget, private onSuccess?: () => void) {
     super(plugin.app);
   }
 
   onOpen() {
     this.opened = true;
-    this.setTitle($(`mirror.${this.direction}`));
+    const title = this.target?.retryDelete ? $("mirror.retryDelete") : this.target
+      ? $(this.direction === "pull" ? "mirror.pullFile" : "mirror.pushFile") : $(`mirror.${this.direction}`);
+    this.setTitle(title);
+    this.contentEl.addClass("fns-mirror-review");
     const {settings, websocket} = this.plugin;
     if (!settings.manualSyncEnabled || !settings.syncEnabled || !websocket.isAuth ||
         (this.direction !== "pull" && settings.readonlySyncEnabled)) {
@@ -20,9 +24,12 @@ export class MirrorModal extends Modal {
       return;
     }
     this.contentEl.createEl("p", {text: settings.vault + " · " + (this.plugin.runApi || settings.api)});
-    this.contentEl.createEl("p", {text: this.direction === "cleanup" ? $("mirror.cleanupHint") : $("mirror.warning")});
+    const hint = this.target?.retryDelete ? $("mirror.retryDeleteHint") : this.target
+      ? $(this.direction === "pull" ? "mirror.pullFileHint" : "mirror.pushFileHint")
+      : $(this.direction === "cleanup" ? "mirror.cleanupHint" : "mirror.warning");
+    this.contentEl.createEl("p", {text: hint});
     const status = this.contentEl.createEl("p", {text: $("mirror.scanning")});
-    const review = new MirrorReview(this.plugin, this.direction, () => this.opened, this.loaded);
+    const review = new MirrorReview(this.plugin, this.direction, () => this.opened, this.loaded, this.target);
     void review.scan().then(changes => {
       if (!this.opened) return;
       if (!changes.length) {
@@ -41,7 +48,7 @@ export class MirrorModal extends Modal {
           controls.empty();
           list.empty();
           for (const c of chosen) list.createEl("p", {text: $(`mirror.${c.op}`) + " · " + c.path});
-          new Setting(controls).setName($(`mirror.${this.direction}`)).addButton(confirm => confirm
+          new Setting(controls).setName(title).addButton(confirm => confirm
             .setButtonText($("mirror.apply")).setClass("mod-warning").onClick(async () => {
               controls.empty();
               list.empty();
@@ -49,6 +56,7 @@ export class MirrorModal extends Modal {
               updateProgress(0);
               try {
                 await review.apply(chosen, updateProgress);
+                if (this.loaded()) this.onSuccess?.();
               } catch {
                 status.setText($("mirror.failed") + " " + review.completed + " / " + chosen.size);
               }
@@ -65,7 +73,7 @@ export class MirrorModal extends Modal {
         }));
       }
       update();
-    }).catch(() => status.setText($("mirror.failed")));
+    }).catch(() => status.setText($(this.target ? "mirror.fileUnavailable" : "mirror.failed")));
   }
 
   onClose() {

@@ -17,7 +17,7 @@ class TFile {
   }
 }
 class TFolder {}
-const { MirrorReview, planMirror, parseMirrorItems } = loadTsModule("src/lib/sync/mirror.ts", {
+const { MirrorReview, planMirror, parseMirrorItems, canMirrorFile } = loadTsModule("src/lib/sync/mirror.ts", {
   globals: { crypto: webcrypto, atob, btoa },
   mocks: {
     obsidian: { TFile, TFolder, normalizePath: x => x.replace(/^\/+/, "") },
@@ -37,7 +37,7 @@ function item(path, text = "", kind = "note") {
   return { path, kind, digest: digest(text), size: bytes(text).byteLength, mtime: 1, revision: revision(text) };
 }
 const inventory = (...list) => new Map(list.map(x => [x.path, x]));
-function fixture(direction, local = {}, remote = {}) {
+function fixture(direction, local = {}, remote = {}, target) {
   const files = new Map(), backups = new Map(), sent = [], hashes = new Map();
   const vault = {
     configDir: ".obsidian",
@@ -58,7 +58,7 @@ function fixture(direction, local = {}, remote = {}) {
   for (const [path, text] of Object.entries(local)) files.set(path, new TFile(vault, path, text));
   const plugin = {
     app: { vault },
-    interrupted: new Set(),
+    interrupted: new Set(), lastSyncMtime: new Map(),
     settings: { syncEnabled: true, manualSyncEnabled: true, vault: "v", apiToken: "token", api: "local" },
     syncState: {
       conflictedPaths: new Set(), pendingFileRenames: [],
@@ -66,7 +66,7 @@ function fixture(direction, local = {}, remote = {}) {
         "DeleteNotePaths","DeleteFolderPaths","DeleteFilePaths"].map(key => ["pending" + key, new Set()]))
     },
     fileDownloadSessions: new Set(),
-    fileHashManager: { isReady: () => true, setFileHash: (path, hash) => hashes.set(path, hash), removeFileHash: path => hashes.delete(path) },
+    fileHashManager: { isReady: () => true, getPathHash: path => hashes.get(path), setFileHash: (path, hash) => hashes.set(path, hash), removeFileHash: path => hashes.delete(path) },
     folderSnapshotManager: { isReady: () => true },
     websocket: {
       isAuth: true, ws: {}, isRegister: true,
@@ -82,12 +82,15 @@ function fixture(direction, local = {}, remote = {}) {
       }
       const params = new URLSearchParams(query), path = params.get("path");
       if (params.has("check")) return { path, revision: plugin.revived ? revision("new") : "absent" };
-      const items = kind === "note" ? Object.entries(remote).filter(([name]) => !path || name === path)
-        .map(([name, text]) => ({ ...item(name, text), content: btoa(plugin.corrupt ? "bad" : text) })) : [];
+      const items = Object.entries(remote)
+        .filter(([name]) => (!path || name === path) && kind === (name.endsWith(".md") ? "note" : "file"))
+        .map(([name, text]) => text === null
+          ? { ...item(name, "", kind), revision:"deleted:1" }
+          : { ...item(name, text, kind), content: btoa(plugin.corrupt ? "bad" : text) });
       return { items, count: items.length };
     } }
   };
-  const review = new MirrorReview(plugin, direction, () => !plugin.closed, () => true);
+  const review = new MirrorReview(plugin, direction, () => !plugin.closed, () => true, target);
   return { plugin, files, backups, sent, hashes, review, apply: list => review.apply(new Set(list), () => {}) };
 }
 
@@ -171,4 +174,115 @@ test("cleanup takes only selected remote extras or excluded items and never touc
   await f.apply([excluded]);
   assert.deepEqual(f.sent.map(x => x.path), ["skip/x.md"]);
   assert.equal(f.files.get("skip/x.md").text, "local");
+});
+
+test("push without history reads and sends only the exact local file, without remote cleanup", async () => {
+  const path = "folder/one.json";
+  const f = fixture("push", {[path]:"new","other.md":"more"}, {"cloud.md":"keep"}, {path});
+  f.plugin.app.vault.readBinary = file => {
+    assert.equal(file.path, path);
+    return bytes(file.text);
+  };
+  const list = await f.review.scan();
+  assert.equal(list.length,1);
+  assert.equal(list[0].op,"create");
+  assert.equal(f.sent.length,0);
+  await f.apply(list);
+  assert.deepEqual(f.sent.map(x => [x.path, x.op, x.base]), [[path,"put","absent"]]);
+  assert.deepEqual([...f.hashes], [[path,digest("new")]]);
+});
+
+test("single note pull backs up just the target and preserves local extras", async () => {
+  const path = "a.md";
+  const f = fixture("pull", {[path]:"old","extra.md":"keep"}, {[path]:"new","other.md":"ignore"}, {path});
+  f.plugin.settings.readonlySyncEnabled = true;
+  assert.equal(canMirrorFile(f.plugin,"pull",path),true);
+  assert.equal(canMirrorFile(f.plugin,"push",path),false);
+  const list = await f.review.scan();
+  assert.equal(list[0].op,"replace");
+  await f.apply(list);
+  assert.equal(f.files.get(path).text,"new");
+  assert.equal(f.files.get("extra.md").text,"keep");
+  assert.equal(f.files.has("other.md"),false);
+  assert.deepEqual([...f.backups.values()],["old"]);
+  assert.deepEqual([...f.hashes], [[path,digest("new")]]);
+});
+
+test("identical copies repair only the reviewed baseline, with no transfer", async () => {
+  for (const direction of ["pull","push"]) {
+    const path = "same.bin";
+    const f = fixture(direction, {[path]:"same"}, {[path]:"same"}, {path});
+    f.hashes.set(path,"stale");
+    const list = await f.review.scan();
+    assert.equal(list[0].op,"verify");
+    await f.apply(list);
+    assert.equal(f.hashes.get(path),digest("same"));
+    assert.equal(f.sent.length+f.backups.size,0);
+  }
+});
+
+test("single-file requests never fall back to vault mirroring, cleanup, deletion or revival", async () => {
+  const path = "one.md";
+  for (const f of [
+    fixture("cleanup", {}, {[path]:"a"},{path}),
+    fixture("push", {}, {[path]:"a"},{path}),
+    fixture("pull", {[path]:"a"}, {}, {path}),
+    fixture("push", {[path]:"a"}, {[path]:null}, {path}),
+    fixture("pull", {[path]:"a"}, {[path]:null}, {path}),
+    fixture("pull", {[path]:"a"}, {"ONE.md":"b"}, {path}),
+    fixture("push", {[path]:"a"}, {}, {path:""}),
+    fixture("pull", {[path]:"a"}, {}, {path,retryDelete:true})
+  ]) {
+    await assert.rejects(f.review.scan());
+    assert.equal(f.sent.length+f.backups.size,0);
+  }
+});
+
+test("single-file scope rejects aliases, stale choices, pending writes and protected paths", async () => {
+  const path = "safe.bin";
+  for (const invalidate of [
+    f => { f.plugin.app.vault.adapter.getRealPath = () => "alias.bin"; },
+    f => { f.plugin.syncState.pendingUploadHashes.add(path); },
+    f => { f.plugin.syncState.conflictedPaths.add(path); },
+    f => { f.plugin.interrupted.add(path); },
+    f => { f.files.get(path).text = "NEW"; },
+    f => { f.plugin.settings.apiToken = "new"; }
+  ]) {
+    const f = fixture("pull", {[path]:"old"}, {[path]:"new"}, {path});
+    const list = await f.review.scan();
+    for (const name of ["", "../a.md", "config/x.json", ".obsidian/x.json", "skip/a.bin"]) {
+      assert.equal(canMirrorFile(f.plugin,"pull",name),false);
+    }
+    assert.throws(() => {list[0].op="delete";});
+    invalidate(f);
+    await assert.rejects(f.apply(list));
+    assert.equal(f.backups.size+f.sent.length+f.hashes.size,0);
+  }
+});
+
+test("explicit attachment deletion rechecks cloud absence and acknowledged local bytes", async () => {
+  const path = "one.bin", target = {path,retryDelete:true};
+  const f = fixture("pull", {[path]:"old","other.bin":"keep"}, {}, target);
+  await assert.rejects(f.review.scan());
+  f.hashes.set(path,digest("old"));
+  await f.apply(await f.review.scan());
+  assert.equal(f.files.has(path),false);
+  assert.equal(f.files.get("other.bin").text,"keep");
+  assert.deepEqual([...f.backups.values()],["old"]);
+  assert.equal(f.hashes.has(path),false);
+  assert.equal(f.sent.length,0);
+  for (const invalidate of [
+    t => { t.plugin.revived=true; },
+    t => { t.hashes.delete(path); },
+    t => { t.files.get(path).text="NEW"; },
+    t => { t.plugin.syncState.pendingUploadHashes.add(path); }
+  ]) {
+    const t = fixture("pull", {[path]:"old"}, {}, target);
+    t.hashes.set(path,digest("old"));
+    const list = await t.review.scan();
+    invalidate(t);
+    await assert.rejects(t.apply(list));
+    assert.ok(t.files.has(path));
+    assert.equal(t.sent.length+t.backups.size,0);
+  }
 });

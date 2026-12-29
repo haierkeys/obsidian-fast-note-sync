@@ -10,6 +10,7 @@ import { AppWithInternal } from "./lib/utils/types";
 import { LocalStorageManager } from "./lib/storage/local_storage_manager";
 import { ConcurrencyLimiter } from "./lib/sync/concurrency_limiter";
 import { ConfigHashManager } from "./lib/storage/config_hash_manager";
+import { canMirrorFile } from "./lib/sync/mirror";
 import { MirrorModal } from "./views/mirror-modal";
 import { RecycleBinModal } from "./views/recycle-bin-modal";
 import { FileCloudPreview } from "./lib/storage/file_cloud_preview";
@@ -61,6 +62,23 @@ export default class FastSync extends Plugin {
   // Settings tab.
   // 设置面板。
   settingTab: SettingTab
+
+  private mirrorLoaded = false;
+
+  canMirrorFile(direction: "pull" | "push", path: string) {
+    return this.mirrorLoaded && canMirrorFile(this, direction, path);
+  }
+
+  openMirrorReview(direction: "pull" | "push", path?: string) {
+    if (path !== undefined && !this.canMirrorFile(direction, path)) return;
+    new MirrorModal(this, direction, () => this.mirrorLoaded, path === undefined ? undefined : {path}).open();
+  }
+
+  reviewLocalAttachmentDeletion(path: string, onSuccess?: () => void) {
+    if (!this.canMirrorFile("pull", path) || !this.app.vault.getFileByPath(path) || /\.md$/i.test(path)) return;
+    new MirrorModal(this, "pull", () => this.mirrorLoaded, {path, retryDelete:true}, onSuccess).open();
+  }
+
   // Plugin settings.
   // 插件设置。
   settings: PluginSettings
@@ -1117,13 +1135,15 @@ export default class FastSync extends Plugin {
 
       // 2. Register commands.
       // 2. 注册命令。
-      let loaded = true;
-      this.register(() => { loaded = false; });
+      this.mirrorLoaded = true;
+      this.register(() => { this.mirrorLoaded = false; });
       for (const direction of ["pull", "push", "cleanup"] as const) {
         this.addCommand({
           id: "mirror-" + direction,
           name: $(`mirror.${direction}`),
-          callback: () => new MirrorModal(this, direction, () => loaded).open(),
+          callback: () => direction === "cleanup"
+            ? new MirrorModal(this, direction, () => this.mirrorLoaded).open()
+            : this.openMirrorReview(direction),
         });
       }
 

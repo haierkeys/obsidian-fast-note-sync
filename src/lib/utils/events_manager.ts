@@ -410,7 +410,17 @@ export class EventManager {
 
   private watchFileMenu = (menu: Menu, file: TAbstractFile) => {
     if (isExternalPath(file.path)) return
-    if (!(file instanceof TFile) || !file.path.endsWith(".md")) return
+    if (!(file instanceof TFile)) return
+    const path = file.path
+    for (const direction of ["pull", "push"] as const) {
+      if (!this.plugin.canMirrorFile(direction, path)) continue
+      menu.addItem(item => item.setTitle($(direction === "pull" ? "mirror.pullFile" : "mirror.pushFile"))
+        .setIcon(direction === "pull" ? "cloud-download" : "cloud-upload")
+        .onClick(() => {
+          if (this.plugin.app.vault.getFileByPath(path) === file) this.plugin.openMirrorReview(direction, path)
+        }))
+    }
+    if (!path.endsWith(".md")) return
 
     menu.addItem((item: MenuItem) => {
       item

@@ -5,6 +5,7 @@ import { FileCloudPreview } from "../storage/file_cloud_preview";
 import { generateUUID, hashArrayBuffer, hashContent, isFolderSyncPathExcluded, isLargeBinarySyncRisk, isPathInConfigSyncDirs } from "../utils/helpers";
 
 export type Direction = "push" | "pull" | "cleanup";
+export type FileTarget = { readonly path: string; readonly retryDelete?: boolean };
 type Kind = "note" | "file" | "folder";
 interface Item {
   kind: Kind;
@@ -18,7 +19,7 @@ interface Item {
 export interface Change {
   path: string;
   kind: Kind;
-  op: "create" | "replace" | "delete";
+  op: "create" | "replace" | "delete" | "verify";
   excluded: boolean;
   local?: Item;
   remote?: Item;
@@ -111,6 +112,30 @@ export function planMirror(p: FastSync, direction: Direction, local: Inventory, 
       (a.op === "delete" ? b.path.length - a.path.length : a.path.length - b.path.length));
 }
 
+// File-menu and log actions never infer a vault-wide operation from an empty path.
+// 文件菜单和日志入口不能将空路径解释成全库操作。
+function eligibleFile(p: FastSync, path: string, direction: Direction) {
+  if (direction === "cleanup" || !safePath(path) || isFolderSyncPathExcluded(path, p) ||
+      p.syncState.conflictedPaths.has(path)) return false;
+  const vault = p.app.vault;
+  const file = vault.getAbstractFileByPath(path);
+  if (!file && direction === "push") return false;
+  if (file && (!(file instanceof TFile) || file.path !== path || file.vault !== vault)) return false;
+  const adapter = vault.adapter as typeof vault.adapter & { getRealPath?: (path: string) => string };
+  try {
+    const physical = adapter.getRealPath?.(path);
+    if (physical && normalizePath(physical) !== path) return false;
+  } catch { return false; }
+  return allowed(p, {path, kind: path.toLowerCase().endsWith(".md") ? "note" : "file",
+    size: file?.stat.size ?? 0, mtime: 0, digest: "", revision: ""});
+}
+
+export function canMirrorFile(p: FastSync, direction: "pull" | "push", path: string) {
+  return p.settings.manualSyncEnabled && p.settings.syncEnabled && p.websocket.isAuth &&
+    !active.has(p) && !p.isSyncing && !p.isSyncRequesting && !p.syncState.activeSyncContext &&
+    (direction === "pull" || !p.settings.readonlySyncEnabled) && eligibleFile(p, path, direction);
+}
+
 function scope(p: FastSync) {
   const s = p.settings;
   return JSON.stringify([s.api, s.vault, s.apiToken, p.runApi, s.syncExcludeFolders, s.syncExcludeExtensions,
@@ -125,13 +150,17 @@ export class MirrorReview {
   private detached = false;
   completed = 0;
 
-  constructor(private p: FastSync, private direction: Direction, private open: () => boolean, private loaded: () => boolean) {
+  constructor(private p: FastSync, private direction: Direction, private open: () => boolean, private loaded: () => boolean,
+              private readonly target?: FileTarget) {
+    if (target) this.target = Object.freeze({...target});
     this.original = scope(p);
     this.socket = p.websocket.ws;
   }
 
   private guard() {
     const p = this.p, s = p.syncState;
+    if (this.target) check(eligibleFile(p, this.target.path, this.direction) &&
+      (!this.target.retryDelete || this.direction === "pull"));
     check(this.loaded() && this.open() && this.original === scope(p) && p.settings.syncEnabled && p.settings.manualSyncEnabled &&
       p.settings.vault && p.settings.apiToken && (this.direction === "pull" || !p.settings.readonlySyncEnabled) &&
       !p.isSyncing && !p.isSyncRequesting && !s.activeSyncContext && !s.pendingSyncType &&
@@ -148,6 +177,10 @@ export class MirrorReview {
       this.guard();
       const entries = parseMirrorItems(kind, await this.p.api.mirrorRequest(kind));
       for (const entry of entries) {
+        if (this.target && entry.path !== this.target.path) {
+          check(normalizePath(entry.path).toLowerCase() !== this.target.path.toLowerCase());
+          continue;
+        }
         const before = rows.get(entry.path);
         if (before) {
           check(!live(entry) || !live(before));
@@ -182,10 +215,52 @@ export class MirrorReview {
     return item;
   }
 
+  // A sampled hash cannot establish that a large attachment is unchanged.
+  // 大附件的采样哈希无法证明其内容没有未同步的修改。
+  private async checkDeletion(item: Item) {
+    const p = this.p;
+    check(item.kind === "file" && item.size <= 10 * 1024 * 1024);
+    const file = p.app.vault.getFileByPath(item.path);
+    check(file && file.path === item.path);
+    const bytes = await p.app.vault.readBinary(file);
+    check(bytes.byteLength === item.size && await digest(bytes) === item.digest);
+    const hash = await hashArrayBuffer(bytes);
+    this.guard();
+    check(p.fileHashManager.getPathHash(item.path) === hash &&
+      p.app.vault.getFileByPath(item.path) === file && file.stat.mtime === item.mtime && file.stat.size === item.size);
+  }
+
+  private async scanFile(target: FileTarget, remote?: Item): Promise<Change> {
+    const {path} = target;
+    const local = await this.local(path);
+    this.guard();
+    const kind = path.toLowerCase().endsWith(".md") ? "note" : "file";
+    check(!remote || (remote.kind === kind && allowed(this.p, remote)));
+    check(!local || (local.kind === kind && local.digest));
+    const right = live(remote);
+    if (target.retryDelete) {
+      check(local && !right);
+      await this.checkDeletion(local);
+      return {kind, path, op:"delete", local, remote, excluded:false};
+    }
+    // Missing sources and remote tombstones never authorize deletion or resurrection.
+    // 来源缺失或远端已有删除记录时，禁止将单文件传输升级为删除或复活。
+    check(this.direction === "pull" ? right : local && (!remote || right));
+    const op = !local || !right ? "create" : local.digest === right.digest ? "verify" : "replace";
+    return {kind, path, op, local, remote, excluded:false};
+  }
+
   async scan() {
     this.guard();
     this.reviewed = [];
     const remote = await this.remote();
+    if (this.target) {
+      const change = await this.scanFile(this.target, remote.get(this.target.path));
+      if (change.local) Object.freeze(change.local);
+      if (change.remote) Object.freeze(change.remote);
+      this.reviewed = [Object.freeze(change)];
+      return this.reviewed.slice();
+    }
     const local: Inventory = new Map();
     for (const file of this.p.app.vault.getAllLoadedFiles()) {
       if (file.path === "/" || !safePath(file.path)) continue;
@@ -207,7 +282,17 @@ export class MirrorReview {
     check(!p.syncState.conflictedPaths.has(path) && !hasPendingDownloadCommit(p, path) && same(local, await this.local(path)));
     this.guard();
     let body = new ArrayBuffer(0);
-    if (this.direction === "pull") {
+    if (this.target) {
+      check(path === this.target.path && kind !== "folder" && (op === "delete") === !!this.target.retryDelete);
+    }
+    if (op === "verify") {
+      // Only repair the selected baseline. No write is needed on either side.
+      // 两端内容相同时仅修复所选路径的同步基准。
+      const file = vault.getFileByPath(path);
+      check(file && local && remote && local.digest === remote.digest);
+      body = await vault.readBinary(file);
+      check(await digest(body) === remote.digest);
+    } else if (this.direction === "pull") {
       if (op === "delete") {
         const revision = remote?.kind === kind ? remote.revision : "absent";
         const response = await p.api.mirrorRequest(kind, "&check=1&path=" + encodeURIComponent(path) +
@@ -233,6 +318,10 @@ export class MirrorReview {
           const children = await vault.adapter.list(path);
           check(!children.files.length && !children.folders.length);
           this.guard();
+        }
+        if (this.target) {
+          check(local && old instanceof TFile);
+          await this.checkDeletion(local);
         }
         await vault.adapter.trashLocal(path);
         check(!await vault.adapter.exists(path));
@@ -276,12 +365,20 @@ export class MirrorReview {
     this.guard();
     if (op === "delete") {
       if (kind === "folder") p.folderSnapshotManager.removeFolder(path);
-      else p.fileHashManager.removeFileHash(path);
+      else {
+        p.fileHashManager.removeFileHash(path);
+        if (this.target) p.lastSyncMtime.delete(path);
+      }
     } else if (kind === "folder") {
       p.folderSnapshotManager.setFolderMtime(path, Date.now());
     } else {
       const hash = kind === "note" ? hashContent(new TextDecoder("utf-8", {ignoreBOM: true}).decode(body)) : await hashArrayBuffer(body);
       this.guard();
+      if (this.target) {
+        const current = await this.local(path);
+        check(current && current.digest === (this.direction === "pull" ? remote : local)?.digest);
+        this.guard();
+      }
       p.fileHashManager.setFileHash(path, hash);
     }
   }
