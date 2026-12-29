@@ -53,7 +53,9 @@ export class ConflictResolveModal extends Modal {
     localContent: string,
     serverContent: string,
     baseContent: string,
-    serverHash: string
+    serverHash: string,
+    private localUnreadable = false,
+    private remoteUnreadable = false,
   ) {
     super(app);
     this.plugin = plugin;
@@ -90,15 +92,21 @@ export class ConflictResolveModal extends Modal {
       text: $("ui.conflict.modal_desc") || "本地版本和远端版本为只读对照，请在最右侧的「冲突解决版本」中编辑出最终内容，然后点击下方「解决冲突」进行保存和提交。"
     });
 
+    const hasUnreadableSide = this.localUnreadable || this.remoteUnreadable;
+    if (hasUnreadableSide) {
+      container.createDiv({ cls: "conflict-unreadable-banner", text: $("ui.conflict.read_warning"), attr: { role: "alert" } });
+    }
     const diffWrap = container.createDiv({ cls: "conflict-resolve-diff-wrap" });
 
-    const localDiffLines = computeDiffLines(this.baseContent || "", this.localContent);
-    const remoteDiffLines = computeDiffLines(this.baseContent || "", this.serverContent);
+    const localDiffLines = this.localUnreadable ? [] : computeDiffLines(this.baseContent || "", this.localContent);
+    const remoteDiffLines = this.remoteUnreadable ? [] : computeDiffLines(this.baseContent || "", this.serverContent);
 
     const localScrollEl = this.createDiffColumn(
       diffWrap,
       ($("ui.conflict.local_title") || "本地版本"),
       localDiffLines,
+      this.localUnreadable,
+      !this.localContent,
       ($("ui.conflict.use_local") || "使用本地->"),
       () => {
         if (this.editorEl) {
@@ -113,6 +121,8 @@ export class ConflictResolveModal extends Modal {
       diffWrap,
       ($("ui.conflict.server_title") || "远端版本"),
       remoteDiffLines,
+      this.remoteUnreadable,
+      !this.serverContent,
       ($("ui.conflict.use_remote") || "使用远端->"),
       () => {
         if (this.editorEl) {
@@ -125,6 +135,8 @@ export class ConflictResolveModal extends Modal {
 
     const { textarea, lineNumbers } = this.createEditorColumn(diffWrap);
     this.editorEl = textarea;
+    let edited = false;
+    textarea.addEventListener("input", event => { if (event.isTrusted) edited = true; });
 
     // Mobile tab switcher: insert a tab bar before the diff columns
     // 移动端 Tab 切换器：在差异列之前插入标签栏，窄屏每次只显示一列
@@ -364,6 +376,10 @@ export class ConflictResolveModal extends Modal {
       cls: "mod-cta"
     });
     resolveBtn.onClickEvent(async () => {
+      if (hasUnreadableSide && !edited && !this.editorEl.value.trim()) {
+        new Notice($("ui.conflict.read_warning"));
+        return;
+      }
       this.resolved = true;
       resolveBtn.disabled = true;
       cancelBtn.disabled = true;
@@ -449,6 +465,8 @@ export class ConflictResolveModal extends Modal {
     parent: HTMLElement,
     title: string,
     diffLines: DiffLine[],
+    unreadable: boolean,
+    empty: boolean,
     actionText?: string,
     actionCallback?: () => void
   ): HTMLDivElement {
@@ -459,6 +477,12 @@ export class ConflictResolveModal extends Modal {
     const header = col.createDiv({ cls: "conflict-col-header" });
     const titleEl = header.createDiv({ cls: "col-title" });
     titleEl.createSpan({ text: title });
+    if (unreadable || empty) {
+      titleEl.createSpan({
+        cls: "conflict-side-badge " + (unreadable ? "is-unreadable" : "is-empty"),
+        text: unreadable ? $("ui.conflict.non_empty_unreadable") : $("ui.conflict.empty_file"),
+      });
+    }
     // Legend badges
     // 图例标签
     titleEl.createSpan({ cls: "tag-add", text: $("ui.history.added") || "+新增" });
@@ -486,7 +510,7 @@ export class ConflictResolveModal extends Modal {
 
     // Action button if provided
     // 如果提供了自定义动作按钮（如“使用本地”/“使用云端”）则渲染它
-    if (actionText && actionCallback) {
+    if (!unreadable && actionText && actionCallback) {
       const actionBtn = btnGroup.createEl("button", { text: actionText });
       actionBtn.onClickEvent(() => {
         actionCallback();
@@ -497,6 +521,7 @@ export class ConflictResolveModal extends Modal {
     // 差异内容展示区
     const content = col.createDiv({ cls: "conflict-diff-content" });
 
+    if (unreadable) return content;
     // Large-file fallback: diff was skipped in computeDiffLines, show a hint
     // instead of per-line rendering to keep the modal responsive.
     // 大文件降级：computeDiffLines 已跳过差异计算，这里改为显示提示，避免逐行渲染卡死。
@@ -622,7 +647,7 @@ export class ConflictResolveModal extends Modal {
     // Editable textarea initialized with local content
     // 可编辑文本框，初始内容为本地最新内容
     const textarea = editorContainer.createEl("textarea", { cls: "conflict-editor-textarea" });
-    textarea.value = this.localContent;
+    textarea.value = this.localUnreadable ? this.serverContent : this.localContent;
 
     // Helper to dynamically update the line numbers column with shadow element height measurements
     // 基于影子节点高度动态精确更新行号列表的辅助函数，解决 textarea 长文本自动折行导致的行号错位问题
