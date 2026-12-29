@@ -183,10 +183,12 @@ export async function scanVaultForSync(
         if (file instanceof TFile) {
           if (isPathExcluded(file.path, plugin)) continue;
           if (file.extension === "md") {
+            const cachedNoteHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
             if (
               isLoadLastTime &&
               file.stat.mtime < Number(plugin.localStorageManager.getMetadata("lastNoteSyncTime")) &&
-              plugin.fileHashManager.getPathHash(file.path) !== null &&
+              cachedNoteHash !== null &&
+              cachedNoteHash === plugin.fileHashManager.getPathHash(file.path) &&
               !plugin.pendingNoteModifies.has(file.path) &&
               !plugin.syncState.conflictedPaths.has(file.path)
             ) {
@@ -208,7 +210,6 @@ export async function scanVaultForSync(
               continue;
             }
 
-            const cachedNoteHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
             if (cachedNoteHash !== null) {
               const baseHash = plugin.fileHashManager.getPathHash(file.path);
               notes.push({
@@ -227,12 +228,14 @@ export async function scanVaultForSync(
                 noteMtime = file.stat.mtime,
                 noteCtime = file.stat.ctime,
                 noteSize = file.stat.size;
+              const current = plugin.fileHashManager.scanGuard(file);
               await scheduleHashTask(async () => {
                 try {
                   const contentHash = await Promise.race([
                     (typeof readVaultNoteText === "function" ? readVaultNoteText(plugin.app, file) : plugin.app.vault.read(file)).then((content) => hashContentAsync(content)),
                     new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error(`Hash timeout`)), 15000)),
                   ]);
+                  if (!current()) return;
                   plugin.scannedNoteHashes.set(notePath, { hash: contentHash, mtime: noteMtime, size: noteSize });
                   const baseHash = plugin.fileHashManager.getPathHash(notePath);
                   notes.push({
@@ -261,16 +264,17 @@ export async function scanVaultForSync(
                 FileCloudPreview.isRestrictedType("." + file.extension));
             if (skipSync) continue;
 
+            const cachedFileHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
             if (
               isLoadLastTime &&
               file.stat.mtime < Number(plugin.localStorageManager.getMetadata("lastFileSyncTime")) &&
-              plugin.fileHashManager.getPathHash(file.path) !== null &&
+              cachedFileHash !== null &&
+              cachedFileHash === plugin.fileHashManager.getPathHash(file.path) &&
               !plugin.pendingUploadHashes.has(file.path)
             ) {
               continue;
             }
 
-            const cachedFileHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
             if (cachedFileHash !== null) {
               const baseHash = plugin.fileHashManager.getPathHash(file.path);
               plugin.syncState?.announcedUploadHashes?.set(file.path, cachedFileHash);
@@ -290,12 +294,14 @@ export async function scanVaultForSync(
                 attMtime = file.stat.mtime,
                 attCtime = file.stat.ctime,
                 attSize = file.stat.size;
+              const current = plugin.fileHashManager.scanGuard(file);
               await scheduleHashTask(async () => {
                 try {
                   const contentHash = await Promise.race([
                     hashFileAsync(plugin.app, attPath),
                     new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error(`Hash timeout`)), 15000)),
                   ]);
+                  if (!current()) return;
                   plugin.scannedFileHashes.set(attPath, { hash: contentHash, mtime: attMtime, size: attSize });
                   plugin.syncState?.announcedUploadHashes?.set(attPath, contentHash);
                   const baseHash = plugin.fileHashManager.getPathHash(attPath);
