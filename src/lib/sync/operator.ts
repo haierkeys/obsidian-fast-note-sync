@@ -597,14 +597,28 @@ export const handleSync = async function (
       plugin.configSyncEnd = true;
     }
 
+    const isFullEnabledScope = syncMode === "auto";
+    if (isFullEnabledScope) {
+      await plugin.websocket?.waitForReplayHead?.();
+      if (plugin.syncState.activeSyncContext !== context) return;
+    }
+    plugin.syncState.replayCursorEligibleThisRound = isFullEnabledScope;
+    const floors = plugin.websocket?.prepareReplay?.(isFullEnabledScope);
     const scanResult = await scanVaultForSync(plugin, {
       context,
       isLoadLastTime,
       shouldSyncNotes,
       shouldSyncConfigs,
       hashingLogId,
+      replayFloors: floors,
     });
-    if (scanResult.aborted) return;
+    if (scanResult.aborted) {
+      if (plugin.syncState.activeSyncContext === context || plugin.syncState.activeSyncContext === null) {
+        plugin.syncState.replayCursorEligibleThisRound = false;
+        plugin.websocket?.finishReplay?.(false);
+      }
+      return;
+    }
 
     const { noteData, fileData, configData, folderData } = scanResult;
 
@@ -637,6 +651,8 @@ export const handleSync = async function (
   } catch (error) {
     dump("Sync failed with error: " + (error instanceof Error ? error.message : String(error)));
     if (plugin.syncState.activeSyncContext === context) {
+      plugin.syncState.replayCursorEligibleThisRound = false;
+      plugin.websocket?.finishReplay?.(false);
       plugin.syncState.activeSyncContext = null;
       plugin.updateStatusBar($("ui.status.failed") || "Sync Failed");
       window.setTimeout(() => plugin.updateStatusBar(""), 10000);

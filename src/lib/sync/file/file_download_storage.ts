@@ -253,6 +253,26 @@ export class FileDownloadStorage {
   }
 
   /**
+   * Stop a windowed download session's credit controller and notify the server once to cancel
+   * the window when terminated before all chunks complete.
+   * 停止窗口下载会话的信用控制器，并在未收齐分片提前终止时向服务端发送至多一次取消帧。
+   * @param plugin Plugin instance / 插件实例
+   * @param session Download session to stop / 待停止的下载会话
+   * @param notifyServer Whether to send the `-1` cancel control frame to the server / 是否向服务端发送 `-1` 取消控制帧
+   */
+  stopDownloadWindow(plugin: FastSync, session: FileDownloadSession, notifyServer: boolean): void {
+    session.credits?.stop();
+    const isWindowed = Boolean(session.windowed || session.credits);
+    if (!notifyServer || !isWindowed || session.windowCancelSent || session.isCompleting) {
+      return;
+    }
+    session.windowCancelSent = true;
+    if (session.sessionId) {
+      plugin.websocket?.requestChunk?.(session.sessionId, -1);
+    }
+  }
+
+  /**
    * Clean up a download session (memory, ownership, temp dir, and task/page bookkeeping).
    * 清理下载会话（释放内存、所有权、临时目录并归账完成/失败）。
    * @param plugin Plugin instance / 插件实例
@@ -266,6 +286,7 @@ export class FileDownloadStorage {
     releaseOwner: (session: FileDownloadSession) => void,
     failed = false,
   ): Promise<void> {
+    this.stopDownloadWindow(plugin, session, !session.isCompleting);
     this.releaseSessionMemory(session);
     releaseOwner(session);
     plugin.fileDownloadSessions.delete(session.sessionId);
@@ -298,6 +319,7 @@ export class FileDownloadStorage {
     releaseOwner: (session: FileDownloadSession) => void,
     releaseSlot = true,
   ): Promise<void> {
+    this.stopDownloadWindow(plugin, session, !session.isCompleting);
     dumpError(`File download failed: ${session.path} (${session.sessionId}) - ${message}`);
     const completedCount = this.getCompletedDownloadChunks(session);
     SyncLogManager.getInstance().addOrUpdateLog({
@@ -345,6 +367,7 @@ export class FileDownloadStorage {
       if (plugin.fileDownloadSessions.get(key) !== session || session.isCompleting) {
         continue;
       }
+      this.stopDownloadWindow(plugin, session, true);
       plugin.fileDownloadSessions.delete(key);
       // Temp sessions have an empty sessionId: clean up by their own temp dir name, never the whole temp-chunks base
       // 临时会话 sessionId 为空：用其自身临时目录名清理，绝不能以空 id 删除整个 temp-chunks 目录
@@ -367,6 +390,7 @@ export class FileDownloadStorage {
   cancelAllSessions(plugin: FastSync): void {
     if (!plugin.fileDownloadSessions || plugin.fileDownloadSessions.size === 0) return;
     for (const [key, session] of Array.from(plugin.fileDownloadSessions.entries())) {
+      this.stopDownloadWindow(plugin, session, !session.isCompleting);
       this.releaseSessionMemory(session);
       const sessionId = session.sessionId || session.tempDir?.split("/").pop() || key;
       if (session.tempDir) {

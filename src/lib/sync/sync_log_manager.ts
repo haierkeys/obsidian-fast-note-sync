@@ -419,7 +419,8 @@ export class SyncLogManager {
             "Pong", "Authorization", "ClientInfo", "FileUploadCheck", "FileChunkDownload", "NoteSyncNeedPush", "FileSyncUpdate", "FileSyncChunkDownload",
             "FolderSyncBatchAck", "NoteSyncBatchAck", "FileSyncBatchAck", "SettingSyncBatchAck",
             "FolderSyncPage", "NoteSyncPage", "FileSyncPage", "SettingSyncPage",
-            "FolderSyncPageAck", "NoteSyncPageAck", "FileSyncPageAck", "SettingSyncPageAck"
+            "FolderSyncPageAck", "NoteSyncPageAck", "FileSyncPageAck", "SettingSyncPageAck",
+            "SyncHead", "SyncApplied", "SyncChunkError", "SyncUploadPrefix"
         ];
         if (excludedActions.includes(action)) {
             return;
@@ -506,7 +507,8 @@ export class SyncLogManager {
             "Ping", "Authorization", "ClientInfo", "FileUploadCheck", "FileChunkDownload", "NoteSyncNeedPush",
             "FolderSyncBatchAck", "NoteSyncBatchAck", "FileSyncBatchAck", "SettingSyncBatchAck",
             "FolderSyncPage", "NoteSyncPage", "FileSyncPage", "SettingSyncPage",
-            "FolderSyncPageAck", "NoteSyncPageAck", "FileSyncPageAck", "SettingSyncPageAck"
+            "FolderSyncPageAck", "NoteSyncPageAck", "FileSyncPageAck", "SettingSyncPageAck",
+            "SyncWatch", "SyncChunk", "SyncApplied"
         ];
         if (excludedActions.includes(action)) {
             return;

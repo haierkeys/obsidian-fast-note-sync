@@ -30,6 +30,7 @@ export interface PathHashFile {
 }
 
 export interface ReceiveMessage {
+    receipt?: string;
     vault: string;
     path: string;
     pathHash: string;
@@ -85,6 +86,7 @@ export interface FileUploadMessage {
 }
 
 export interface FileSyncChunkDownloadMessage {
+    window?: boolean;
     path: string;
     contentHash?: string;
     ctime: number;
@@ -96,6 +98,17 @@ export interface FileSyncChunkDownloadMessage {
 }
 
 export interface FileDownloadSession {
+    credits?: import("../sync/download_window").DownloadWindow;
+    /**
+     * Whether this download session used a server-negotiated credit window (`data.window === true`).
+     * 该下载会话是否启用了服务端协商的分片信用窗口（`data.window === true`）。
+     */
+    windowed?: boolean;
+    /**
+     * Guard ensuring the windowed cancel control frame (`requestChunk(sessionId, -1)`) is sent at most once.
+     * 守卫标记，确保窗口取消帧（`requestChunk(sessionId, -1)`）最多发送一次且不会在正常完成后发送。
+     */
+    windowCancelSent?: boolean;
     /**
      * Local state captured when the download was requested; checked before writing.
      * 请求下载时捕获的本地状态；在写盘前校验。
