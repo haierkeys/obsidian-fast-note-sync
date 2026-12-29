@@ -16,6 +16,7 @@ import { FileHashManager } from "./lib/storage/file_hash_manager";
 import { DebugLogManager } from "./lib/utils/debug_log_manager";
 import { SyncLogManager } from "./lib/sync/sync_log_manager";
 import { DebugLogModal } from "./views/debug-log-modal";
+import { PathRuleExplainerModal } from "./views/path-rule-explainer-modal";
 import { setDiagnosticRedactionContext } from "./lib/utils/redact_log";
 import { recordStartupState, copySyncDiagnostics } from "./lib/utils/sync_diagnostics";
 import { VersionManager } from "./lib/utils/version_manager";
@@ -1141,6 +1142,17 @@ export default class FastSync extends Plugin {
           void copySyncDiagnostics(this).then(ok => {
             showSyncNotice(ok ? $("ui.history.copied") : $("setting.support.copy_diagnostics_failed"))
           })
+        },
+      });
+
+      // Explain why a path is synced or skipped, based only on the sync
+      // exclusion rules (whitelist, folders, extensions). Read-only; never modifies settings.
+      // 依据同步排除规则（白名单、目录、扩展名）解释某条路径为何同步或跳过。只读，不修改设置。
+      this.addCommand({
+        id: "explain-path-sync-rules",
+        name: $("ui.path_explainer.command"),
+        callback: () => {
+          new PathRuleExplainerModal(this.app, this).open();
         },
       });
 
