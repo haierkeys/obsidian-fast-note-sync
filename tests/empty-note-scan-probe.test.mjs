@@ -229,6 +229,7 @@ function mkPlugin(fileList, settingsOverride = {}, options = {}) {
     fileHashManager: {
       getPathHash: (p) => (p in baseHashes ? baseHashes[p] : null),
       getValidHash: () => null,
+      scanGuard: () => () => true,
       isBaselineConfirmed: (p) => p in baseHashes,
       getAllPaths: () => [],
       bulkSetFromScanned: noop,
