@@ -1486,6 +1486,11 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
                                                             {$("ui.log.more_entries")} · {limit}/{entryCount}
                                                         </button>
                                                     )}
+                                                    {isRealtimePinned && (
+                                                        <div className="fns-log-realtime-divider" role="separator">
+                                                            <span>{$("ui.log.realtime_end_divider")}</span>
+                                                        </div>
+                                                    )}
                                                 </>
                                             ) : (
                                                 <div className="fns-log-auto-empty" role="status">

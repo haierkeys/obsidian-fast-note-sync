@@ -3984,6 +3984,30 @@ body.is-mobile .conflict-resolve-modal.modal:not(.is-history-compare) .modal-tit
   font-size: var(--font-ui-smaller);
   text-align: center;
 }
+.fns-sync-log-list > .fns-log-auto .fns-log-realtime-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 2px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.4;
+  user-select: none;
+}
+.fns-sync-log-list > .fns-log-auto .fns-log-realtime-divider::before, .fns-sync-log-list > .fns-log-auto .fns-log-realtime-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--background-modifier-border);
+}
+.fns-sync-log-list > .fns-log-auto .fns-log-realtime-divider > span {
+  flex-shrink: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .fns-sync-log-container .fns-log-resolved {
   display: inline-flex;

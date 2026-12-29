@@ -45,6 +45,7 @@ export default {
   "ui.log.file_read_error": "Could not read the sync log.",
   "ui.log.more_entries": "Show more entries",
   "ui.log.realtime_online": "Real-time sync online",
+  "ui.log.realtime_end_divider": "Конец журналов автоматической синхронизации в реальном времени",
   "ui.log.failed_count": "Failed to sync · ${count}",
   "ui.log.expand_all": "Expand all",
   "ui.log.collapse_all": "Collapse all",

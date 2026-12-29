@@ -45,6 +45,7 @@ export default {
   "ui.log.file_read_error": "无法读取同步日志。",
   "ui.log.more_entries": "显示更多记录",
   "ui.log.realtime_online": "实时同步在线",
+  "ui.log.realtime_end_divider": "以上为自动实时同步的日志",
   "ui.log.failed_count": "${count} 项同步失败",
   "ui.log.expand_all": "全部展开",
   "ui.log.collapse_all": "全部收起",
