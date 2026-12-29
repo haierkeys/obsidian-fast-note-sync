@@ -462,6 +462,7 @@
   }
 
   .fns-sync-log-time {
+    position: relative;
     flex-shrink: 0;
     color: var(--fns-log-secondary, var(--text-muted));
     font-size: 12px;
@@ -727,13 +728,23 @@
       background-color: rgb(0 0 0 / 3%);
       padding: 2px 4px;
       border-radius: 2px;
-
-      // 启用弹性布局以水平排列路径与复制图标
-      // Enable flexbox to layout path text and copy icon horizontally
       display: flex;
       align-items: center;
-      justify-content: space-between;
       gap: 6px;
+
+      .fns-path-label {
+        flex: 1;
+        min-width: 0;
+        padding-inline-end: 13px;
+      }
+
+      .fns-path-label .fns-path-open-icon {
+        margin-inline: 3px -13px;
+        vertical-align: -1px;
+        opacity: 0.8;
+
+        svg { width: 10px; height: 10px; }
+      }
 
       .fns-path-copy-icon,
       .fns-path-open-icon {

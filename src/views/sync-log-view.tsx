@@ -137,8 +137,11 @@ function LogDevice({ log }: { log: SyncLog }) {
     </div>;
 }
 
-function LogTime({ timestamp }: { timestamp: number }) {
-    return <time className="fns-sync-log-time">{safeMoment(timestamp).format("HH:mm:ss")}</time>;
+function LogTime({ log, marker = true }: { log: SyncLog; marker?: boolean }) {
+    return <time className="fns-sync-log-time">
+        {marker && <TimelineMarker log={log} />}
+        {safeMoment(log.timestamp).format("HH:mm:ss")}
+    </time>;
 }
 
 type SummaryCategory = "note" | "attachment" | "config" | "folder";
@@ -367,8 +370,7 @@ const SyncSummaryCard = ({ log, jump, plugin }: { log: SyncLog; jump: LogJump; p
     return (
         <div data-log-id={log.id} className={`fns-sync-summary-card ${isFailed ? 'is-failed-card' : ''} ${isCancelled ? 'is-cancelled-card' : ''} ${(!hasChanges || isCancelled) ? 'no-changes-card' : ''}`}>
             <div className={`fns-summary-header ${(hasChanges && !isCancelled) ? 'has-border' : ''}`}>
-                <TimelineMarker log={log} />
-                <LogTime timestamp={log.timestamp} />
+                <LogTime log={log} />
                 <div className="fns-summary-title">
                     {isFailed ? <button type="button" className="fns-summary-link" onClick={() => jump({onlyFailed: true})}>{failureText}</button> :
                     <span>{stats.direction ? oneWayLabel(stats.direction, syncType === "incremental") + " · " + $(isCancelled ? "ui.status.cancelled" : "ui.status.completed") : titleText}</span>}
@@ -415,8 +417,7 @@ const VaultScanningSummaryCard = ({ log }: { log: SyncLog }) => {
     return (
         <div data-log-id={log.id} className="fns-sync-summary-card">
             <div className="fns-summary-header has-border">
-                <TimelineMarker log={log} />
-                <LogTime timestamp={log.timestamp} />
+                <LogTime log={log} />
                 <div className="fns-summary-title">
                     <span>{titleText}</span>
                 </div>
@@ -1447,7 +1448,7 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
                                 >
                                     <div className="fns-log-auto-head">
                                         <span className="fns-timeline-marker fns-timeline-marker-auto" aria-hidden="true">
-                                            <LucideIcon icon="refresh-cw" size={14} />
+                                            <LucideIcon icon={isRealtimePinned ? "wifi-sync" : "refresh-cw"} size={14} />
                                         </span>
                                         <button
                                             type="button"
@@ -1457,7 +1458,7 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
                                                 setExpanded(prev => ({ ...prev, [log.id]: open ? 0 : pageSize }))
                                             }
                                         >
-                                            {log.timestamp > 0 && <LogTime timestamp={log.timestamp} />}
+                                            {log.timestamp > 0 && <LogTime log={log} marker={false} />}
                                             <LucideIcon
                                                 icon={open ? "chevron-down" : "chevron-right"}
                                                 size={16}
@@ -1537,8 +1538,7 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
                         return (
                             <div key={log.id} data-log-id={log.id} className={`fns-sync-log-item fns-sync-log-category-${log.category} fns-sync-log-status-${log.status} fns-sync-log-type-${log.type}`}>
                                 <div className="fns-sync-log-item-header">
-                                    <TimelineMarker log={log} />
-                                    <LogTime timestamp={log.timestamp} />
+                                    <LogTime log={log} />
                                     <span className="fns-sync-log-action">
                                         <LogActionIcon log={log} />
                                         <span className="fns-sync-log-action-text">{rowTitle(log, developer)}</span>
@@ -1556,9 +1556,9 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
                                             <span className="fns-sync-log-progress-percentage">{log.action.startsWith("VaultScanning") ? $("ui.log.overall_progress") + " " : ""}{log.progress}%</span>
                                         )}
                                         <RecoveryButton log={log} plugin={plugin} title={rowTitle(log, developer)} />
-                                        {log.resolvedAt ? <ResolvedTag log={log} /> : (log.status === "error" || log.status === "warning" || log.status === "cancelled") && (
+                                        {log.resolvedAt ? <ResolvedTag log={log} /> : log.status === "cancelled" && (
                                             <span className={`fns-sync-log-status-tag status-${log.status}`}>
-                                                <LucideIcon icon={log.status === "error" ? "circle-alert" : log.status === "warning" ? "alert-triangle" : "circle-x"} size={14} />
+                                                <LucideIcon icon="circle-x" size={14} />
                                             </span>
                                         )}
                                     </div>
@@ -1575,12 +1575,12 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
                                             activatePath();
                                         }}
                                     >
-                                        <span style={{ wordBreak: 'break-all', flex: 1 }}>{log.path}</span>
+                                        <span className="fns-path-label">
+                                            {log.path}
+                                            {isOpenable && <LucideIcon icon="external-link" className="fns-path-open-icon" />}
+                                        </span>
                                         {isCopyable && (
                                             <LucideIcon icon="copy" className="fns-path-copy-icon" />
-                                        )}
-                                        {isOpenable && (
-                                            <LucideIcon icon="external-link" className="fns-path-open-icon" />
                                         )}
                                     </div>
                                 )}
