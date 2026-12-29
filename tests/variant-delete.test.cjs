@@ -89,7 +89,8 @@ const mod = {
               infoCalls.push({ path: filePath, signal, lockedDuringCall: isLocked });
               const record = await fileInfo(filePath, signal);
               const similar = { path: filePath + ".bak" };
-              return { list: record && Boolean(record.isRecycle) === isRecycle ? [similar, record] : [similar] };
+              const list = record && Boolean(record.isRecycle) === isRecycle ? [similar, record] : [similar];
+              return { list, pager: {page:1, totalRows:record?.partial ? 80 : list.length} };
             }
           },
         };
@@ -237,16 +238,26 @@ function fixture(options = {}) {
     assert.equal(E.hasPendingDownloadCommit(f.plugin, nfc), false, "cleared pending marker on real delete");
   }
 
-  // 5. 服务端查询抛错（如 404）：fail-open，照常删除并清除标记
-  // Lookup error (e.g. 404): fail open, delete as before and clear marker.
+  // 5. 服务端查询抛错（如 404）：保留本地文件及标记
+  // Lookup error (e.g. 404): keep the local copy and pending marker.
   resetGlobalState();
   fileInfo = async () => {
     throw new Error("not found");
   };
   f = fixture({ hasFile: true, hasPendingCommit: true });
   await E.receiveFileSyncDelete({ path: nfd }, f.plugin);
-  assert.deepEqual(f.deleted, [nfc], "deleted: lookup failed");
-  assert.equal(E.hasPendingDownloadCommit(f.plugin, nfc), false, "cleared pending marker on delete");
+  assert.deepEqual(f.deleted, [], "failed lookup keeps the local copy");
+  assert.equal(f.plugin.fileSyncTasks.failed, 1);
+  assert.ok(logs.some(l => l[1] === "FileDeleteVariantCheckFailed" && l[3] === "error" && l[4] === nfc));
+  assert.equal(E.hasPendingDownloadCommit(f.plugin, nfc), true, "keep pending marker on lookup error");
+
+  resetGlobalState();
+  fileInfo = async () => ({ path: nfc + ".other", partial:true });
+  f = fixture({hasFile:true, lastFileSyncTime:100});
+  await E.receiveFileSyncDelete({path:nfd, lastTime:200}, f.plugin);
+  assert.deepEqual(f.deleted, [], "a partial list cannot prove absence");
+  assert.equal(f.metadata.get("lastFileSyncTime"), 100);
+  assert.equal(f.plugin.fileSyncTasks.failed, 1);
 
   // 6. 服务端返回 null：照常删除
   // Empty (null) answer: delete as before.
@@ -256,8 +267,8 @@ function fixture(options = {}) {
   await E.receiveFileSyncDelete({ path: nfd }, f.plugin);
   assert.deepEqual(f.deleted, [nfc], "deleted: server returned null");
 
-  // 7. 服务端查询挂起超时：触发 AbortSignal 取消并 fail-open 删除，清理定时器
-  // Lookup hangs past timeout: AbortSignal fires, falls back to delete, and clears timer.
+  // 7. 服务端查询挂起超时：触发 AbortSignal 取消并保留文件，清理定时器
+  // Lookup hangs past timeout: AbortSignal fires, keeps the file, and clears timer.
   resetGlobalState();
   fireLookupTimeoutImmediately = true;
   let abortedSignal = null;
@@ -270,7 +281,7 @@ function fixture(options = {}) {
   f = fixture({ hasFile: true });
   await E.receiveFileSyncDelete({ path: nfd }, f.plugin);
   assert.equal(abortedSignal?.aborted, true, "signal was aborted on timeout");
-  assert.deepEqual(f.deleted, [nfc], "deleted after timeout fallback");
+  assert.deepEqual(f.deleted, [], "kept after timeout");
   assert.equal(clearedTimerIds.length, 1, "clearTimeout called in finally");
 
   // 8. 正常 NFC 路径删除：不发起查询，直接删除并清除标记
@@ -294,7 +305,7 @@ function fixture(options = {}) {
   assert.deepEqual(f.completedCalls, [{ type: "file", pageIndex: 7 }], "accounted completion once");
 
   assert.equal(f.plugin.fileSyncTasks.failed, 0);
-  console.log("variant delete tests passed (9 cases)");
+  console.log("variant delete tests passed (10 cases)");
 })().catch((e) => {
   console.error(e);
   process.exitCode = 1;

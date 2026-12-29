@@ -561,6 +561,60 @@
     box-shadow: inset 0 0 0 1px var(--background-modifier-border);
 
 
+    .fns-sync-log-item-header:has(.fns-log-retry-btn) {
+      gap: 4px;
+      flex-wrap: nowrap;
+
+      .fns-sync-log-action {
+        flex: 1 1 0;
+        min-width: 0;
+      }
+
+      .fns-sync-log-header-right {
+        flex: none;
+        gap: 4px;
+        height: 1.35em;
+      }
+
+      &:has(.fns-sync-log-type-tag) { flex-wrap: wrap; }
+    }
+
+    button.fns-log-retry-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      flex: none;
+      gap: 2px;
+      padding: 0 1px;
+      margin: 0;
+      height: 1.35em;
+      min-height: 0;
+      font-size: inherit;
+      font-weight: bold;
+      line-height: 1.35;
+      white-space: nowrap;
+      color: var(--text-accent);
+      border: 0;
+      box-shadow: none;
+      background: transparent;
+
+      svg { width: 14px; height: 14px; }
+      &:hover, &:focus-visible { background: var(--background-modifier-hover); }
+
+      @media (pointer: coarse) {
+        &::after {
+          content: "";
+          position: absolute;
+          inset: -8px -3px;
+        }
+      }
+    }
+
+    .fns-summary-header:has(.fns-log-retry-btn) {
+      font-size: 12px;
+      flex-wrap: wrap;
+    }
+
     .fns-sync-log-item-header {
       display: flex;
 
@@ -1759,22 +1813,6 @@
   .fns-add-rule-footer-spacer {
     flex: 1 1 auto;
   }
-}
-
-button.fns-log-retry-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 32px;
-
-  @media (pointer: coarse) {
-    min-height: 44px;
-  }
-}
-
-.fns-summary-header:has(.fns-log-retry-btn),
-.fns-sync-log-item-header:has(.fns-log-retry-btn) {
-  flex-wrap: wrap;
 }
 
 .fns-solutions {

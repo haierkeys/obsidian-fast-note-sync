@@ -1032,7 +1032,17 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
   const hasLocalOrPending =
     plugin.app.vault.getFileByPath(normalizedPath) instanceof TFile ||
     runtime.downloadCommits.hasPending(plugin, normalizedPath);
-  if (hasLocalOrPending && await keepFileForVariantDelete(plugin, data.path, normalizedPath)) {
+  const {vault, api, apiToken} = plugin.settings;
+  const variant = hasLocalOrPending && await keepFileForVariantDelete(plugin, data.path, normalizedPath);
+  if (plugin.settings.api !== api || plugin.settings.apiToken !== apiToken || plugin.settings.vault !== vault) return;
+  if (variant === "unknown") {
+    plugin.fileSyncTasks.failed++;
+    SyncLogManager.getInstance().addLog("receive", "FileDeleteVariantCheckFailed",
+      "ui.log.action.FileDeleteVariantCheckFailed", "error", normalizedPath, vault);
+    plugin.recordSyncCompleted("file", data.pageIndex);
+    return;
+  }
+  if (variant) {
     advanceFileSyncTime(plugin, data.lastTime);
     plugin.recordSyncCompleted("file", data.pageIndex);
     return;
@@ -1040,7 +1050,6 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
 
   let keptLocal: TFile | null = null;
   let trashFailed = false;
-  const {vault, api, apiToken} = plugin.settings;
   await plugin.lockManager.withLock(normalizedPath, async () => {
     const file = plugin.app.vault.getFileByPath(normalizedPath);
     if (file instanceof TFile) {

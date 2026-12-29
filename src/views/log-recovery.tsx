@@ -3,7 +3,7 @@ import {$} from "../i18n/lang";
 import {startupSync, startupFullSync, startupDeepSync} from "../lib/sync/operator";
 import {SyncLogManager, type SyncLog} from "../lib/sync/sync_log_manager";
 import {testConnection} from "../lib/ui/connection_test";
-import {failedRound, localDeleteFailure, recoveryChoices, type RecoveryPlugin, type Solution} from "../lib/ui/log_recovery";
+import {failedRound, folderFailure, localDeleteFailure, recoveryChoices, type RecoveryPlugin, type Solution} from "../lib/ui/log_recovery";
 import {showSyncNotice} from "../lib/utils/helpers";
 import {ConfirmModal} from "./confirm-modal";
 import {NoteHistoryModal} from "./note-history/history-modal";
@@ -16,13 +16,14 @@ const labels = {
     history: ["history", "ui.log.action_history", "ui.resolve.history"],
     recycle: ["archive-restore", "ui.recycle_bin.title", "ui.resolve.recycle"],
     inspect: ["file-search", "ui.resolve.inspect", "ui.resolve.metadata"],
-    sync: ["refresh-cw", "ui.menu.default_sync", "ui.menu.default_sync_desc"],
+    sync: ["refresh-cw", "ui.resolve.quick", "ui.menu.default_sync_desc"],
     full: ["list-checks", "ui.menu.full_sync", "ui.menu.full_sync_desc"],
     deep: ["layers", "ui.resolve.deep", "ui.resolve.readAll"],
     pullFile: ["cloud-download", "ui.resolve.pullFile", "ui.resolve.fromCloud"],
     pushFile: ["cloud-upload", "ui.resolve.pushFile", "ui.resolve.fromLocal"],
     pullVault: ["cloud-download", "ui.resolve.pullVault", "ui.resolve.overwriteLocal"],
     pushVault: ["cloud-upload", "ui.resolve.pushVault", "ui.resolve.overwriteCloud"],
+    deleteLocal: ["trash-2", "ui.resolve.deleteLocal", "ui.resolve.deleteLocalHint"],
     retryDelete: ["trash-2", "ui.resolve.retryDelete", "ui.resolve.checkDelete"],
 } as const;
 
@@ -51,6 +52,9 @@ async function inspectAttachment(plugin: RecoveryPlugin, path: string, current: 
         result.empty();
         result.createDiv({text:$("ui.conflict.local_title") + " · " + describe(local?.path === path ? local.stat : null)});
         result.createDiv({text:$("ui.conflict.server_title") + " · " + describe(remote)});
+        const valid = () => current() && !controller.signal.aborted;
+        const same = await plugin.compareMirrorFile?.(path, valid).catch(() => undefined);
+        if (valid() && same !== undefined) result.createEl("strong", {text:$(same ? "ui.resolve.equal" : "ui.resolve.different")});
     } catch {
         result.setText($("ui.resolve.unknown"));
     } finally {
@@ -70,7 +74,12 @@ function openSolutions(plugin: RecoveryPlugin, log: SyncLog, title: string) {
     root.addClass("fns-solutions");
     root.createEl("strong", {text:title});
     if (path) root.createEl("code", {text:path});
-    if (failedRound(log)) root.createDiv({text:$("ui.resolve.checkService")});
+    if (folderFailure(log)) {
+        if (log.code === 449) root.createDiv({text:$("ui.recovery.folderDeleteHelp")});
+        else if (log.code === 450) root.createDiv({text:$("ui.recovery.folderListHelp")});
+        else if (log.code === undefined) root.createDiv({text:$("ui.recovery.folderAccessHelp")});
+        root.createDiv({text:$("ui.recovery.inventoryScope")});
+    } else if (failedRound(log)) root.createDiv({text:$("ui.resolve.checkService")});
     if (localDeleteFailure(log)) root.createDiv({text:$("ui.resolve.permissions")});
 
     async function execute(action: Solution) {
@@ -85,6 +94,20 @@ function openSolutions(plugin: RecoveryPlugin, log: SyncLog, title: string) {
         if (action === "recycle") return plugin.activateRecycleBinView();
         if (action === "conflict" && path) return plugin.menuManager.openConflictResolverForPath(path);
         if (action === "history" && path) return new NoteHistoryModal(plugin.app, plugin, path).open();
+        if (action === "deleteLocal" && path) {
+            const valid = () => current() && recoveryChoices(log, plugin).includes("deleteLocal");
+            const trash = await plugin.prepareVariantTrash?.(path, current);
+            if (!trash || !valid()) return showSyncNotice($("ui.resolve.changed"));
+            const label = $("ui.resolve.deleteLocal");
+            new ConfirmModal(plugin.app, label, path + "\n\n" + $("ui.resolve.deleteLocalHint"), () => {
+                if (!valid()) return showSyncNotice($("ui.resolve.changed"));
+                void trash().then(() => {
+                    if (current()) manager.resolveFailuresMatching((target, row) =>
+                        target === path && row.id === log.id && row.action === log.action, vault);
+                }).catch(() => showSyncNotice($("ui.status.failed")));
+            }, label).open();
+            return;
+        }
         if (action === "retryDelete" && path) {
             return plugin.reviewLocalAttachmentDeletion?.(path, () => {
                 if (current()) manager.resolveFailuresMatching((target, row) => target === path &&
@@ -94,7 +117,7 @@ function openSolutions(plugin: RecoveryPlugin, log: SyncLog, title: string) {
         if ((action === "pullFile" || action === "pushFile") && path) {
             return plugin.openMirrorReview?.(action === "pullFile" ? "pull" : "push", path);
         }
-        if ((action === "pullVault" || action === "pushVault") && !path) {
+        if ((action === "pullVault" || action === "pushVault") && (!path || folderFailure(log))) {
             return plugin.openMirrorReview?.(action === "pullVault" ? "pull" : "push");
         }
         if (action !== "sync" && action !== "full" && action !== "deep") return;
@@ -110,7 +133,7 @@ function openSolutions(plugin: RecoveryPlugin, log: SyncLog, title: string) {
     for (const action of recoveryChoices(log, plugin)) {
         const [icon, name, reason] = labels[action];
         const btn = root.createEl("button", {type:"button", cls:"fns-solution"});
-        if (action === "retryDelete") btn.addClass("is-destructive");
+        if (action === "retryDelete" || action === "deleteLocal") btn.addClass("is-destructive");
         setIcon(btn.createSpan(), icon);
         const copy = btn.createSpan();
         copy.createEl("strong", {text:$(name)});

@@ -30,7 +30,7 @@ const loader = createTsLoader({
     if (id.includes("i18n/lang")) return { $: key => key };
     if (id.includes("utils/helpers")) return helpers;
     if (id.includes("file_cloud_preview")) return { FileCloudPreview: { isRestrictedType: () => false } };
-    if (id.includes("http_api_service")) return { HttpApiService: class { async getFileInfo() { return null; } } };
+    if (id.includes("http_api_service")) return { HttpApiService: class { async getFileInfo() { return null; } async getFileList() { return {list:[],pager:{page:1,totalRows:0}}; } } };
     return undefined;
   },
 });

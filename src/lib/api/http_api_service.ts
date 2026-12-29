@@ -712,7 +712,8 @@ export class HttpApiService {
             throw new Error(res?.message || "Failed to fetch file list");
         }
 
-        return res.data || { list: [], pager: { page, pageSize, totalRows: 0, totalPages: 0 } };
+        if (!res.data) throw new Error("Missing attachment list");
+        return res.data;
     }
 
     /**

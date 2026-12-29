@@ -2222,6 +2222,59 @@
   background-color: var(--background-secondary);
   box-shadow: inset 0 0 0 1px var(--background-modifier-border);
 }
+.fns-sync-log-container .fns-sync-log-item .fns-sync-log-item-header:has(.fns-log-retry-btn) {
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+.fns-sync-log-container .fns-sync-log-item .fns-sync-log-item-header:has(.fns-log-retry-btn) .fns-sync-log-action {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.fns-sync-log-container .fns-sync-log-item .fns-sync-log-item-header:has(.fns-log-retry-btn) .fns-sync-log-header-right {
+  flex: none;
+  gap: 4px;
+  height: 1.35em;
+}
+.fns-sync-log-container .fns-sync-log-item .fns-sync-log-item-header:has(.fns-log-retry-btn):has(.fns-sync-log-type-tag) {
+  flex-wrap: wrap;
+}
+.fns-sync-log-container .fns-sync-log-item button.fns-log-retry-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  padding: 0 1px;
+  margin: 0;
+  height: 1.35em;
+  min-height: 0;
+  font-size: inherit;
+  font-weight: bold;
+  line-height: 1.35;
+  white-space: nowrap;
+  color: var(--text-accent);
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.fns-sync-log-container .fns-sync-log-item button.fns-log-retry-btn svg {
+  width: 14px;
+  height: 14px;
+}
+.fns-sync-log-container .fns-sync-log-item button.fns-log-retry-btn:hover, .fns-sync-log-container .fns-sync-log-item button.fns-log-retry-btn:focus-visible {
+  background: var(--background-modifier-hover);
+}
+@media (pointer: coarse) {
+  .fns-sync-log-container .fns-sync-log-item button.fns-log-retry-btn::after {
+    content: "";
+    position: absolute;
+    inset: -8px -3px;
+  }
+}
+.fns-sync-log-container .fns-sync-log-item .fns-summary-header:has(.fns-log-retry-btn) {
+  font-size: 12px;
+  flex-wrap: wrap;
+}
 .fns-sync-log-container .fns-sync-log-item .fns-sync-log-item-header {
   display: flex;
   align-items: flex-start;
@@ -3284,23 +3337,6 @@
 }
 .fns-add-rule-modal .fns-add-rule-footer-spacer {
   flex: 1 1 auto;
-}
-
-button.fns-log-retry-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 32px;
-}
-@media (pointer: coarse) {
-  button.fns-log-retry-btn {
-    min-height: 44px;
-  }
-}
-
-.fns-summary-header:has(.fns-log-retry-btn),
-.fns-sync-log-item-header:has(.fns-log-retry-btn) {
-  flex-wrap: wrap;
 }
 
 .fns-solutions {

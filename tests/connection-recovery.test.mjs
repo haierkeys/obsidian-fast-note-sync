@@ -85,18 +85,31 @@ assert.deepEqual(choices({ ...log, code: 307 }), ["settings"]);
 const file = { ...log, path: "a.png", category: "attachment", action: "FileModify", status: "warning" };
 assert.deepEqual(choices({ ...file, code: 455 }), ["recycle", "inspect", "sync"]);
 const round = { ...log, action: "SyncFailed", path: undefined };
-assert.deepEqual(choices(round), ["probe", "sync", "full", "deep", "settings"]);
+assert.deepEqual(choices(round), ["probe", "settings", "sync", "full", "deep"]);
 const mirror = {
   ...plugin, settings: { ...plugin.settings, manualSyncEnabled: true },
   canMirrorFile: () => true, openMirrorReview() {}, reviewLocalAttachmentDeletion() {},
   app: { vault: { getFileByPath: path => ({ path }) } },
 };
-assert.deepEqual(choices(round, mirror), ["probe", "sync", "full", "deep", "pullVault", "pushVault", "settings"]);
+assert.deepEqual(choices(round, mirror), ["probe", "settings", "sync", "full", "deep", "pullVault", "pushVault"]);
 assert.deepEqual(choices(file, mirror), ["inspect", "pullFile", "pushFile", "sync"]);
 const deletion = { ...file, status: "error", action: "FileDelete", localDelete: true };
-assert.deepEqual(choices(deletion, mirror), ["retryDelete", "recycle", "inspect", "sync"]);
+assert.deepEqual(choices(deletion, mirror), ["recycle", "inspect", "retryDelete", "sync"]);
 assert.deepEqual(choices({ ...deletion, code: 459 }, mirror), ["recycle", "inspect", "sync"]);
+const variant = { ...file, status: "error", action: "FileDeleteVariantCheckFailed" };
+assert.deepEqual(choices(variant, mirror), ["inspect", "full"]);
+mirror.prepareVariantTrash = async () => {};
+assert.deepEqual(choices(variant, mirror), ["inspect", "deleteLocal", "full"]);
+assert.ok(!choices({...variant, status:"warning"}, mirror).includes("deleteLocal"));
+const folder = { ...log, category: "folder", action: "FolderDelete", code: 449, path: "project" };
+for (const row of [folder, { ...folder, code: 450, path: undefined, action: "FolderSync_incremental" }]) {
+  assert.deepEqual(choices(row, mirror), ["sync", "full", "deep", "pullVault", "pushVault"]);
+  assert.deepEqual(choices(row), ["sync", "full", "deep"]);
+}
+assert.deepEqual(choices({ ...folder, path: "../bad" }, mirror), []);
+assert.deepEqual(choices({ ...folder, message: "HTTP 449" }, mirror), ["sync"]);
 mirror.settings.readonlySyncEnabled = true;
+assert.ok(!choices(folder, mirror).includes("pushVault"));
 assert.ok(!choices(round, mirror).includes("pushVault"));
 assert.ok(!choices(file, mirror).includes("pushFile"));
 plugin.syncState.conflictedPaths.add("note.md");
