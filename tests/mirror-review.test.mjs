@@ -100,6 +100,7 @@ test("malformed inventories and case collisions never imply deletion", () => {
   }
   const { plugin } = fixture("push");
   assert.throws(() => planMirror(plugin, "push", inventory(item("a.md")), inventory(item("A.md"))));
+  assert.throws(() => planMirror(plugin, "pull", inventory(item("Note.md")), inventory(item("note.md"))));
 });
 test("protected files and their ancestors survive both directions", () => {
   const { plugin } = fixture("push");
