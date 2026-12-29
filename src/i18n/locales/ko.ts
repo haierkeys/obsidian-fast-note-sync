@@ -588,6 +588,7 @@ export default {
   "ui.conflict.diff_skipped": "파일이 커서 줄별 차이 비교를 건너뛰었습니다. 위 버튼을 클릭하여 로컬/원격 버전을 선택하거나 오른쪽 편집기에서 직접 편집하세요",
   "ui.conflict.action_failed": "충돌 해결 실패, 다시 시도하세요",
   "ui.conflict.resolved_notice": "충돌이 해결되었습니다",
+  "ui.sync.transition_blocked": "동기화가 일시 중지되었습니다. 동기화 데이터가 호환되지 않거나 읽을 수 없습니다. 백업한 다음 별도 사본에서 이전을 확인하세요.",
   "ui.conflict.non_empty_unreadable": "읽을 수 없음",
   "ui.conflict.read_warning": "읽을 수 없는 버전이 있습니다. 덮어쓰기 전에 권한과 기록을 확인하세요. 빈 내용을 제출하려면 먼저 초안을 편집하세요.",
   "ui.conflict.empty_file": "빈 파일",

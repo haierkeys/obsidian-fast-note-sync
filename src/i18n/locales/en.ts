@@ -588,6 +588,7 @@ export default {
   "ui.conflict.diff_skipped": "File is large, line-by-line diff comparison skipped. You can click the buttons above to choose local/remote version, or edit directly in the editor on the right",
   "ui.conflict.action_failed": "Failed to resolve conflict. Please try again",
   "ui.conflict.resolved_notice": "Conflict resolved",
+  "ui.sync.transition_blocked": "Sync paused. The vault contains incompatible or unreadable sync state. Back up the vault and test migration in an isolated copy before enabling sync.",
   "ui.conflict.non_empty_unreadable": "Unreadable",
   "ui.conflict.read_warning": "A version could not be read. Check access and history before replacing it. To submit a blank result, edit the draft first.",
   "ui.conflict.empty_file": "Empty",

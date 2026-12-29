@@ -588,6 +588,7 @@ export default {
   "ui.conflict.diff_skipped": "文件较大，已跳过逐行差异对比。可点击上方按钮选用本地/远端版本，或在右侧编辑器直接编辑",
   "ui.conflict.action_failed": "处理冲突失败，请重试",
   "ui.conflict.resolved_notice": "冲突已解决",
+  "ui.sync.transition_blocked": "同步已暂停。当前库的同步数据不兼容或无法读取。请先备份，在隔离副本中验证迁移后再启用同步。",
   "ui.conflict.non_empty_unreadable": "不可读",
   "ui.conflict.read_warning": "有版本无法读取。覆盖前请检查权限和历史记录。如确需提交空白内容，请先手动编辑草稿。",
   "ui.conflict.empty_file": "空文件",
