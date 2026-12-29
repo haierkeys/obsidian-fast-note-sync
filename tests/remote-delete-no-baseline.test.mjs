@@ -11,6 +11,7 @@ class TFile { constructor(p, stat) { this.path = p; this.stat = stat; } }
 const logs = [];
 const noop = () => undefined;
 const helpers = new Proxy({
+  readVaultNoteText: (app, file) => app.vault.read(file),
   isPathExcluded: () => false,
   isLargeBinarySyncRisk: () => false,
   checkAndNotifyCaseConflict: () => false,
