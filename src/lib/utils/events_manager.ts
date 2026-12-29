@@ -59,6 +59,8 @@ export class EventManager {
     //@ts-ignore Internal RAW API
     this.plugin.registerEvent(app.vault.on("raw", this.watchRaw))
 
+    this.plugin.fileHashManager.scanIndex.listen(true)
+
     // Workspace events
     // 工作区事件
     this.plugin.registerEvent(app.workspace.on("file-menu", this.watchFileMenu))
@@ -96,6 +98,7 @@ export class EventManager {
    * ```
    */
   public stop() {
+    this.plugin.fileHashManager?.scanIndex?.listen(false)
     this.rawEventTimers.forEach((timer) => window.clearTimeout(timer))
     this.rawEventTimers.clear()
     this.pendingRenamePaths.clear()
@@ -175,6 +178,7 @@ export class EventManager {
 
   private onVisibilityChange = () => {
     if (activeDocument.visibilityState === "hidden") {
+      this.plugin.fileHashManager.scanIndex.reset()
       if (this.plugin.settings.autoPauseMinimized) {
         dump("Obsidian minimized, auto-pausing sync")
         this.plugin.websocket?.unRegister()
@@ -191,6 +195,8 @@ export class EventManager {
 
   private watchModify = (file: TAbstractFile, ctx?: unknown) => {
     if (isExternalPath(file.path)) return
+    if (file instanceof TFolder) this.plugin.fileHashManager.scanIndex.reset()
+    if (file instanceof TFile && !this.plugin.isIgnoredFile(file.path)) this.plugin.fileHashManager.markDirty(file)
     // Verify WebSocket authentication status.
     // 检查 WebSocket 认证状态。
     if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
@@ -220,6 +226,7 @@ export class EventManager {
 
   private watchDelete = (file: TAbstractFile, ctx?: unknown) => {
     if (isExternalPath(file.path)) return
+    this.plugin.fileHashManager.scanIndex.reset()
     // Verify WebSocket authentication status.
     // 检查 WebSocket 认证状态。
     if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
@@ -243,6 +250,8 @@ export class EventManager {
   private watchRename = (file: TAbstractFile, oldFile: string, ctx?: unknown) => {
     if (isExternalPath(file.path)) return
     if (isExternalPath(oldFile)) return this.watchModify(file, ctx)
+    this.plugin.fileHashManager.scanIndex.reset()
+    if (file instanceof TFile && !this.plugin.isIgnoredFile(file.path)) this.plugin.fileHashManager.markDirty(file)
     // Verify WebSocket authentication status.
     // 检查 WebSocket 认证状态。
     if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
