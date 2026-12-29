@@ -28,6 +28,31 @@ function fixture(){
 }
 const results=[];async function run(name,setup,expect){const f=fixture();await setup(f);const actual=f.view();const normal=name.startsWith('normal')||name.startsWith('uncontested');assert.equal(f.plugin.fileSyncTasks.failed,normal?0:1,name+' failure accounting');assert.equal(f.cache.length,(normal||name.startsWith('older session'))?1:0,name+' acknowledged hash must only advance on commit');results.push({name,actual,expected:expect,protectionPassed:JSON.stringify(actual)===JSON.stringify(expect),writes:f.writes});}
 (async()=>{
+ for (const changeScope of [false, true]) {
+  const f = fixture(), p = f.plugin, vault = p.app.vault;
+  const session = await f.session("stream", 1);
+  const size = 5 * 1024 * 1024;
+  session.size = size;
+  session.totalChunks = 2;
+  session.chunks.set(1, new ArrayBuffer(size - 1));
+  let released = 0, appended = 0;
+  p.concurrencyLimiter = {slotGeneration: 0, releaseSlot: () => released++};
+  vault.modifyBinary = async file => {
+    file.stat.size = 1;
+    m.exports.invalidateFileDownloads(p);
+    p.concurrencyLimiter.slotGeneration++;
+    if (changeScope) p.settings.vault = "other";
+  };
+  vault.appendBinary = async (file, chunk) => {
+    appended++;
+    file.stat.size += chunk.byteLength;
+  };
+  vault.adapter = {stat: async path => f.files.get(path).stat};
+  await m.exports.testComplete(session, p);
+  assert.equal(appended, changeScope ? 0 : 1, "only finish inside the original scope");
+  assert.equal(f.cache.length, changeScope ? 0 : 1, "only record a completed write");
+  assert.equal(released, 0, "an old finalizer cannot release the new connection's slot");
+ }
  await run('normal download control',async f=>m.exports.testComplete(await f.session('a',2),f.plugin),{bytes:[2],mtime:50,exists:true});
  await run('unsent local edit during download',async f=>{const s=await f.session('a',2);f.files.get('example.bin').bytes=[9];f.files.get('example.bin').stat.mtime=200;f.plugin.pendingUploadHashes.set('example.bin','9');await m.exports.testComplete(s,f.plugin);},{bytes:[9],mtime:200,exists:true});
  await run('local delete during download',async f=>{const s=await f.session('a',2);f.files.delete('example.bin');f.plugin.pendingDeleteFilePaths.add('example.bin');await m.exports.testComplete(s,f.plugin);},{bytes:null,mtime:null,exists:false});

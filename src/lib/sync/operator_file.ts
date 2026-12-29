@@ -1596,6 +1596,19 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
   const releaseOwner = (s: FileDownloadSession) => runtime.downloadGuard.release(s);
   const slotKey = session.initialSlotKey || `download_${session.path}`;
   const normalizedPath = normalizePath(session.path);
+  const limiter = plugin.concurrencyLimiter;
+  const generation = limiter.slotGeneration;
+  const { vault: vaultName, api, apiToken } = plugin.settings;
+  // Once writing begins, a socket drop alone must not interrupt local assembly.
+  // 开始写盘后仅断线不应中断拼装，但取消、卸载和同步范围变化仍需终止。
+  const assertLocalCommit = () => {
+    if (isPluginUnloading || plugin.settings.syncEnabled === false ||
+        plugin.settings.vault !== vaultName || plugin.settings.api !== api || plugin.settings.apiToken !== apiToken ||
+        plugin.fileDownloadSessions.get(session.sessionId) !== session ||
+        normalizePath(session.path) !== normalizedPath || isPathExcluded(normalizedPath, plugin)) {
+      throw new Error("Download cancelled or sync scope changed during local commit");
+    }
+  };
   const commit = { marked: false };
   try {
     if (isLargeBinarySyncRisk(session.size, plugin)) {
@@ -1673,6 +1686,7 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
         } else {
           const first = await readDownloadChunk(plugin, session, 0);
           if (!first) throw new Error(`Missing downloaded chunk 0`);
+          assertLocalCommit();
           let file = plugin.app.vault.getFileByPath(normalizedPath);
           if (file) {
             await plugin.app.vault.modifyBinary(file, first);
@@ -1686,9 +1700,11 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
           for (let i = 1; i < session.totalChunks; i++) {
             const chunk = await readDownloadChunk(plugin, session, i);
             if (!chunk) throw new Error(`Missing downloaded chunk ${i}`);
+            assertLocalCommit();
             await vault.appendBinary!(file, chunk, i === session.totalChunks - 1 ? timeOptions : undefined);
           }
           const written = await plugin.app.vault.adapter.stat(normalizedPath);
+          assertLocalCommit();
           if (!written || written.size !== session.size) {
             throw new Error(`Written file size mismatch: got ${written?.size}, expected ${session.size}`);
           }
@@ -1699,8 +1715,6 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
         }, 500);
       }
 
-      advanceFileSyncTime(plugin, session.lastTime);
-
       let contentHash = session.contentHash;
       if (!contentHash) {
         contentHash = completeFile ? await hashArrayBuffer(completeFile.buffer as ArrayBuffer) : await hashFileAsync(plugin.app, normalizedPath);
@@ -1708,6 +1722,8 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
       } else {
         dump(`Download complete: using server provided hash: ${session.path}`, contentHash);
       }
+      if (streamCommit) assertLocalCommit();
+      advanceFileSyncTime(plugin, session.lastTime);
       plugin.fileHashManager.setFileHash(session.path, contentHash, session.mtime, session.size);
       plugin.lastSyncMtime.set(session.path, session.mtime);
       // Remote version committed: drop old upload snapshots and pending hashes so a late old Ack
@@ -1745,7 +1761,7 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
     }
     await runtime.downloadStorage.cleanupSession(plugin, session, releaseOwner, true);
   } finally {
-    plugin.concurrencyLimiter.releaseSlot(slotKey);
+    if (limiter.slotGeneration === generation) limiter.releaseSlot(slotKey);
   }
 };
 

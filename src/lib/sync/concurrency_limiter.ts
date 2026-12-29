@@ -14,6 +14,14 @@ import { dump } from "../utils/helpers";
  * ```
  */
 export class ConcurrencyLimiter {
+    private generation = 0;
+
+    // A cleared slot may be acquired again under the same path after reconnect.
+    // 重连后同一路径可能已取得新的槽位。
+    public get slotGeneration(): number {
+        return this.generation;
+    }
+
     private plugin: FastSync;
     private queue: { key: string; priority: number; resolve: () => void; cancel: () => void }[] = [];
     private activeKeys: Set<string> = new Set();
@@ -165,6 +173,7 @@ export class ConcurrencyLimiter {
      * ```
      */
     public clear(): void {
+        this.generation++;
         dump(`Concurrency: Clearing all ${this.activeKeys.size} active tasks and ${this.queue.length} queued tasks.`);
         // Settle cancelled waiters without granting slots or starting binary reads.
         // 直接结算已取消的等待者，避免分配槽位或启动二进制读取。
