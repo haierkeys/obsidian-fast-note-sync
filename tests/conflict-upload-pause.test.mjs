@@ -11,6 +11,7 @@ const root = path.resolve(import.meta.dirname, "..");
 class TFile { constructor(p) { this.path = p; this.extension = p.split(".").pop(); this.stat = { size: 1, mtime: 5, ctime: 1 }; } }
 const logs = [];
 const helpers = new Proxy({
+  readVaultNoteText: (app, file) => app.vault.read(file),
   isPathExcluded: () => false,
   hashContent: s => `h${s.length}`,
   hashContentAsync: async s => `h${s.length}`,

@@ -5,6 +5,7 @@
 export { nativeFetch, vaultDelete, adapterRemove, dump, dumpError, setLogEnabled, logLevel } from "../helpers_obsidian_bypass";
 
 export {
+  isExternalDocumentPath,
   getPluginDir,
   getFileName,
   getDirName,
@@ -77,3 +78,5 @@ export {
   isVersionNew,
   safeStringify,
 } from "./common_utils";
+
+export { readVaultNoteText, UnreadableNonEmptyFileError, readConflictSide } from "./note_reader";
