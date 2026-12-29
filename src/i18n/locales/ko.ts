@@ -45,6 +45,7 @@ export default {
   "ui.log.file_read_error": "동기화 로그를 읽을 수 없습니다.",
   "ui.log.more_entries": "더 보기",
   "ui.log.realtime_online": "실시간 동기화 온라인",
+  "ui.log.realtime_end_divider": "위는 자동 실시간 동기화 로그입니다",
   "ui.log.failed_count": "동기화 실패 · ${count}개",
   "ui.log.expand_all": "모두 펼치기",
   "ui.log.collapse_all": "모두 접기",

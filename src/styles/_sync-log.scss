@@ -1304,6 +1304,34 @@
     font-size: var(--font-ui-smaller);
     text-align: center;
   }
+
+  .fns-log-realtime-divider {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0 2px;
+    min-width: 0;
+    color: var(--text-muted);
+    font-size: var(--font-ui-smaller);
+    line-height: 1.4;
+    user-select: none;
+
+    &::before,
+    &::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: var(--background-modifier-border);
+    }
+
+    > span {
+      flex-shrink: 0;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
 }
 
 .fns-sync-log-container .fns-log-resolved {
