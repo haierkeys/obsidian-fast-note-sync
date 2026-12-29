@@ -1,17 +1,21 @@
-import { Menu, MenuItem, setIcon, Platform, WorkspaceLeaf, normalizePath, Notice } from 'obsidian';
+import { Menu, MenuItem, setIcon, Platform, WorkspaceLeaf, normalizePath, Notice, type ItemView } from 'obsidian';
 
 import { startupSync, startupFullSync, resetSettingSyncTime, rebuildAllHashes, clearAllHashes, cancelSync } from '../sync/operator';
+import { isExternalDocumentPath, readConflictSide, readVaultNoteText, showSyncNotice } from '../utils/helpers';
 import { AppWithInternal, MenuItemWithDom, MenuWithHide, MenuItemWithInternal } from "../utils/types";
 import { NoteHistoryModal } from '../../views/note-history/history-modal';
 import { RecycleBinModal } from '../../views/recycle-bin-modal';
-import { showSyncNotice } from '../utils/helpers';
 import { readConflictBackups } from '../sync/conflict_manager';
+import { SyncLogManager } from '../sync/sync_log_manager';
+import { StatusBarManager } from './status_bar_manager';
 import { ShareModal } from '../../views/share-modal';
 import { AboutModal } from '../../views/about-modal';
 import { $ } from "../../i18n/lang";
 import FastSync from "../../main";
-import { StatusBarManager } from './status_bar_manager';
-import { SyncLogManager } from '../sync/sync_log_manager';
+
+
+const isExternalPath = (path: string) =>
+  typeof isExternalDocumentPath === "function" && isExternalDocumentPath(path);
 
 
 
@@ -117,7 +121,7 @@ export class MenuManager {
     this.historyStatusBarItem.setAttribute("title", $("ui.history.title"));
     this.historyStatusBarItem.addEventListener("click", () => {
       const activeFile = this.plugin.app.workspace.getActiveFile();
-      if (activeFile && activeFile.extension === "md") {
+      if (activeFile && activeFile.extension === "md" && !isExternalPath(activeFile.path)) {
         new NoteHistoryModal(this.plugin.app, this.plugin, activeFile.path).open();
       } else {
         showSyncNotice($("ui.history.md_only"));
@@ -132,7 +136,7 @@ export class MenuManager {
     this.shareStatusBarItem.setAttribute("title", $("ui.share.title"));
     this.shareStatusBarItem.addEventListener("click", () => {
       const activeFile = this.plugin.app.workspace.getActiveFile();
-      if (activeFile && activeFile.extension === "md") {
+      if (activeFile && activeFile.extension === "md" && !isExternalPath(activeFile.path)) {
         new ShareModal(this.plugin.app, this.plugin, activeFile.path).open();
       } else {
         showSyncNotice($("ui.history.md_only"));
@@ -144,6 +148,9 @@ export class MenuManager {
     this.plugin.registerEvent(this.plugin.app.workspace.on("layout-change", () => {
       this.updateShareIconColor();
       void this.refreshUpgradeBadge();
+      if (Platform.isMobile && this.plugin.settings.mobileStatusDotPosition === 'menu-bar') {
+        this.updateMobileHeaderIcon(this.mobileHeaderIconStatus);
+      }
     }));
     this.plugin.registerEvent(
       this.plugin.app.workspace.on("active-leaf-change", () => {
@@ -182,6 +189,12 @@ export class MenuManager {
     });
 
     this.refreshConcurrencyIndicator();
+
+    // Ensure menu-bar status icon is injected once workspace layout is ready
+    // 工作区布局就绪后补齐一次 menu-bar 状态图标注入
+    if (Platform.isMobile && this.plugin.settings.mobileStatusDotPosition === 'menu-bar') {
+      this.updateMobileHeaderIcon(this.mobileHeaderIconStatus);
+    }
 
     this.plugin.addCommand({
       id: "start-full-sync",
@@ -374,26 +387,58 @@ export class MenuManager {
    */
   updateMobileHeaderIcon(status: boolean) {
     this.mobileHeaderIconStatus = status;
+    const iconId = status ? 'wifi' : 'wifi-off';
+
     this.plugin.app.workspace.iterateRootLeaves((leaf: WorkspaceLeaf) => {
+      const view = leaf.view;
+      if (!view?.containerEl) return;
+
       // containerEl is usually .workspace-leaf-content, query .view-actions downward
       // containerEl 通常是 .workspace-leaf-content，直接向下查询 .view-actions
-      const viewActions = (leaf.view.containerEl.querySelector('.view-actions')
-        ?? leaf.view.containerEl.closest?.('.workspace-leaf-content')?.querySelector('.view-actions')) as HTMLElement | null;
+      const viewActions = (view.containerEl.querySelector('.view-actions')
+        ?? view.containerEl.closest?.('.workspace-leaf-content')?.querySelector('.view-actions')) as HTMLElement | null;
       if (!viewActions) return;
 
-      let btn = viewActions.querySelector('.fns-status-action');
-      if (!btn) {
-        btn = viewActions.createEl('button', {
+      const existingBtns = Array.from(viewActions.querySelectorAll<HTMLElement>('.fns-status-action'));
+      if (existingBtns.length === 1 && existingBtns[0].getAttribute('data-fns-icon') === iconId) {
+        return;
+      }
+
+      const itemView = view as unknown as Partial<ItemView>;
+      let btn: HTMLElement | null = null;
+      if (typeof itemView.addAction === 'function') {
+        // Use official ItemView.addAction() so Obsidian 1.16+ native mobile chrome (_navActions)
+        // registers the button and syncs icon changes when recreating on status toggle.
+        // 通过官方 ItemView.addAction() 创建/替换按钮，确保 Obsidian 1.16+ 原生移动端顶栏
+        // （_navActions）能注册按钮并在状态切换时同步更新图标。
+        existingBtns.forEach(el => el.remove());
+        btn = itemView.addAction(
+          iconId,
+          $("ui.menu.ribbon_title"),
+          (e: MouseEvent) => this.showRibbonMenu(e, btn ?? undefined)
+        );
+        btn.addClass('fns-status-action', 'fns-ribbon-container');
+      } else {
+        // Fallback for non-ItemView leaves that still expose .view-actions
+        // 非 ItemView 视图的降级兜底：直接向 .view-actions 注入按钮
+        existingBtns.slice(1).forEach(el => el.remove());
+        btn = existingBtns[0] ?? viewActions.createEl('button', {
           cls: 'clickable-icon view-action fns-status-action fns-ribbon-container',
           attr: { 'aria-label': $("ui.menu.ribbon_title") }
         });
-        viewActions.prepend(btn);
+        if (existingBtns.length === 0) {
+          viewActions.prepend(btn);
+        }
+        btn.empty();
+        setIcon(btn, iconId);
+        const fallbackBtn = btn;
+        btn.onclick = (e: MouseEvent) => this.showRibbonMenu(e, fallbackBtn);
       }
 
-      btn.empty();
-      setIcon(btn as HTMLElement, status ? 'wifi' : 'wifi-off');
-      btn.createDiv("fns-ribbon-badge");
-      (btn as HTMLElement).onclick = (e: MouseEvent) => this.showRibbonMenu(e);
+      btn.setAttribute('data-fns-icon', iconId);
+      if (!btn.querySelector('.fns-ribbon-badge')) {
+        btn.createDiv("fns-ribbon-badge");
+      }
     });
     this.refreshUpgradeBadge();
   }
@@ -403,6 +448,10 @@ export class MenuManager {
    * 清理所有注入到 view-actions 中的 FNS 状态图标。
    */
   cleanupMobileHeaderIcons() {
+    this.plugin.app.workspace.iterateRootLeaves((leaf: WorkspaceLeaf) => {
+      const root = leaf.view?.containerEl?.closest?.('.workspace-leaf-content') ?? leaf.view?.containerEl;
+      root?.querySelectorAll('.fns-status-action').forEach(el => el.remove());
+    });
     activeDocument.querySelectorAll('.fns-status-action').forEach(el => el.remove());
   }
 
@@ -517,11 +566,42 @@ export class MenuManager {
   }
 
   /**
+   * Detects whether Obsidian renders context menus natively
+   * (desktop `nativeMenus` setting or mobile `has-native-chrome` native interface).
+   * 检测当前 Obsidian 是否使用原生菜单（桌面端 `nativeMenus` 设置或移动端 `has-native-chrome` 原生界面）。
+   * @returns Whether native menus are active / 当前是否启用原生菜单
+   */
+  isUsingNativeMenu(): boolean {
+    if (Platform.isMobile) {
+      if (typeof activeDocument !== "undefined" && activeDocument.body?.classList?.contains("has-native-chrome")) {
+        return true;
+      }
+      let nativeChrome = false;
+      this.plugin.app.workspace.iterateRootLeaves?.((leaf: WorkspaceLeaf) => {
+        if (leaf.view?.containerEl?.ownerDocument?.body?.classList?.contains("has-native-chrome")) {
+          nativeChrome = true;
+        }
+      });
+      return nativeChrome;
+    }
+
+    const vault = this.plugin.app.vault as unknown as { getConfig?: (key: string) => unknown };
+    const nativeMenus = vault?.getConfig?.("nativeMenus");
+    if (typeof nativeMenus === "boolean") {
+      return nativeMenus;
+    }
+    // Obsidian enables native menus by default on macOS and disables them by default on Windows/Linux.
+    // Obsidian 在 macOS 上默认开启原生菜单，在 Windows/Linux 上默认关闭。
+    return Boolean(Platform.isMacOS);
+  }
+
+  /**
    * Builds and displays the main plugin context menu from the ribbon or header icon.
    * 构建并弹出 Ribbon 或顶栏图标对应的插件主菜单。
    * @param event Triggering mouse event, if available / 触发菜单的鼠标事件（可选）
+   * @param anchorEl Anchor button element used when the event lacks coordinates (e.g. mobile native chrome synthetic click) / 触发事件缺少坐标时的锚点按钮（例如移动端原生顶栏转发的合成点击）
    */
-  showRibbonMenu(event?: MouseEvent) {
+  showRibbonMenu(event?: MouseEvent, anchorEl?: HTMLElement) {
     if (this.activeMenu) {
       this.activeMenu.hide();
       this.activeMenu = null;
@@ -739,6 +819,7 @@ export class MenuManager {
     const pluginNew = this.plugin.versionManager.isPluginNew();
     const serverVersion = this.plugin.versionManager.getVersionData().server.current;
     const serverNew = this.plugin.versionManager.isServerNew();
+    const useNativeMenu = this.isUsingNativeMenu();
 
     const showPlugin = showVersion || pluginNew;
     const showServer = serverVersion && (showVersion || serverNew);
@@ -751,7 +832,7 @@ export class MenuManager {
       };
 
       menu.addItem((item: MenuItem) => {
-        const title = $("ui.menu.plugin") + ": v" + this.plugin.manifest.version;
+        const title = $("ui.menu.plugin") + ": v" + this.plugin.manifest.version + (pluginNew && useNativeMenu ? " ↑" : "");
         item.setTitle(title)
           .setIcon("info")
           .onClick(onPluginVersionClick);
@@ -760,15 +841,17 @@ export class MenuManager {
           const ariaLabel = $("ui.status.new_version", { version: this.plugin.localStorageManager.getMetadata("pluginVersionNewName") || "" });
           (item as unknown as MenuItemWithDom).dom.setAttribute("aria-label", ariaLabel);
 
-          const titleEl = (item as unknown as MenuItemWithInternal).titleEl;
-          if (titleEl) {
-            if (!titleEl.querySelector(".fns-menu-badge")) {
-              const iconSpan = titleEl.createSpan({ cls: "fast-note-sync-update-icon fns-update-icon" });
-              setIcon(iconSpan, "circle-arrow-up");
+          if (!useNativeMenu) {
+            const titleEl = (item as unknown as MenuItemWithInternal).titleEl;
+            if (titleEl) {
+              if (!titleEl.querySelector(".fns-menu-badge")) {
+                const iconSpan = titleEl.createSpan({ cls: "fast-note-sync-update-icon fns-update-icon" });
+                setIcon(iconSpan, "circle-arrow-up");
 
-              // Add red dot after text
-              // 文字后面右上红点
-              titleEl.createSpan({ cls: "fns-menu-badge" });
+                // Add red dot after text
+                // 文字后面右上红点
+                titleEl.createSpan({ cls: "fns-menu-badge" });
+              }
             }
           }
         } else {
@@ -786,7 +869,7 @@ export class MenuManager {
       };
 
       menu.addItem((item: MenuItem) => {
-        const title = $("ui.menu.server") + ": v" + serverVersion;
+        const title = $("ui.menu.server") + ": v" + serverVersion + (serverNew && useNativeMenu ? " ↑" : "");
         item.setTitle(title)
           .setIcon("server")
           .onClick(onServerVersionClick);
@@ -795,15 +878,17 @@ export class MenuManager {
           const ariaLabel = $("ui.status.new_version", { version: this.plugin.localStorageManager.getMetadata("serverVersionNewName") || "" });
           (item as unknown as MenuItemWithDom).dom.setAttribute("aria-label", ariaLabel);
 
-          const titleEl = (item as unknown as MenuItemWithInternal).titleEl;
-          if (titleEl) {
-            if (!titleEl.querySelector(".fns-menu-badge")) {
-              const iconSpan = titleEl.createSpan({ cls: "fast-note-sync-update-icon fns-update-icon fns-update-icon-sm" });
-              setIcon(iconSpan, "circle-arrow-up");
+          if (!useNativeMenu) {
+            const titleEl = (item as unknown as MenuItemWithInternal).titleEl;
+            if (titleEl) {
+              if (!titleEl.querySelector(".fns-menu-badge")) {
+                const iconSpan = titleEl.createSpan({ cls: "fast-note-sync-update-icon fns-update-icon fns-update-icon-sm" });
+                setIcon(iconSpan, "circle-arrow-up");
 
-              // Add red dot after text
-              // 文字后面右上红点
-              titleEl.createSpan({ cls: "fns-menu-badge" });
+                // Add red dot after text
+                // 文字后面右上红点
+                titleEl.createSpan({ cls: "fns-menu-badge" });
+              }
             }
           }
         } else {
@@ -812,11 +897,34 @@ export class MenuManager {
       });
     }
 
-    if (event) {
+    // Native mobile chrome (_navActions) forwards taps as synthetic MouseEvents with (0, 0) coordinates;
+    // fall back to the .view-actions top-right rect (matching the native "More options" menu position)
+    // or the anchor button's rect so the menu does not jump to (0, 0).
+    // 移动端原生顶栏（_navActions）会将点击转发为坐标为 (0, 0) 的合成 MouseEvent；
+    // 此时参考 .view-actions 右上角坐标（与原生“更多选项”菜单弹出位置一致）或锚点按钮坐标，避免菜单偏移到 (0, 0)。
+    const hasEventCoords = Boolean(event && (event.clientX !== 0 || event.clientY !== 0));
+    const anchor = anchorEl ?? this.ribbonIcon;
+
+    if (hasEventCoords && event) {
       menu.showAtMouseEvent(event);
-    } else if (this.ribbonIcon) {
-      const rect = this.ribbonIcon.getBoundingClientRect();
-      menu.showAtPosition({ x: rect.left, y: rect.bottom });
+    } else if (anchor) {
+      menu.setParentElement(anchor);
+      const viewActionsEl = anchor.closest?.<HTMLElement>('.view-actions');
+      const viewActionsRect = viewActionsEl?.getBoundingClientRect();
+      const hasViewActionsRect = Boolean(viewActionsRect && (viewActionsRect.width > 0 || viewActionsRect.height > 0));
+      const rect = hasViewActionsRect && viewActionsRect ? viewActionsRect : anchor.getBoundingClientRect();
+      if (rect.width > 0 || rect.height > 0) {
+        const winWidth = anchor.ownerDocument?.defaultView?.innerWidth ?? 0;
+        const preferLeft = hasViewActionsRect || (winWidth > 0 && rect.left + rect.width / 2 > winWidth / 2);
+        menu.showAtPosition(
+          preferLeft
+            ? { x: rect.right, y: hasViewActionsRect ? rect.top : rect.bottom, overlap: true, left: true }
+            : { x: rect.left, y: rect.bottom },
+          anchor.ownerDocument
+        );
+      } else {
+        menu.showAtPosition({ x: 0, y: 0 });
+      }
     } else {
       menu.showAtPosition({ x: 0, y: 0 });
     }
@@ -830,6 +938,7 @@ export class MenuManager {
     if (!this.shareStatusBarItem) return;
     const activeFile = this.plugin.app.workspace.getActiveFile();
     const isShared = activeFile
+      && !isExternalPath(activeFile.path)
       && this.plugin.shareIndicatorManager?.hasPath(activeFile.path);
 
     const svg = this.shareStatusBarItem.querySelector("svg");
@@ -858,6 +967,13 @@ export class MenuManager {
    * @param path Vault-relative note path / 库内相对笔记路径
    */
   async openConflictResolverForPath(path: string) {
+    if (isExternalPath(path)) {
+      this.plugin.syncState.dropConflict(path,
+        paths => this.plugin.localStorageManager.setConflictedPaths(paths),
+        () => this.plugin.statusBarManager.updateConflictBadge());
+      new Notice($("ui.conflict.external_skipped"));
+      return;
+    }
     const normalizedPath = normalizePath(path);
     if (!this.plugin.syncState.conflictedPaths.has(normalizedPath)) {
       new Notice($("ui.conflict.resolved_notice") || "冲突已解决");
@@ -882,9 +998,11 @@ export class MenuManager {
     }
 
     try {
-      let { baseContent, remoteContent: serverContent } = await readConflictBackups(this.plugin, normalizedPath);
+      const backup = await readConflictBackups(this.plugin, normalizedPath);
+      let { baseContent, remoteContent: serverContent } = backup;
+      let remoteAvailable = backup.remoteExists && !backup.remoteUnreadable;
 
-      const localContent = await this.plugin.app.vault.read(file);
+      const local = await readConflictSide(() => readVaultNoteText(this.plugin.app, file));
 
       interface SyncLogItem {
         path?: string;
@@ -898,8 +1016,9 @@ export class MenuManager {
         try {
           const conflictData = JSON.parse(targetLog.message) as Record<string, unknown>;
           serverHash = typeof conflictData.serverHash === "string" ? conflictData.serverHash : "";
-          if (!serverContent && typeof conflictData.serverContent === "string") {
+          if (!backup.remoteExists && typeof conflictData.serverContent === "string") {
             serverContent = conflictData.serverContent;
+            remoteAvailable = true;
           }
           if (!baseContent && typeof conflictData.baseContent === "string") {
             baseContent = conflictData.baseContent;
@@ -911,7 +1030,7 @@ export class MenuManager {
       }
 
       const { ConflictResolveModal } = await import("../../views/conflict-resolve-modal");
-      new ConflictResolveModal(this.plugin.app, this.plugin, file, localContent, serverContent, baseContent, serverHash).open();
+      new ConflictResolveModal(this.plugin.app, this.plugin, file, local.content, serverContent, baseContent, serverHash, local.unreadable, !remoteAvailable).open();
     } catch (e) {
       console.error("Failed to open conflict resolver for path:", e);
       new Notice($("ui.conflict.open_failed", { path: normalizedPath }));

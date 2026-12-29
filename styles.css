@@ -1242,6 +1242,27 @@
   cursor: pointer;
 }
 
+.conflict-resolve-modal .conflict-side-badge {
+  padding: 2px 6px;
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-smaller);
+}
+.conflict-resolve-modal .conflict-side-badge.is-empty {
+  background: var(--background-secondary);
+  color: var(--text-muted);
+}
+.conflict-resolve-modal .conflict-side-badge.is-unreadable,
+.conflict-resolve-modal .conflict-unreadable-banner {
+  color: var(--text-error);
+  background: color-mix(in srgb, var(--color-red, #ef4444) 12%, var(--background-primary));
+  border: 1px solid color-mix(in srgb, var(--color-red, #ef4444) 35%, transparent);
+}
+.conflict-resolve-modal .conflict-unreadable-banner {
+  padding: var(--size-4-2);
+  border-radius: var(--radius-s);
+  overflow-wrap: anywhere;
+}
+
 /* Note history modal & view styles / 笔记历史弹窗与视图样式 */
 .note-history-modal .modal {
   width: 900px;
