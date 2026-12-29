@@ -221,7 +221,7 @@ export class ConflictResolveModal extends Modal {
   public static activePaths: Set<string> = new Set();
 
   static openHistory(plugin: FastSync, before: string, after: string, history: HistoryComparison) {
-    new ConflictResolveModal(plugin.app, plugin, null, before, after, "", "", history).open();
+    new ConflictResolveModal(plugin.app, plugin, null, before, after, "", "", false, false, history).open();
   }
 
   constructor(
@@ -232,6 +232,8 @@ export class ConflictResolveModal extends Modal {
     serverContent: string,
     baseContent: string,
     serverHash: string,
+    private localUnreadable = false,
+    private remoteUnreadable = false,
     private readonly history?: HistoryComparison
   ) {
     super(app);
@@ -245,7 +247,8 @@ export class ConflictResolveModal extends Modal {
     this.serverContent = serverContent;
     this.baseContent = baseContent;
     this.serverHash = serverHash;
-    this.mergedContent = localContent;
+    this.mergedContent = localUnreadable ? serverContent : localContent;
+    if (localUnreadable && !remoteUnreadable) this.resolveIntent = "remote";
     this.isMarkdown = isMarkdownPath(this.path);
   }
 
@@ -299,6 +302,10 @@ export class ConflictResolveModal extends Modal {
     }
 
     const container = contentEl.createDiv({ cls: "conflict-resolve-container" });
+    const hasUnreadableSide = !this.history && (this.localUnreadable || this.remoteUnreadable);
+    if (hasUnreadableSide) {
+      container.createDiv({ cls: "conflict-unreadable-banner", text: $("ui.conflict.read_warning"), attr: { role: "alert" } });
+    }
 
     // Use a bounded document for both the preview and the editor. No large
     // strings are expanded into individual DOM nodes or CodeMirror lines.
@@ -320,8 +327,8 @@ export class ConflictResolveModal extends Modal {
       this.remoteDiffLines = right;
       this.hunks = hunks;
     } else {
-      this.localDiffLines = computeDiffLines(this.baseContent || "", this.localContent);
-      this.remoteDiffLines = computeDiffLines(this.baseContent || "", this.serverContent);
+      this.localDiffLines = this.localUnreadable ? [] : computeDiffLines(this.baseContent || "", this.localContent);
+      this.remoteDiffLines = this.remoteUnreadable ? [] : computeDiffLines(this.baseContent || "", this.serverContent);
       this.hunks = computeConflictHunks(this.localContent, this.serverContent, this.localDiffLines, this.remoteDiffLines);
     }
     this.localChangedLineSet = collectChangedLines(this.localDiffLines, this.hunks.map(h => h.localLine));
@@ -428,7 +435,8 @@ export class ConflictResolveModal extends Modal {
       $("ui.conflict.local_title") || "本地版本",
       this.localDiffLines,
       $("ui.conflict.use_local") || "使用本地→",
-      () => this.replaceDraft(this.localContent, "local")
+      () => this.replaceDraft(this.localContent, "local"),
+      !this.localUnreadable
     );
     this.localDiffScrollEl = localCol.diffScrollEl;
     this.localPreviewEl = localCol.previewEl;
@@ -441,6 +449,7 @@ export class ConflictResolveModal extends Modal {
       this.remoteDiffLines,
       $("ui.conflict.use_remote") || "使用远端→",
       () => this.replaceDraft(this.serverContent, "remote"),
+      !this.remoteUnreadable
     );
     this.remoteDiffScrollEl = remoteCol.diffScrollEl;
     this.remotePreviewEl = remoteCol.previewEl;
@@ -522,6 +531,10 @@ export class ConflictResolveModal extends Modal {
 
     const handleResolve = async () => {
       if (this.resolved) return;
+      if (hasUnreadableSide && !this.editedDraft && !this.getMergedContent().trim()) {
+        showSyncNotice($("ui.conflict.read_warning"), 4000);
+        return;
+      }
       if (!this.plugin.websocket?.isAuth || !this.plugin.websocket?.isConnected()) {
         showSyncNotice($("ui.conflict.offline_error"), 4000);
         return;
@@ -1055,13 +1068,20 @@ export class ConflictResolveModal extends Modal {
     const header = col.createDiv({ cls: "conflict-col-header" });
     const titleEl = header.createDiv({ cls: "col-title" });
     const version = this.history?.[side];
+    const rawSideText = side === "local" ? this.localContent : this.serverContent;
+    const unreadable = !version && (side === "local" ? this.localUnreadable : this.remoteUnreadable);
     if (this.history) this.historyPicker(titleEl, side, this.history);
     else titleEl.createSpan({ text: title });
+    if (!version && (unreadable || !rawSideText)) {
+      titleEl.createSpan({
+        cls: "conflict-side-badge " + (unreadable ? "is-unreadable" : "is-empty"),
+        text: unreadable ? $("ui.conflict.non_empty_unreadable") : $("ui.conflict.empty_file"),
+      });
+    }
     if (!version) titleEl.createSpan({ cls: "tag-add", text: $("ui.history.added") || "+新增" });
     if (!version) titleEl.createSpan({ cls: "tag-delete", text: $("ui.history.deleted") || "-删除" });
 
     const btnGroup = header.createDiv({ cls: "col-btn-group" });
-    const rawSideText = side === "local" ? this.localContent : this.serverContent;
     const { btn: copyBtn, labelEl: copyLabel } = createIconButton(btnGroup, {
       text: $("ui.history.copy"),
       icon: "copy",
@@ -1124,7 +1144,9 @@ export class ConflictResolveModal extends Modal {
 
     // Diff content pane
     const diffScrollEl = col.createDiv({ cls: "conflict-diff-content" });
-    if (!this.blocks && diffLines.length === 0) {
+    if (unreadable) {
+      // Unreadable side stays blank; the alert banner and header badge explain why.
+    } else if (!this.blocks && diffLines.length === 0) {
       diffScrollEl.createDiv({
         cls: "conflict-diff-skipped",
         text: $("ui.conflict.diff_skipped") ||

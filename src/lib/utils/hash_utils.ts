@@ -120,48 +120,176 @@ export const hashArrayBuffer = async function (buffer: ArrayBuffer): Promise<str
 }
 
 /**
- * Internal helper that reads a byte range from a vault file via `fetch` with a `Range` header.
- * 内部工具函数：使用 `fetch` + `Range` 协议读取文件的指定字节范围。
- *
- * @param app Obsidian App instance / Obsidian 应用实例
- * @param path Vault-relative file path / Vault 相对文件路径
- * @param offset Start byte offset / 起始字节偏移
- * @param length Number of bytes to read / 要读取的字节长度
- * @returns Promise resolving to the read `ArrayBuffer` slice / 解析为读取到的 `ArrayBuffer` 切片
+ * Give up a range read after this long without receiving any data.
+ * 连续这么久没有收到数据即放弃范围读取。
  */
-async function readRange(app: App, path: string, offset: number, length: number): Promise<ArrayBuffer> {
-  const url = app.vault.adapter.getResourcePath(path)
+const RANGE_READ_IDLE_TIMEOUT_MS = 30000
 
-  const controller = new AbortController()
-  // Abort range reads after 5 seconds.
-  // 5 秒超时。
-  const timeoutId = window.setTimeout(() => controller.abort(), 5000)
+/**
+ * Reads byte ranges of a vault file via `fetch` with a `Range` header, without keeping the whole file in memory.
+ *
+ * Platforms answer the Range request differently, and the status code alone does not tell which bytes came back:
+ * - desktop (Electron) returns just the requested range, but with status 200;
+ * - iOS returns 206 for audio and video only; for other types it ignores Range and returns 200 with the whole file.
+ * A 200 reply is therefore judged by its length: exactly the requested length is the range, anything longer is the
+ * whole file, in which the range has to be located. For a whole-file reply, later reads further on in the file
+ * continue the same stream instead of requesting the file again.
+ *
+ * 通过 `fetch` + `Range` 读取 vault 文件的字节范围，不把整个文件留在内存里。
+ * 各平台对 Range 请求的应答不同，不能只看状态码：桌面端（Electron）只返回所请求的那一段，状态码却是 200；
+ * iOS 只有影音文件返回 206，其他类型忽略 Range，返回 200 和整个文件。
+ * 因此 200 应答要看长度：正好是所请求的长度就是那一段，更长则是整个文件，须自行定位。
+ * 遇到整个文件时，之后向后的读取沿用同一条数据流，不重新请求。
+ */
+class FileRangeReader {
+  private controller: AbortController | null = null
+  private next: (() => Promise<Uint8Array | null>) | null = null
+  private rest: Uint8Array = new Uint8Array(0)
+  /**
+   * Position in the file of the stream's next byte.
+   * 数据流下一个字节在文件中的位置。
+   */
+  private position = 0
 
-  try {
-    const response = await nativeFetch(url, {
-      headers: {
-        'Range': `bytes=${offset}-${offset + length - 1}`
-      },
-      signal: controller.signal
-    })
+  constructor(private readonly app: App, private readonly path: string) {}
 
-    if (response.status === 206 || response.status === 200) {
-      let buffer = await response.arrayBuffer()
-      // If server doesn't support 206 (returns 200) or returns more data than expected, slice to maintain consistency.
-      // 如果服务器不支持 206 返回了 200（全量），或返回数据量超过预期，则进行截取以保持一致性。
-      if (buffer.byteLength > length) {
-        return buffer.slice(0, length)
+  /**
+   * Read exactly `length` bytes at `offset`; throws if they are not available.
+   * 在 `offset` 处读取恰好 `length` 个字节；读不满时抛错。
+   */
+  async read(offset: number, length: number): Promise<Uint8Array> {
+    if (length <= 0) return new Uint8Array(0)
+    try {
+      if (this.next && this.position <= offset) {
+        try {
+          await this.skip(offset - this.position)
+          return await this.take(length)
+        } catch {
+          // The stream broke off: request the range once more
+          // 数据流中断：重新请求一次
+        }
       }
-      return buffer
+      return await this.request(offset, length)
+    } catch (e) {
+      this.close()
+      throw e
     }
-    throw new Error(`Failed to read file range via fetch: ${response.status}`)
-  } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
-      throw new Error(`Read file range timeout (5s) for: ${path}`, { cause: error })
+  }
+
+  close(): void {
+    this.controller?.abort()
+    this.controller = null
+    this.next = null
+    this.rest = new Uint8Array(0)
+  }
+
+  private async request(offset: number, length: number): Promise<Uint8Array> {
+    this.close()
+    const controller = (this.controller = new AbortController())
+    const response = await this.withTimeout(
+      nativeFetch(this.app.vault.adapter.getResourcePath(this.path), {
+        headers: { Range: `bytes=${offset}-${offset + length - 1}` },
+        signal: controller.signal,
+      }),
+    )
+    if (response.status !== 200 && response.status !== 206) {
+      throw new Error(`Failed to read file range via fetch (${response.status}): ${this.path}`)
     }
-    throw error
-  } finally {
-    window.clearTimeout(timeoutId)
+    const body = response.body?.getReader()
+    if (body) {
+      this.next = async () => {
+        const { done, value } = await this.withTimeout(body.read())
+        return done ? null : value
+      }
+    } else {
+      let buffer: Uint8Array | null = new Uint8Array(await this.withTimeout(response.arrayBuffer()))
+      this.next = async () => {
+        const all = buffer
+        buffer = null
+        return all
+      }
+    }
+
+    if (response.status === 206) {
+      const start = /^bytes (\d+)-/.exec(response.headers.get("Content-Range") ?? "")
+      if (start && Number(start[1]) !== offset) throw new Error(`Unexpected range in reply: ${this.path}`)
+      const range = await this.take(length)
+      this.close()
+      return range
+    }
+
+    const first = await this.take(length)
+    if (!(await this.fill())) {
+      // The reply is exactly this long: it is the requested range
+      // 应答正好这么长：就是所请求的那一段
+      this.close()
+      return first
+    }
+    // The whole file: `first` is its beginning
+    // 整个文件：`first` 是文件开头
+    this.position = length
+    if (offset === 0) return first
+    const overlap = first.subarray(Math.min(offset, length))
+    if (offset > length) await this.skip(offset - length)
+    const range = new Uint8Array(length)
+    range.set(overlap)
+    range.set(await this.take(length - overlap.length), overlap.length)
+    return range
+  }
+
+  /**
+   * Make sure `rest` holds data; returns false at the end of the stream.
+   * 保证 `rest` 里有数据；数据流结束时返回 false。
+   */
+  private async fill(): Promise<boolean> {
+    while (this.rest.length === 0) {
+      const chunk = await this.next?.()
+      if (!chunk) return false
+      this.rest = chunk
+    }
+    return true
+  }
+
+  private async take(length: number): Promise<Uint8Array> {
+    const out = new Uint8Array(length)
+    let done = 0
+    while (done < length) {
+      if (!(await this.fill())) throw new Error(`File ended early: ${this.path}`)
+      const part = this.rest.subarray(0, length - done)
+      out.set(part, done)
+      done += part.length
+      this.rest = this.rest.subarray(part.length)
+    }
+    this.position += length
+    return out
+  }
+
+  private async skip(length: number): Promise<void> {
+    let left = length
+    while (left > 0) {
+      if (!(await this.fill())) throw new Error(`File ended early: ${this.path}`)
+      const step = Math.min(left, this.rest.length)
+      this.rest = this.rest.subarray(step)
+      left -= step
+    }
+    this.position += length
+  }
+
+  private async withTimeout<T>(work: Promise<T>): Promise<T> {
+    let timer = 0
+    try {
+      return await Promise.race([
+        work,
+        new Promise<never>((_, reject) => {
+          timer = window.setTimeout(() => {
+            this.controller?.abort()
+            reject(new Error(`Read file range timeout (${RANGE_READ_IDLE_TIMEOUT_MS / 1000}s without data) for: ${this.path}`))
+          }, RANGE_READ_IDLE_TIMEOUT_MS)
+        }),
+      ])
+    } finally {
+      window.clearTimeout(timer)
+    }
   }
 }
 
@@ -193,22 +321,12 @@ export const hashFileAsync = async function (app: App, path: string): Promise<st
     // Large file optimization: prefer fetch + Range to read only head/middle/tail 5MB slices.
     // 大文件优化：优先使用 fetch + Range 仅读取前 5MB、中间 5MB 和后 5MB。
     const midOffset = computeMidSliceStart(size)
+    const reader = new FileRangeReader(app, path)
     try {
-      const head = await readRange(app, path, 0, FILE_HASH_SLICE_SIZE)
-      const mid = await readRange(app, path, midOffset, Math.min(FILE_HASH_SLICE_SIZE, size - midOffset))
-      const tailOffset = Math.max(0, size - FILE_HASH_SLICE_SIZE)
-      const tail = await readRange(app, path, tailOffset, FILE_HASH_SLICE_SIZE)
-
       view = new Uint8Array(FILE_HASH_SLICE_SIZE * 3)
-      const headUint8 = new Uint8Array(head)
-      const midUint8 = new Uint8Array(mid)
-      const tailUint8 = new Uint8Array(tail)
-
-      // Clamp to standard slice size to prevent `Uint8Array.set` RangeError.
-      // 强制截断至标准切片大小，防止 `Uint8Array.set` 越界。
-      view.set(headUint8.subarray(0, Math.min(headUint8.length, FILE_HASH_SLICE_SIZE)), 0)
-      view.set(midUint8.subarray(0, Math.min(midUint8.length, FILE_HASH_SLICE_SIZE)), FILE_HASH_SLICE_SIZE)
-      view.set(tailUint8.subarray(0, Math.min(tailUint8.length, FILE_HASH_SLICE_SIZE)), FILE_HASH_SLICE_SIZE * 2)
+      view.set(await reader.read(0, FILE_HASH_SLICE_SIZE), 0)
+      view.set(await reader.read(midOffset, Math.min(FILE_HASH_SLICE_SIZE, size - midOffset)), FILE_HASH_SLICE_SIZE)
+      view.set(await reader.read(Math.max(0, size - FILE_HASH_SLICE_SIZE), FILE_HASH_SLICE_SIZE), FILE_HASH_SLICE_SIZE * 2)
     } catch (e) {
       dump(`hashFileAsync: readRange failed or timeout, falling back to full read for ${path}: ${(e as Error).message}`);
       // Fallback: read the full file into memory.
@@ -225,6 +343,8 @@ export const hashFileAsync = async function (app: App, path: string): Promise<st
       view.set(fullView.subarray(0, headLen), 0)
       view.set(fullView.subarray(midOffset, midOffset + midLen), FILE_HASH_SLICE_SIZE)
       view.set(fullView.subarray(tailStart, size), FILE_HASH_SLICE_SIZE * 2)
+    } finally {
+      reader.close()
     }
   }
 

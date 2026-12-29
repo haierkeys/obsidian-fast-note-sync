@@ -449,6 +449,7 @@ export async function dispatchSyncRequests(
         () => {
           const paths = folderData.folders.map((f) => f.path);
           plugin.folderSnapshotManager.setFolderMtimes(paths, Date.now());
+          plugin.syncState.reportedFolderPaths = paths;
         },
       ),
     );

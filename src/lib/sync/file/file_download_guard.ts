@@ -79,6 +79,24 @@ export class FileDownloadGuard implements SyncLifecycleParticipant {
    * @param plugin Plugin instance / 插件实例
    * @param session Download session to validate / 待校验的下载会话
    */
+  /**
+   * Redirects a running download to the path a server rename gave it. Ownership moves with the session, and the
+   * commit compares against the file now at the new path; a session that was already superseded stays superseded.
+   * 服务端重命名把进行中的下载转到新路径：所有权随会话迁移，并改为与新路径上的文件比较；已被取代的会话仍保持取代状态。
+   */
+  move(plugin: FastSync, session: FileDownloadSession, newPath: string): void {
+    const guard = session.commitGuard;
+    if (guard && this.owners.get(session.path) === guard.owner) {
+      this.owners.delete(session.path);
+      this.owners.set(newPath, guard.owner);
+      const file = plugin.app.vault.getFileByPath(normalizePath(newPath));
+      guard.file = file;
+      guard.mtime = file?.stat.mtime;
+      guard.size = file?.stat.size;
+    }
+    session.path = newPath;
+  }
+
   assertCommittable(plugin: FastSync, session: FileDownloadSession): void {
     const guard = session.commitGuard;
     if (!guard) return;

@@ -1,5 +1,5 @@
 import { TFile, TFolder, normalizePath } from "obsidian";
-import {
+import { readVaultNoteText,
   hashContent,
   hashContentAsync,
   dump,
@@ -163,11 +163,13 @@ export async function scanVaultForSync(
         if (file instanceof TFolder) {
           if (file.path === "/") continue;
           if (isFolderSyncPathExcluded(file.path, plugin)) continue;
-          const mtime = plugin.folderSnapshotManager.getMtime(file.path) || Date.now();
+          // A folder missing from the snapshot is always reported, whatever the local clock says
+          // 快照里没有的文件夹一律上报，不受本机时钟影响
+          const mtime = plugin.folderSnapshotManager.getMtime(file.path);
           if (
             isLoadLastTime &&
-            mtime < Number(plugin.localStorageManager.getMetadata("lastFolderSyncTime")) &&
-            plugin.folderSnapshotManager.getMtime(file.path) !== undefined
+            mtime !== null &&
+            mtime < Number(plugin.localStorageManager.getMetadata("lastFolderSyncTime"))
           ) {
             continue;
           }
@@ -228,7 +230,7 @@ export async function scanVaultForSync(
               await scheduleHashTask(async () => {
                 try {
                   const contentHash = await Promise.race([
-                    plugin.app.vault.read(file).then((content) => hashContentAsync(content)),
+                    (typeof readVaultNoteText === "function" ? readVaultNoteText(plugin.app, file) : plugin.app.vault.read(file)).then((content) => hashContentAsync(content)),
                     new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error(`Hash timeout`)), 15000)),
                   ]);
                   plugin.scannedNoteHashes.set(notePath, { hash: contentHash, mtime: noteMtime, size: noteSize });
@@ -271,6 +273,7 @@ export async function scanVaultForSync(
             const cachedFileHash = plugin.fileHashManager.getValidHash(file.path, file.stat.mtime, file.stat.size);
             if (cachedFileHash !== null) {
               const baseHash = plugin.fileHashManager.getPathHash(file.path);
+              plugin.syncState?.announcedUploadHashes?.set(file.path, cachedFileHash);
               files.push({
                 path: file.path,
                 pathHash: hashContent(file.path),
@@ -294,6 +297,7 @@ export async function scanVaultForSync(
                     new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error(`Hash timeout`)), 15000)),
                   ]);
                   plugin.scannedFileHashes.set(attPath, { hash: contentHash, mtime: attMtime, size: attSize });
+                  plugin.syncState?.announcedUploadHashes?.set(attPath, contentHash);
                   const baseHash = plugin.fileHashManager.getPathHash(attPath);
                   files.push({
                     path: attPath,

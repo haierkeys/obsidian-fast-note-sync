@@ -405,5 +405,15 @@ export const receiveFolderSyncEnd = async function (data: unknown, plugin: FastS
     // Unconditionally update lastFolderSyncTime to cover all async server-side ops after this sync round (e.g., SyncResourceFID)
     // 无条件更新 lastFolderSyncTime，确保包含服务端本轮同步后的所有异步操作（如 SyncResourceFID）
     plugin.localStorageManager.setMetadata("lastFolderSyncTime", syncData.lastTime)
+    // A scan takes a folder as synced only if its snapshot time is before lastFolderSyncTime, which comes from
+    // the server's clock. With a slightly fast local clock, every folder just reported would be reported again
+    // in each round and broadcast to all other devices, so use the server's time here.
+    // 扫描时，快照时间早于 lastFolderSyncTime 才算已同步，而后者是服务端时钟。本机时钟稍快时，刚报过的文件夹
+    // 下一轮又会全部重报，服务端再逐个广播给其他设备，所以改用服务端时间
+    const reported = plugin.syncState.reportedFolderPaths
+    plugin.syncState.reportedFolderPaths = []
+    if (syncData.lastTime > 0) {
+        plugin.folderSnapshotManager.setFolderMtimes(reported.filter(path => plugin.folderSnapshotManager.getMtime(path) !== null), syncData.lastTime - 1)
+    }
     plugin.syncTypeCompleteCount++
 }
