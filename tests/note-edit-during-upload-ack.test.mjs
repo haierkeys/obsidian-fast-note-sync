@@ -206,6 +206,27 @@ async function flushMicrotasks(count = 20) {
 }
 
 (async () => {
+  { // vNext: delayed and duplicate receipts must not consume another upload.
+    const f = fixture("a.md", "first");
+    await notes.noteModify(f.file, f.plugin);
+    f.edit("second", 200);
+    await notes.noteModify(f.file, f.plugin);
+    const [first, second] = f.sent.map(s => s.data.clientOpId);
+    assert.ok(first && second && first !== second);
+    const ack = clientOpId => notes.receiveNoteModifyAck({path:"a.md",clientOpId}, f.plugin);
+    await ack("unrelated");
+    assert.equal(f.released.length, 0);
+    await ack(second);
+    assert.equal(f.valid("a.md"), hash("second"));
+    await ack(second);
+    assert.equal(f.released.length, 1);
+    await ack(first);
+    assert.equal(f.released.length, 2);
+    assert.equal(f.base.get("a.md"), hash("second"));
+    assert.equal(f.plugin.pendingNoteModifies.has("a.md"), false);
+    assert.equal(timers.size, 0);
+  }
+
   { // Normal Ack: content unchanged, cache keeps the sent hash with its frozen stat
     const f = fixture("a.md", "v1");
     await notes.noteModify(f.file, f.plugin);
@@ -419,6 +440,98 @@ async function flushMicrotasks(count = 20) {
     await ackPromise;
     assert.equal(f.plugin.syncState.pendingNotePushPageIndex.get("a.md"), 7, "old Ack must not delete the new round's page");
     assert.equal(f.valid("a.md"), hash("v1"));
+  }
+
+  { // #355-1: cleared path guard (local delete) while NeedPush clientOpId upload is in flight must still release slot & complete page once
+    const f = fixture("a.md", "v1");
+    await notes.receiveNoteUpload({ path: "a.md", pageIndex: 3 }, f.plugin);
+    assert.equal(f.sent.length, 1);
+    const opId = f.sent[0].data.clientOpId;
+    assert.ok(opId);
+    assert.equal(f.plugin.syncState.pendingNotePushPageIndex.get("a.md"), 3);
+
+    // Local delete clears pendingNoteModifies and calls clearNoteUploadPathGuard("a.md")
+    await notes.noteDelete(f.file, f.plugin);
+    f.all.delete("a.md");
+    f.content.delete("a.md");
+    assert.equal(f.released.length, 0);
+    assert.deepEqual(f.completed, []);
+
+    // Late Ack for the cleared clientOpId must still release slot and finish page 3 without reviving a baseline
+    await notes.receiveNoteModifyAck({ path: "a.md", clientOpId: opId, lastTime: 1100 }, f.plugin);
+    assert.deepEqual(f.released, ["a.md"], "late Ack after cleared guard must release concurrency slot");
+    assert.deepEqual(f.completed, [["note", 3]], "late Ack after cleared guard must complete NeedPush page");
+    assert.equal(f.plugin.syncState.pendingNotePushPageIndex.has("a.md"), false);
+    assert.equal(f.base.has("a.md"), false, "late Ack must not revive deleted baseline");
+    assert.equal(f.cache.has("a.md"), false);
+    assert.equal(timers.size, 0);
+
+    // Duplicate Ack for the already-consumed orphaned clientOpId must be a strict no-op
+    await notes.receiveNoteModifyAck({ path: "a.md", clientOpId: opId, lastTime: 1100 }, f.plugin);
+    assert.deepEqual(f.released, ["a.md"], "duplicate Ack must not double-release slot");
+    assert.deepEqual(f.completed, [["note", 3]], "duplicate Ack must not double-complete page");
+  }
+
+  { // #355-1: cleared path guard (remote push) while clientOpId upload is in flight releases slot once without clobbering remote baseline
+    const f = fixture("a.md", "v1");
+    f.base.set("a.md", hash("v1"));
+    f.cache.set("a.md", { hash: hash("v1"), mtime: 100, size: 2 });
+    f.plugin.lastSyncMtime.set("a.md", 50);
+    await notes.noteModify(f.file, f.plugin);
+    const opId = f.sent[0].data.clientOpId;
+    assert.ok(opId);
+
+    // Remote push overrides local and calls clearNoteUploadPathGuard("a.md")
+    await notes.receiveNoteSyncModify({
+      path: "a.md", content: "remote", contentHash: hash("remote"), mtime: 500, ctime: 1, lastTime: 1000,
+    }, f.plugin);
+    assert.equal(f.base.get("a.md"), hash("remote"));
+    assert.equal(f.released.length, 0);
+
+    // Late Ack releases slot once and leaves remote baseline untouched
+    await notes.receiveNoteModifyAck({ path: "a.md", clientOpId: opId, lastTime: 1100 }, f.plugin);
+    assert.deepEqual(f.released, ["a.md"], "late Ack after remote override must release concurrency slot");
+    assert.equal(f.base.get("a.md"), hash("remote"), "late Ack must not clobber remote baseline");
+    assert.equal(f.valid("a.md"), hash("remote"));
+    await flushTimers();
+    assert.equal(f.sent.length, 1, "no echo re-upload after cleared-guard Ack");
+
+    // Duplicate Ack is a strict no-op
+    await notes.receiveNoteModifyAck({ path: "a.md", clientOpId: opId, lastTime: 1100 }, f.plugin);
+    assert.deepEqual(f.released, ["a.md"]);
+  }
+
+  { // #355-1: snapshot eviction at MAX_NOTE_UPLOAD_SNAPSHOTS (32) must still release slot & complete page once
+    const f = fixture("a.md", "v0");
+    await notes.receiveNoteUpload({ path: "a.md", pageIndex: 5 }, f.plugin);
+    const evictedOpId = f.sent[0].data.clientOpId;
+    for (let i = 1; i <= 32; i++) {
+      f.edit(`v${i}`, 100 + i);
+      await notes.noteModify(f.file, f.plugin);
+    }
+    assert.equal(f.sent.length, 33);
+
+    await notes.receiveNoteModifyAck({ path: "a.md", clientOpId: evictedOpId }, f.plugin);
+    assert.deepEqual(f.released, ["a.md"], "evicted snapshot Ack must release concurrency slot");
+    assert.deepEqual(f.completed, [["note", 5]], "evicted snapshot Ack must complete its NeedPush page");
+    assert.equal(f.plugin.syncState.pendingNotePushPageIndex.has("a.md"), false);
+    assert.equal(f.base.has("a.md"), false, "evicted snapshot Ack must not write stale baseline");
+
+    // Duplicate Ack for evicted clientOpId must be a no-op
+    await notes.receiveNoteModifyAck({ path: "a.md", clientOpId: evictedOpId }, f.plugin);
+    assert.deepEqual(f.released, ["a.md"]);
+    assert.deepEqual(f.completed, [["note", 5]]);
+  }
+
+  { // #355-1: cleanupNoteUploadGuards clears orphaned op IDs so late Acks after disconnect are ignored
+    const f = fixture("a.md", "v1");
+    await notes.receiveNoteUpload({ path: "a.md", pageIndex: 8 }, f.plugin);
+    const opId = f.sent[0].data.clientOpId;
+    await notes.noteDelete(f.file, f.plugin);
+    notes.cleanupNoteUploadGuards(f.plugin);
+    await notes.receiveNoteModifyAck({ path: "a.md", clientOpId: opId }, f.plugin);
+    assert.deepEqual(f.released, [], "Ack after full cleanup must not release new session slots");
+    assert.deepEqual(f.completed, [], "Ack after full cleanup must not complete new session pages");
   }
 
   console.log("note edit during upload ack tests passed");

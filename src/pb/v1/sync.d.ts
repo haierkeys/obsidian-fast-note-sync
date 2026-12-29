@@ -1277,6 +1277,9 @@ export namespace proto {
             /** NoteModifyOrCreateRequest isConflictResolved. */
             isConflictResolved: boolean;
 
+            /** NoteModifyOrCreateRequest clientOpId. */
+            clientOpId: string;
+
             /**
              * Creates a new NoteModifyOrCreateRequest instance using the specified properties.
              * @param [properties] Properties to set
@@ -1396,6 +1399,9 @@ export namespace proto {
 
                 /** NoteModifyOrCreateRequest isConflictResolved */
                 isConflictResolved?: (boolean|null);
+
+                /** NoteModifyOrCreateRequest clientOpId */
+                clientOpId?: (string|null);
 
                 /** Unknown fields preserved while decoding when enabled */
                 $unknowns?: Uint8Array[];
@@ -2868,6 +2874,9 @@ export namespace proto {
             /** NoteModifyAckMessage pathHash. */
             pathHash: string;
 
+            /** NoteModifyAckMessage clientOpId. */
+            clientOpId: string;
+
             /**
              * Creates a new NoteModifyAckMessage instance using the specified properties.
              * @param [properties] Properties to set
@@ -2960,6 +2969,9 @@ export namespace proto {
 
                 /** NoteModifyAckMessage pathHash */
                 pathHash?: (string|null);
+
+                /** NoteModifyAckMessage clientOpId */
+                clientOpId?: (string|null);
 
                 /** Unknown fields preserved while decoding when enabled */
                 $unknowns?: Uint8Array[];
