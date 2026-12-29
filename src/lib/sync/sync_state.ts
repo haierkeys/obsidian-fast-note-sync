@@ -312,6 +312,12 @@ export class SyncState {
    */
   pendingFileDeleteAcks = new Set<string>();
   /**
+   * Content hash last announced to the server for each attachment (FileUploadCheck or scan). The server records
+   * the announced hash with the upload, so the uploaded bytes must match it.
+   * 每个附件最近一次报给服务端的内容哈希（FileUploadCheck 或扫描）。服务端按报上去的哈希记录这次上传，上传的字节必须与之一致。
+   */
+  announcedUploadHashes = new Map<string, string>();
+  /**
    * Paths pending SettingDeleteAck.
    * 待服务端 SettingDeleteAck 确认的路径集合。
    */
@@ -331,6 +337,8 @@ export class SyncState {
   pendingDeleteNotePaths = new Set<string>();
   pendingDeleteFilePaths = new Set<string>();
   pendingDeleteFolderPaths = new Set<string>();
+  /** Folders reported in this round, marked as synced on SyncEnd / 本轮报给服务端的文件夹，SyncEnd 到达后标为已同步 */
+  reportedFolderPaths: string[] = [];
   pendingDeleteConfigPaths = new Set<string>();
 
   // ─── Scanned hash caches (committed to HashManager on SyncEnd) ───────────────
@@ -342,6 +350,12 @@ export class SyncState {
   scannedNoteHashes = new Map<string, { hash: string; mtime: number; size: number }>();
   scannedFileHashes = new Map<string, { hash: string; mtime: number; size: number }>();
   scannedConfigHashes = new Map<string, { hash: string; mtime: number; size: number }>();
+  /**
+   * lastFileSyncTime held back during a sync round; applied when the round has finished. Not persisted, so a
+   * round that is cut off leaves the previous value and the next round offers its files again.
+   * 同步轮次进行中暂存的 lastFileSyncTime，本轮结束时写入。不持久化：中途被打断的轮次保留原值，下一轮会重新收到这些文件。
+   */
+  deferredFileSyncTime: { context: string; end?: number; item: number } | null = null;
 
   // ─── Watch / tracking sets ────────────────────────────────────────────────────
   // ─── 监听与追踪集合 ──────────────────────────────────────────────────────────

@@ -5,6 +5,7 @@ import {
   recoverInterruptedDownloads,
   checkAndUploadAttachments,
   cleanupFileUploadGuards,
+  applyDeferredFileSyncTime,
 } from "./operator_file";
 import { getSyncRuntime } from "./sync_runtime";
 import { cleanupNoteUploadGuards } from "./operator_note";
@@ -120,6 +121,9 @@ export function checkSyncCompletion(
 
     const offlineGuardSkippedThisRound = plugin.syncState.offlineGuardSkippedThisRound;
 
+    // The round's downloads have all finished: now its lastTime may be recorded
+    // 本轮的下载已全部完成，此时才记录本轮的 lastTime
+    applyDeferredFileSyncTime(plugin, plugin.syncState.activeSyncContext);
     plugin.syncState.activeSyncContext = null;
     plugin.isSyncing = false;
     plugin.syncTypeCompleteCount = 0;
