@@ -19,7 +19,9 @@
   justify-content: center;
   align-items: center;
   text-align: center;
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
   animation: fns-toast-fade-in 0.2s ease-out;
 
   &.fns-mobile-toast-hiding {

@@ -267,12 +267,17 @@ export function showTestToast(top: number): void {
   toast.className = "fns-mobile-toast fns-preview-toast"
   toast.style.setProperty("--fns-toast-top-preview", `${top}px`)
   toast.textContent = "Toast"
-  window.setTimeout(() => {
+  const timeout = window.setTimeout(() => {
     if (toast.parentElement) {
       toast.classList.add("fns-mobile-toast-hiding")
       toast.addEventListener("animationend", () => toast.remove(), { once: true })
     }
   }, 2500)
+  toast.addEventListener("click", event => {
+    event.stopPropagation()
+    window.clearTimeout(timeout)
+    toast.remove()
+  })
 }
 
 /**
