@@ -10,6 +10,8 @@ import { AppWithInternal } from "./lib/utils/types";
 import { LocalStorageManager } from "./lib/storage/local_storage_manager";
 import { ConcurrencyLimiter } from "./lib/sync/concurrency_limiter";
 import { ConfigHashManager } from "./lib/storage/config_hash_manager";
+import { canMirrorFile, MirrorReview } from "./lib/sync/mirror";
+import { MirrorModal, pickMirrorFile } from "./views/mirror-modal";
 import { RecycleBinModal } from "./views/recycle-bin-modal";
 import { FileCloudPreview } from "./lib/storage/file_cloud_preview";
 import { FileHashManager } from "./lib/storage/file_hash_manager";
@@ -60,6 +62,35 @@ export default class FastSync extends Plugin {
   // Settings tab.
   // 设置面板。
   settingTab: SettingTab
+
+  private mirrorLoaded = false;
+
+  canMirrorFile(direction: "pull" | "push", path: string) {
+    return this.mirrorLoaded && canMirrorFile(this, direction, path);
+  }
+
+  prepareVariantTrash(path: string, current: () => boolean) {
+    return new MirrorReview(this, "pull", current, () => this.mirrorLoaded, {path}).prepareLocalTrash();
+  }
+
+  async compareMirrorFile(path: string, current: () => boolean) {
+    if (!this.canMirrorFile("pull", path)) return;
+    const review = new MirrorReview(this, "pull", current, () => this.mirrorLoaded, {path});
+    const [row] = await review.scan();
+    if (!row.local || !row.remote || !current()) return;
+    return row.op === "verify";
+  }
+
+  openMirrorReview(direction: "pull" | "push", path?: string) {
+    if (path !== undefined && !this.canMirrorFile(direction, path)) return;
+    new MirrorModal(this, direction, () => this.mirrorLoaded, path === undefined ? undefined : {path}).open();
+  }
+
+  reviewLocalAttachmentDeletion(path: string, onSuccess?: () => void) {
+    if (!this.canMirrorFile("pull", path) || !this.app.vault.getFileByPath(path) || /\.md$/i.test(path)) return;
+    new MirrorModal(this, "pull", () => this.mirrorLoaded, {path, retryDelete:true}, onSuccess).open();
+  }
+
   // Plugin settings.
   // 插件设置。
   settings: PluginSettings
@@ -1116,6 +1147,23 @@ export default class FastSync extends Plugin {
 
       // 2. Register commands.
       // 2. 注册命令。
+      this.mirrorLoaded = true;
+      this.register(() => { this.mirrorLoaded = false; });
+      this.addCommand({
+        id: "mirror-single-file",
+        name: $("mirror.pickFile"),
+        callback: () => pickMirrorFile(this, () => this.mirrorLoaded),
+      });
+      for (const direction of ["pull", "push", "cleanup"] as const) {
+        this.addCommand({
+          id: "mirror-" + direction,
+          name: $(`mirror.${direction}`),
+          callback: () => direction === "cleanup"
+            ? new MirrorModal(this, direction, () => this.mirrorLoaded).open()
+            : this.openMirrorReview(direction),
+        });
+      }
+
       this.addCommand({
         id: "open-recycle-bin",
         name: $("ui.recycle_bin.title"),

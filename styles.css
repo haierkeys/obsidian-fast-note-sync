@@ -5181,4 +5181,8 @@ body .suggestion-container {
   cursor: pointer;
 }
 
+.fns-mirror-review {
+  overflow-wrap: anywhere;
+}
+
 /*# sourceMappingURL=styles.css.map */
