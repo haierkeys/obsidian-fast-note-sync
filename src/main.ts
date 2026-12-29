@@ -11,6 +11,7 @@ import { LocalStorageManager } from "./lib/storage/local_storage_manager";
 import { ConcurrencyLimiter } from "./lib/sync/concurrency_limiter";
 import { ConfigHashManager } from "./lib/storage/config_hash_manager";
 import { RecycleBinModal } from "./views/recycle-bin-modal";
+import { OrphanAttachmentModal } from "./views/orphan-attachment-modal";
 import { FileCloudPreview } from "./lib/storage/file_cloud_preview";
 import { FileHashManager } from "./lib/storage/file_hash_manager";
 import { DebugLogManager } from "./lib/utils/debug_log_manager";
@@ -1116,6 +1117,17 @@ export default class FastSync extends Plugin {
 
       // 2. Register commands.
       // 2. 注册命令。
+
+      // Orphan attachment check (read-only scan, preview/locate, copy list; never deletes)
+      // 孤立附件检查（只读扫描、预览定位、复制清单；不提供删除）
+      this.addCommand({
+        id: "check-orphan-attachments",
+        name: $("ui.orphans.command"),
+        callback: () => {
+          new OrphanAttachmentModal(this.app, this).open();
+        },
+      });
+
       this.addCommand({
         id: "open-recycle-bin",
         name: $("ui.recycle_bin.title"),
