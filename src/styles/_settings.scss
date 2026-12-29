@@ -768,3 +768,12 @@
     padding: 0;
   }
 }
+
+.fns-connection-icon:not(.fns-hidden) {
+  display: inline-flex;
+  color: var(--text-muted);
+
+  &.is-connected { color: var(--interactive-accent); }
+
+  svg { width: 16px; height: 16px; }
+}

@@ -80,3 +80,30 @@
   from { opacity: 0.85; transform: translateX(0); }
   to { opacity: 0; transform: translateX(20px); }
 }
+
+.fns-mobile-status-dot.fns-mobile-sync-icon {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  background: var(--background-primary);
+  color: var(--text-muted);
+  box-shadow: none;
+  opacity: 1;
+
+  svg { width: 15px; height: 15px; }
+
+  &[data-sync-icon="wifi-sync"] { color: var(--interactive-accent); }
+  &[data-sync-icon="circle-check"] { color: var(--text-success); }
+  &[data-sync-icon="triangle-alert"] { color: var(--text-warning); }
+  &[data-sync-icon="circle-alert"] { color: var(--text-error); }
+
+  &[data-sync-icon="ring"]::before {
+    content: "";
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: conic-gradient(var(--interactive-accent) var(--fns-progress), var(--background-modifier-border) 0);
+    mask: radial-gradient(circle, transparent 4px, black 5px);
+  }
+}

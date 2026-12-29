@@ -812,6 +812,18 @@
   padding: 0;
 }
 
+.fns-connection-icon:not(.fns-hidden) {
+  display: inline-flex;
+  color: var(--text-muted);
+}
+.fns-connection-icon:not(.fns-hidden).is-connected {
+  color: var(--interactive-accent);
+}
+.fns-connection-icon:not(.fns-hidden) svg {
+  width: 16px;
+  height: 16px;
+}
+
 /* Conflict resolution modal styles / 冲突解决弹窗样式 */
 .conflict-resolve-modal.modal {
   width: 80vw;
@@ -2272,6 +2284,41 @@
     transform: translateX(20px);
   }
 }
+.fns-mobile-status-dot.fns-mobile-sync-icon {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  background: var(--background-primary);
+  color: var(--text-muted);
+  box-shadow: none;
+  opacity: 1;
+}
+.fns-mobile-status-dot.fns-mobile-sync-icon svg {
+  width: 15px;
+  height: 15px;
+}
+.fns-mobile-status-dot.fns-mobile-sync-icon[data-sync-icon=wifi-sync] {
+  color: var(--interactive-accent);
+}
+.fns-mobile-status-dot.fns-mobile-sync-icon[data-sync-icon=circle-check] {
+  color: var(--text-success);
+}
+.fns-mobile-status-dot.fns-mobile-sync-icon[data-sync-icon=triangle-alert] {
+  color: var(--text-warning);
+}
+.fns-mobile-status-dot.fns-mobile-sync-icon[data-sync-icon=circle-alert] {
+  color: var(--text-error);
+}
+.fns-mobile-status-dot.fns-mobile-sync-icon[data-sync-icon=ring]::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: conic-gradient(var(--interactive-accent) var(--fns-progress), var(--background-modifier-border) 0);
+  mask: radial-gradient(circle, transparent 4px, black 5px);
+}
+
 /* Rule editor, markdown table & tooltip styles / 规则编辑器、Markdown 表格与提示气泡样式 */
 /* Markdown Description Table Styles */
 .fns-rule-editor-desc,

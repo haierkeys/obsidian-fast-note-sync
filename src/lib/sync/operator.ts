@@ -639,7 +639,6 @@ export const handleSync = async function (
     if (plugin.syncState.activeSyncContext === context) {
       plugin.syncState.activeSyncContext = null;
       plugin.updateStatusBar($("ui.status.failed") || "Sync Failed");
-      window.setTimeout(() => plugin.updateStatusBar(""), 10000);
     } else {
       dump(`[SyncContext] Stale sync session (context=${context}) failed after being superseded; skip clobbering active state.`);
     }

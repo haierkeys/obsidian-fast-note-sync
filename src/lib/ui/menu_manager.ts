@@ -259,7 +259,7 @@ export class MenuManager {
    */
   updateRibbonIcon(status: boolean) {
     this.ribbonIconStatus = status;
-    if (!this.ribbonIcon) return;
+    this.statusBarManager?.setConnected(status);
 
     // Mobile uses "wifi" fixedly, desktop switches based on status
     // 手机端固定使用 wifi 图标，桌面端根据状态切换
@@ -270,6 +270,8 @@ export class MenuManager {
     if (Platform.isMobile) {
       this.updateMobileStatusDot(status);
     }
+
+    if (!this.ribbonIcon) return;
 
     // Performance optimization: avoid frequent re-renders (e.g. flickering on layout-change)
     // Skip repainting if the expected SVG icon and badge are still attached
@@ -373,11 +375,38 @@ export class MenuManager {
         pos === 'bottom-right' ? 'pos-br' : 'pos-bl';
     this.mobileStatusDot.addClass(posClass);
 
-    if (status) {
-      this.mobileStatusDot.addClass("is-connected");
+    if (pos === "top-left" || pos === "top-right") {
+      this.mobileStatusDot.addClass("fns-mobile-sync-icon");
+      this.mobileStatusDot.setAttribute("role", "img");
+      this.renderMobileStatus();
     } else {
-      this.mobileStatusDot.removeClass("is-connected");
+      this.mobileStatusDot.empty();
+      this.mobileStatusDot.removeAttribute("role");
+      this.mobileStatusDot.removeAttribute("aria-label");
+      this.mobileStatusDot.removeAttribute("data-sync-icon");
+      this.mobileStatusDot.toggleClass("is-connected", status);
     }
+  }
+
+  private mobileVisual = {icon: "wifi-off", label: $("setting.remote.disconnected"), pct: 0};
+
+  paintMobileStatus(icon: string, label: string, pct: number): void {
+    if (!Platform.isMobile) return;
+    this.mobileVisual = {icon, label, pct};
+    this.renderMobileStatus();
+  }
+
+  private renderMobileStatus(): void {
+    const el = this.mobileStatusDot;
+    if (!el?.hasClass("fns-mobile-sync-icon")) return;
+    const {icon, label, pct} = this.mobileVisual;
+    if (el.dataset.syncIcon !== icon) {
+      el.dataset.syncIcon = icon;
+      el.empty();
+      if (icon !== "ring") setIcon(el, icon);
+    }
+    if (icon === "ring") el.setCssProps({"--fns-progress": pct + "%"});
+    el.setAttribute("aria-label", label);
   }
 
   /**

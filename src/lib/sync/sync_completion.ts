@@ -180,7 +180,6 @@ export function checkSyncCompletion(
 
     void plugin.shareIndicatorManager?.syncWithServer();
 
-    window.setTimeout(() => plugin.updateStatusBar(""), 10000);
   } else {
     let statusText = $("ui.status.syncing");
     if (bufferedAmount > 0) {
@@ -260,7 +259,6 @@ export function cancelSync(plugin: FastSync): void {
 
   plugin.progressTracker.forceComplete();
   plugin.updateStatusBar($("ui.status.cancelled") || "Sync Cancelled");
-  window.setTimeout(() => plugin.updateStatusBar(""), 10000);
 
   const syncType = plugin.syncState.currentSyncType;
   const summaryMessage = JSON.stringify({
