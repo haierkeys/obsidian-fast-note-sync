@@ -280,3 +280,96 @@ test("transient folder_not_empty retries silently after recent descendant delete
   assert.equal(f.events[0][0], "FolderCommitConflict");
   assert.equal(f.dispatched.at(-1)[1].code, 441);
 });
+
+function moving(respond) {
+  const f = fixture(respond);
+  const file = { path: "b.md", stat: { mtime: 2, size: 3 } };
+  const vault = f.plugin.app.vault;
+  vault.getAbstractFileByPath = vault.getFileByPath = path => path === file.path ? file : null;
+  vault.read = async () => "abc";
+  f.plugin.pendingNoteRenames = new Map([["b.md", { oldPath: "a.md", contentHash: "stale" }]]);
+  f.move = () => f.send("NoteRename", { oldPath: "a.md", path: "b.md" });
+  return f;
+}
+
+const rejected = (ok, conflict, code = 441) => ({ ...ok, status: false, code, data: { ...ok.data, conflict } });
+
+test("move waits for create, retries matching source and deleted target, leaves only the new path", async () => {
+  const cloud = new Map();
+  const f = moving((action, data, ok) => {
+    if (action === "NoteCommit") cloud.set(data.path, data.content);
+    if (action === "ResourceHeads") {
+      assert.equal(cloud.get("a.md"), "abc");
+      return heads(data, ok, { contentHash: hashContent("abc") });
+    }
+    if (action === "NoteCommitRename") {
+      if (data.targetBaseHash !== "deleted:9") return rejected(ok, {
+        cause: "target_exists", path: data.path, deleted: true, revision: "deleted:9",
+      });
+      if (data.baseHash !== rev) return rejected(ok, {
+        cause: "modified", path: data.oldPath, revision: rev, content: cloud.get(data.oldPath),
+      });
+      cloud.set(data.path, cloud.get(data.oldPath));
+      cloud.delete(data.oldPath);
+    }
+    return ok;
+  });
+  const create = f.send("NoteModify", { path: "a.md", clientOpId: "create", baseHash: "absent", content: "abc", contentHash: hashContent("abc") });
+  const move = f.move();
+  assert.ok(f.session.hasPendingRename("a.md") && f.session.hasPendingRename("b.md"));
+  await Promise.all([create, move]);
+  assert.deepEqual([...cloud], [["b.md", "abc"]]);
+  assert.equal(f.session.hasPendingRename("a.md"), true, "suppress late replay for the remainder of this scan");
+  f.plugin.syncState.activeSyncContext = "next";
+  assert.equal(f.session.hasPendingRename("a.md"), false);
+  assert.equal(f.plugin.pendingNoteRenames.get("b.md").contentHash, hashContent("abc"));
+  const attempts = f.calls.filter(([a]) => a === "NoteCommitRename");
+  assert.equal(attempts.length, 3);
+  assert.equal(new Set(attempts.map(([, d]) => d.clientOpId)).size, 3);
+  assert.equal(f.events.length, 0);
+  assert.equal(f.dispatched.at(-1)[0], "NoteRenameAck");
+});
+
+test("other device edits, live destinations and incomplete snapshots surface as conflicts", async () => {
+  for (const conflict of [
+    { cause: "modified", path: "a.md", revision: rev, content: "other" },
+    { cause: "modified", path: "a.md", revision: rev, content: "abc", contentOmitted: true },
+    { cause: "target_exists", path: "b.md", revision: rev, deleted: false },
+    { cause: "target_exists", path: "wrong.md", revision: "deleted:1", deleted: true },
+  ]) {
+    const f = moving((action, data, ok) => action === "ResourceHeads" ? heads(data, ok) : rejected(ok, conflict));
+    await f.move();
+    assert.equal(f.calls.length, 2);
+    assert.deepEqual(f.events.map(([name]) => name), ["NoteCommitConflict"]);
+    assert.equal(f.dispatched[0][1].status, false);
+  }
+});
+
+test("resource renames retry 530 tombstones at most twice, never after a local recreation", async () => {
+  for (const kind of ["File", "Folder"]) {
+    for (const recreated of [false, true]) {
+      let attempt = 0;
+      const f = moving((action, data, ok) => action === "ResourceHeads" ? heads(data, ok) :
+        rejected(ok, { path: "b.md", cause: "target_exists", deleted: true, revision: "deleted:" + ++attempt }, 530));
+      if (recreated) f.plugin.app.vault.getAbstractFileByPath = () => ({});
+      await f.send(kind + "Rename", { oldPath: "a.md", path: "b.md" });
+      assert.equal(attempt, recreated ? 1 : 3);
+      assert.equal(f.events.length, 1);
+    }
+  }
+});
+
+test("move before initial upload uses normal upload only for a truly absent source", async () => {
+  for (const kind of ["Note", "File"]) {
+    for (const deleted of [false, true]) {
+      const f = moving((action, data, ok) => action === "ResourceHeads"
+        ? heads(data, ok, { exists: false, deleted, revision: deleted ? "deleted:3" : "absent" })
+        : rejected(ok, { cause: "not_found" }));
+      let uploads = 0;
+      await f.session.send(kind + "Rename", { vault: "v", oldPath: "a.md", path: "b.md" },
+        undefined, () => {}, undefined, async () => { uploads++; });
+      assert.equal(uploads, deleted ? 0 : 1);
+      assert.equal(f.calls.length, deleted ? 2 : 1);
+    }
+  }
+});

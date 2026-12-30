@@ -523,6 +523,8 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
   try {
     await plugin.lockManager.withLock(normalizedPath, async () => {
       const file = plugin.app.vault.getFileByPath(normalizedPath)
+      // A replay already in flight may still carry the old path after the local move.
+      if (!file && (plugin.eventManager?.hasPendingRename?.(normalizedPath) || plugin.websocket?.hasPendingRename?.(normalizedPath))) return
       plugin.addIgnoredFile(normalizedPath)
       try {
         if (file) {
@@ -1260,11 +1262,26 @@ export const receiveNoteRenameAck = function (data: { lastTime?: number; path?: 
   if (pending) {
     plugin.fileHashManager.removeFileHash(pending.oldPath)
     plugin.fileHashManager.setFileHash(pending.newPath, pending.contentHash, pending.mtime, pending.size)
+    // The server moved its old bytes. An edit coalesced with the move still needs its own write.
+    if (plugin.websocket?.useNoteCommit?.()) {
+      const file = plugin.app.vault.getFileByPath(pending.newPath)
+      if (file && !plugin.syncState.conflictedPaths.has(file.path)) {
+        const epoch = noteUploadGuard(plugin).epoch
+        const path = pending.newPath
+        const baseline = pending.contentHash
+        void readNote(plugin, file).then(hashContentAsync).then(hash => {
+          if (file.path === path && hash !== baseline && plugin.fileHashManager.getPathHash(path) === baseline) {
+            scheduleNoteReupload(plugin, path, hash, epoch)
+          }
+        }).catch(error => dumpError("Failed to verify moved note", error))
+      }
+    }
   }
   if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastNoteSyncTime"))) {
     plugin.localStorageManager.setMetadata("lastNoteSyncTime", data.lastTime)
   }
-  plugin.concurrencyLimiter.releaseFifoSlot()
+  if (data.path && plugin.websocket?.useNoteCommit?.()) plugin.concurrencyLimiter.releaseSlot(data.path)
+  else plugin.concurrencyLimiter.releaseFifoSlot()
 }
 
 /**

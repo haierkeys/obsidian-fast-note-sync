@@ -23,7 +23,15 @@ export class EventManager {
   private rawEventTimers: Map<string, number> = new Map()
   // Paths with pending rename events, used to skip concurrently fired modify events.
   // 保存待处理的重命名文件的路径，用于跳过同时触发的 modify 事件。
-  private pendingRenamePaths: Set<string> = new Set()
+  private pendingRenamePaths = new Map<string, string>()
+
+  public hasPendingRename(path: string): boolean {
+    if (this.pendingRenamePaths.has(path)) return true
+    for (const source of this.pendingRenamePaths.values()) {
+      if (source === path) return true
+    }
+    return false
+  }
   private blurTimer: number | null = null
   private resumeTimer: number | null = null
 
@@ -289,11 +297,19 @@ export class EventManager {
 
     // Clear any pending modify/delete timer on the old path since it has already been renamed.
     // 清除旧路径上可能存在的 modify/delete 定时器，因为旧路径已经被重命名，这些操作已无意义。
+    const target = file.path
+    const origin = this.rawEventTimers.has(oldFile) ? this.pendingRenamePaths.get(oldFile) : undefined
     this.clearTimer(oldFile)
+    if (origin) oldFile = origin
+    this.clearTimer(target)
+    if (target === oldFile) {
+      this.watchModify(file, ctx)
+      return
+    }
 
     // Track the new path as pending rename to suppress concurrently fired modify events.
     // 将新路径加入待处理的重命名任务，用于跳过同时触发的 modify 事件。
-    this.pendingRenamePaths.add(file.path)
+    this.pendingRenamePaths.set(target, oldFile)
 
     // Delay directly without runWithDelay's lock wrapper because noteRename/fileRename manage locks internally.
     // 直接使用延迟执行，不走 runWithDelay 的加锁逻辑，因为 noteRename/fileRename 内部已经有锁机制，避免嵌套锁导致死锁。
@@ -341,7 +357,7 @@ export class EventManager {
       } finally {
         // Remove the pending rename flag once processing finishes.
         // 重命名任务完成后，移除待处理标志。
-        this.pendingRenamePaths.delete(file.path)
+        if (this.pendingRenamePaths.get(target) === oldFile) this.pendingRenamePaths.delete(target)
       }
     }
 
@@ -349,10 +365,10 @@ export class EventManager {
       void executeRename()
     } else {
       const timer = window.setTimeout(() => {
-        this.rawEventTimers.delete(file.path)
+        this.rawEventTimers.delete(target)
         void executeRename()
       }, delay)
-      this.rawEventTimers.set(file.path, timer)
+      this.rawEventTimers.set(target, timer)
     }
   }
 
@@ -400,6 +416,7 @@ export class EventManager {
     if (this.rawEventTimers.has(key)) {
       window.clearTimeout(this.rawEventTimers.get(key))
       this.rawEventTimers.delete(key)
+      this.pendingRenamePaths.delete(key)
     }
   }
 
@@ -412,12 +429,7 @@ export class EventManager {
    * @param delayset Extra delay in milliseconds / 额外延迟时间（毫秒）
    */
   private runWithDelay(key: string, task: () => void | Promise<void>, delayset: number = 0) {
-    // Cancel any existing timer for the same key before scheduling a new one.
-    // 如果已有相同 key 的定时器，先清除。
-    if (this.rawEventTimers.has(key)) {
-      window.clearTimeout(this.rawEventTimers.get(key))
-      this.rawEventTimers.delete(key)
-    }
+    this.clearTimer(key)
 
     let delay = this.plugin.settings.syncUpdateDelay || 0
     delay = delay + delayset

@@ -8,9 +8,10 @@ const { createTsLoader } = require("./helpers/load_ts.cjs");
 const noop = () => {};
 class TFile { constructor(p, stat) { this.path = p; this.stat = { ctime: 1, ...stat }; } }
 const hash = (text) => { let h = 0; for (const c of text) h = ((h << 5) - h + c.charCodeAt(0)) | 0; return String(h); };
+const timers = [];
 const loader = createTsLoader({
   fallbackEmpty: true,
-  globals: { window: { setTimeout: noop, clearTimeout: noop } },
+  globals: { window: { setTimeout: fn => timers.push(fn), clearTimeout: noop } },
   mocks: (id) => {
     if (id === "obsidian") return { TFile, normalizePath: (p) => p, Platform: { isMobile: false } };
     if (id.includes("utils/helpers")) {
@@ -76,6 +77,25 @@ function fixture(name, text) {
 }
 
 (async () => {
+  { // An edit plus move in one debounce window must reach the new path after rename ACK.
+    const f = fixture("a.md", "first");
+    f.synced("a.md", hash("first"), 100, 5);
+    f.plugin.websocket.useNoteCommit = () => true;
+    f.edit("changed", 200);
+    f.rename("b.md");
+    await notes.noteRename(f.file, "a.md", f.plugin);
+    f.plugin.websocket.hasPendingRename = path => path === "a.md";
+    f.plugin.app.vault.create = () => assert.fail("must not resurrect the move source during replay");
+    await notes.receiveNoteSyncModify({ path: "a.md", content: "first" }, f.plugin);
+    assert.equal(f.plugin.noteSyncTasks.failed, 0);
+    notes.receiveNoteRenameAck({ path: "b.md" }, f.plugin);
+    await new Promise(resolve => setImmediate(resolve));
+    for (const fn of timers.splice(0)) fn();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(f.sent.map(([action, d]) => [action, d.path]), [["NoteRename", "b.md"], ["NoteModify", "b.md"]]);
+    assert.equal(f.sent[1][1].content, "changed");
+    assert.equal(f.base.has("a.md"), false);
+  }
   { // 服务端只改时间 / The server only updates the mtime
     const f = fixture("a.md", "first");
     await notes.noteModify(f.file, f.plugin);

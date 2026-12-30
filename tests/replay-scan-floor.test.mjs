@@ -271,3 +271,18 @@ function makePlugin({ offlineDeleteSyncEnabled = false } = {}) {
 
   console.log("replay scan floor tests passed");
 })().catch((e) => { console.error(e); process.exitCode = 1; });
+
+for (const offlineDeleteSyncEnabled of [true, false]) {
+  const p = makePlugin({ offlineDeleteSyncEnabled });
+  p.eventManager = { hasPendingRename: path => ["docs/deleted.md", "docs/old.md"].includes(path) };
+  p.websocket = { hasPendingRename: path => ["assets/deleted.bin", "assets/big.bin"].includes(path) };
+  const result = await scanVaultForSync(p, {
+    context: "ctx-scan", isLoadLastTime: true, shouldSyncNotes: true, shouldSyncConfigs: false,
+    hashingLogId: "moving", replayFloors: new Map([["note", 0], ["file", 0]]),
+  });
+  for (const list of [result.noteData.notes, result.noteData.missingNotes, result.noteData.delNotes,
+    result.fileData.files, result.fileData.missingFiles, result.fileData.delFiles]) {
+    assert.equal(list.length, 0, "live moves must not be split into a create and a missing path or delete");
+  }
+  assert.equal((offlineDeleteSyncEnabled ? result.folderData.delFolders : result.folderData.missingFolders).length, 1);
+}

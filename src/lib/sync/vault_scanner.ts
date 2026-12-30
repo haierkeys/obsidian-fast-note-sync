@@ -133,6 +133,8 @@ export async function scanVaultForSync(
     const allowSubset = isLoadLastTime && noteTime > 0 && fileTime > 0 && folderTime > 0 &&
       !replayFloors?.has("note") && !replayFloors?.has("file") && !replayFloors?.has("folder");
     const round = plugin.fileHashManager.scanIndex?.begin(plugin, allowSubset);
+    // A live rename owns both paths from the debounce timer through the conditional ACK.
+    const moving = (path: string) => plugin.eventManager?.hasPendingRename?.(path) || plugin.websocket?.hasPendingRename?.(path);
     const list = round?.subset ?? plugin.app.vault.getAllLoadedFiles();
     baseProcessedCount = list.length;
     let complete = true;
@@ -190,6 +192,7 @@ export async function scanVaultForSync(
         }
       }
 
+      if (moving(file.path)) { complete = false; continue; }
       try {
         if (file instanceof TFolder) {
           if (file.path === "/") continue;
@@ -378,6 +381,7 @@ export async function scanVaultForSync(
       for (const path of trackedPaths) {
         if (++delCount % 100 === 0) await yieldToMain();
         if (isPathExcluded(path, plugin)) continue;
+        if (moving(path)) { complete = false; continue; }
         if (!localPathsSet.has(path)) {
           if (hasPendingDownloadCommit(plugin, path)) { complete = false; continue; }
           const item = { path, pathHash: hashContent(path) };
@@ -393,6 +397,7 @@ export async function scanVaultForSync(
         for (const path of trackedFolderPaths) {
           if (++folderCount % 100 === 0) await yieldToMain();
           if (isFolderSyncPathExcluded(path, plugin)) continue;
+          if (moving(path)) { complete = false; continue; }
           if (!localFolderPathsSet.has(path)) {
             delFolders.push({ path, pathHash: hashContent(path) });
           }
@@ -405,6 +410,7 @@ export async function scanVaultForSync(
       for (const path of trackedPaths) {
         if (++missingCount % 100 === 0) await yieldToMain();
         if (isPathExcluded(path, plugin)) continue;
+        if (moving(path)) { complete = false; continue; }
         if (!localPathsSet.has(path)) {
           const item = { path, pathHash: hashContent(path) };
           if (path.endsWith(".md")) missingNotes.push(item);
@@ -419,6 +425,7 @@ export async function scanVaultForSync(
         for (const path of trackedFolderPaths) {
           if (++folderCount % 100 === 0) await yieldToMain();
           if (isFolderSyncPathExcluded(path, plugin)) continue;
+          if (moving(path)) { complete = false; continue; }
           if (!localFolderPathsSet.has(path)) {
             missingFolders.push({ path, pathHash: hashContent(path) });
           }

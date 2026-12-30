@@ -542,8 +542,9 @@ export const handleSync = async function (
     plugin.downloadedChunksCount = 0;
     plugin.totalChunksToUpload = 0;
     plugin.uploadedChunksCount = 0;
-    plugin.pendingFileRenames = [];
-    plugin.pendingNoteRenames = new Map();
+    // v3 move receipts are owned by the socket and can outlive a scan.
+    if (!plugin.websocket?.useResourceCommit?.()) plugin.pendingFileRenames = [];
+    if (!plugin.websocket?.useNoteCommit?.()) plugin.pendingNoteRenames = new Map();
     plugin.pendingDeleteNotePaths.clear();
     plugin.pendingDeleteFilePaths.clear();
     plugin.pendingDeleteFolderPaths.clear();

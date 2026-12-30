@@ -45,6 +45,9 @@ export function negotiateCommits(data: Body | null | undefined) {
 export class CommitSession {
   private pending = new Map<string, Pending>();
   private queued = new Map<string, Promise<void>>();
+  private renames = new Set<Intent>();
+  private movedInRound = new Set<string>();
+  private moveContext?: string | null;
   private queuedDeletes = new Map<string, Set<Promise<void>>>();
   private recentDescendantDeleteAt = new Map<string, number>();
   private retryTimers = new Set<{ timer: number; wake: () => void }>();
@@ -75,9 +78,28 @@ export class CommitSession {
     }
     this.retryTimers.clear();
     this.queued.clear();
+    this.renames.clear();
+    this.movedInRound.clear();
     this.queuedDeletes.clear();
     this.recentDescendantDeleteAt.clear();
     this.tombstones.clear();
+  }
+
+  private rememberMove(source: string) {
+    const context = this.plugin.syncState.activeSyncContext;
+    if (!context) return;
+    if (context !== this.moveContext) this.movedInRound.clear();
+    this.moveContext = context;
+    this.movedInRound.add(source);
+  }
+
+  hasPendingRename(path: string) {
+    if (this.moveContext && this.moveContext === this.plugin.syncState.activeSyncContext &&
+        this.movedInRound.has(path) && !this.plugin.app.vault.getAbstractFileByPath(path)) return true;
+    for (const move of this.renames) {
+      if (move.path === path || move.oldPath === path) return true;
+    }
+    return false;
   }
 
   private markAncestorsDeleted(path: string) {
@@ -199,6 +221,43 @@ export class CommitSession {
     return (kind === "Setting" ? this.plugin.configHashManager : this.plugin.fileHashManager).getPathHash(path);
   }
 
+  /** Retry only the failed precondition. Never adopt a live destination or unseen source edit. */
+  private async retryRename(kind: Kind, data: Intent, body: Body, result: StructuredMessageData, invalid?: () => boolean) {
+    const vault = this.plugin.app.vault;
+    const source = String(data.oldPath);
+    const target = vault.getAbstractFileByPath(data.path);
+    const current = () => this.current(data.context) && !invalid?.() && this.plugin.settings.syncEnabled &&
+      !this.plugin.settings.readonlySyncEnabled && !vault.getAbstractFileByPath(source) &&
+      target && vault.getAbstractFileByPath(data.path) === target;
+    for (let attempt = 0; attempt < 2 && current(); attempt++) {
+      const conflict = result.data?.conflict as Body | undefined;
+      if ((result.code !== 441 && result.code !== 530) || !conflict || !revision(conflict.revision)) break;
+      if (conflict.kind && conflict.kind !== kind.toLowerCase()) break;
+      if (conflict.cause === "target_exists" && conflict.path === data.path && conflict.deleted === true && !conflict.exists &&
+          deleted.test(conflict.revision) && conflict.revision !== body.targetBaseHash) {
+        body = { ...body, targetBaseHash: conflict.revision };
+      } else if (kind === "Note" && conflict.cause === "modified" && conflict.path === source &&
+          !conflict.deleted && live.test(conflict.revision) && conflict.revision !== body.baseHash && !conflict.contentOmitted &&
+          typeof conflict.content === "string") {
+        const file = vault.getFileByPath(data.path);
+        if (!file || file !== target || this.plugin.syncState.conflictedPaths.has(data.path)) break;
+        const { mtime, size } = file.stat;
+        const unchanged = this.plugin.fileHashManager.scanGuard?.(file);
+        const local = await vault.read(file).catch(() => undefined);
+        if (local !== conflict.content || !current() || unchanged?.() === false ||
+            mtime !== file.stat.mtime || size !== file.stat.size) break;
+        // The rename ACK must install the verified source bytes, not a stale cached baseline.
+        const pending = this.plugin.pendingNoteRenames.get(data.path);
+        if (pending?.oldPath !== source) break;
+        Object.assign(pending, { contentHash: hashContent(conflict.content), mtime, size });
+        body = { ...body, baseHash: conflict.revision };
+      } else break;
+      body.clientOpId = generateUUID();
+      result = await this.request(kind + "CommitRename", body, data.context, undefined, () => !current());
+    }
+    return result;
+  }
+
   private async commit(action: string, data: Intent, head?: Head, sent?: () => void, invalid?: () => boolean, emitConflict = true) {
     const [, domain, op] = mutations.exec(action)!;
     const kind = domain as Kind;
@@ -247,7 +306,10 @@ export class CommitSession {
     }
 
     if (data.vault !== this.plugin.settings.vault || this.plugin.settings.readonlySyncEnabled) throw Error("Invalid write scope");
-    const result = await this.request(wireAction, body, data.context, sent, invalid);
+    let result = await this.request(wireAction, body, data.context, sent, invalid);
+    if (op === "Rename" && (result.code === 441 || result.code === 530)) {
+      result = await this.retryRename(kind, data, body, result, invalid);
+    }
     if (!result.status || result.code <= 0 || result.code >= 300) {
       if (emitConflict && (result.code === 441 || result.code === 530)) this.plugin.websocket.emit(kind + "CommitConflict", result.data);
       throw new CommitError(result);
@@ -260,18 +322,32 @@ export class CommitSession {
   }
 
   /** Serialize edits on the same path so FIFO config/file snapshots still refer to the right intent. */
-  send(action: string, data: Intent, after: (() => void) | undefined, dispatch: (action: string, frame: StructuredMessageData) => void, invalid?: () => boolean) {
+  send(action: string, data: Intent, after: (() => void) | undefined, dispatch: (action: string, frame: StructuredMessageData) => void,
+       invalid?: () => boolean, uploadMoved?: () => Promise<void>) {
     const key = data.path;
     const isDelete = action.endsWith("Delete");
     if (isDelete) this.markAncestorsDeleted(key);
-    const previous = this.queued.get(key) ?? Promise.resolve();
+    const source = action.endsWith("Rename") ? String(data.oldPath) : undefined;
+    if (source) this.renames.add(data);
+    // A create or earlier move to the source may still be waiting for its receipt.
+    const previous = source ? Promise.all([this.queued.get(source), this.queued.get(key)]) : this.queued.get(key) ?? Promise.resolve();
     let deleteSet: Set<Promise<void>> | undefined;
     let job!: Promise<void>;
     job = previous.then(async () => {
       const folder = action.startsWith("Folder");
       try {
         let frame: StructuredMessageData;
-        if (action === "FolderDelete") {
+        if (source && !folder && !revision(data.baseHash)) {
+          const kind = action === "NoteRename" ? "Note" : "File";
+          const head = (await this.heads(kind, [source], data.context)).get(source)!;
+          if (!this.current(data.context) || invalid?.()) throw Error("Operation cancelled");
+          if (!head.exists && !head.deleted && uploadMoved && !this.plugin.app.vault.getAbstractFileByPath(source)) {
+            // The original create never reached the server. Use the normal guarded upload pipeline.
+            await uploadMoved();
+            return;
+          }
+          frame = await this.commit(action, data, head, after, invalid);
+        } else if (action === "FolderDelete") {
           const existedBefore = Boolean(this.plugin.app?.vault?.getAbstractFileByPath?.(key));
           let attempt = 0;
           for (;;) {
@@ -304,6 +380,7 @@ export class CommitSession {
         } else {
           frame = await this.commit(action, data, undefined, folder ? undefined : after, invalid);
         }
+        if (source) this.rememberMove(source);
         if (folder) after?.();
         if (action === "NoteModify" && !data.clientOpId && frame.data) {
           // The legacy manual-merge sender has no snapshot; only credit the exact content we sent.
@@ -317,6 +394,10 @@ export class CommitSession {
         const frame = failure(data.path, error);
         dispatch(action + "Ack", { ...frame, data: { ...frame.data, path: data.path, clientOpId: data.clientOpId } });
       } finally {
+        if (source) {
+          this.renames.delete(data);
+          if (this.queued.get(source) === job) this.queued.delete(source);
+        }
         if (this.queued.get(key) === job) this.queued.delete(key);
         if (deleteSet) {
           deleteSet.delete(job);
@@ -328,6 +409,7 @@ export class CommitSession {
       }
     });
     this.queued.set(key, job);
+    if (source) this.queued.set(source, job);
     if (isDelete) {
       deleteSet = this.queuedDeletes.get(key);
       if (!deleteSet) {

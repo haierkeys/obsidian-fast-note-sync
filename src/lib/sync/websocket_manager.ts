@@ -1,11 +1,11 @@
 import { CommitSession, negotiateCommits, failure } from "./commit_session";
 import type { ConfigSyncData, FileSyncData, FolderSyncData, NoteSyncData } from "../utils/types";
-import { handleFileChunkDownload, receiveSyncChunkError, BINARY_PREFIX_FILE_SYNC } from "./operator_file";
+import { fileModify, handleFileChunkDownload, receiveSyncChunkError, BINARY_PREFIX_FILE_SYNC } from "./operator_file";
 import { dump, showSyncNotice } from "../utils/helpers";
 import { enSendDTOToProtobuf, deReceivePacket } from "../../pb/protobuf_mapper";
 import { receiveOperators } from "./operator";
 import { getSyncRuntime } from "./sync_runtime";
-import { cleanupNoteUploadGuards } from "./operator_note";
+import { cleanupNoteUploadGuards, noteModify } from "./operator_note";
 import { cleanupConfigUploadSnapshots, takeSentConfigUpload } from "./operator_config";
 import { SyncLogManager } from "./sync_log_manager";
 import * as WSAction from "./websocket_action";
@@ -59,6 +59,7 @@ function cursorCoversDomains(stored: string | undefined, current: string): boole
 export class WebSocketManager {
   public client: WebSocketClient;
   private commits?: CommitSession;
+  public hasPendingRename(path: string) { return this.commits?.hasPendingRename(path) ?? false; }
   public useResourceCommit() { return this.commits?.capabilities.resource === true; }
   public useNoteCommit() { return this.commits?.capabilities.note === true; }
   public isConfigConflict(_path: string): boolean { return false; }
@@ -366,6 +367,8 @@ export class WebSocketManager {
         // #325: no Ack can arrive after the drop; drop note upload snapshots and re-upload timers.
         // #325：断线后在途上传不会再有 Ack，清掉笔记发送快照队列与补传 timer。
         cleanupNoteUploadGuards(this.plugin);
+        this.plugin.pendingNoteRenames?.clear();
+        this.plugin.pendingFileRenames = [];
         // #325: no Ack can arrive after the drop; drop in-flight config upload snapshots.
         // #325：断线后在途配置上传不会再有 Ack，清掉配置发送快照队列。
         cleanupConfigUploadSnapshots(this.plugin);
@@ -528,14 +531,23 @@ export class WebSocketManager {
     if (this.commits && injectedData && typeof injectedData === "object") {
       if (this.commits.accepts(action)) {
         if (before?.()) return Promise.resolve(true);
-        const intent = injectedData as { vault: string; path: string; context?: string };
+        // A live move belongs to the socket, not an incidental scan that may finish before its ACK.
+        const rename = action.endsWith("Rename");
+        const intent = (rename && !context ? data : injectedData) as { vault: string; path: string; oldPath?: string; context?: string };
+        const clearRename = () => {
+          if (action === "NoteRename" && this.plugin.pendingNoteRenames.get(intent.path)?.oldPath === intent.oldPath) {
+            this.plugin.pendingNoteRenames.delete(intent.path);
+          }
+          if (action === "FileRename") {
+            const queue = this.plugin.pendingFileRenames;
+            const index = queue.findIndex(entry => entry.newPath === intent.path && entry.oldPath === intent.oldPath);
+            if (index >= 0) queue.splice(index, 1);
+          }
+        };
         return this.commits.send(action, intent, after, (ack, frame) => {
           if (frame.status === false || frame.code >= 300 || frame.code <= 0) {
             if (action === "SettingModify" && !("clientOpId" in intent)) takeSentConfigUpload(this.plugin, intent.path);
-            if (action === "FileRename") {
-              const index = this.plugin.pendingFileRenames.findIndex(entry => entry.newPath === intent.path);
-              if (index >= 0) this.plugin.pendingFileRenames.splice(index, 1);
-            }
+            if (rename) clearRename();
             if (action === "FileUploadCheck") {
               const tracker = getSyncRuntime(this.plugin).uploadTracker;
               tracker.clearTracking(intent.path);
@@ -543,9 +555,21 @@ export class WebSocketManager {
             }
             handleWebSocketErrorResponse(frame, this.plugin, ack);
           } else {
-            this.handleStructuredMessage(ack, frame);
+            // CommitSession already matched vault, path and operation ID. Route the local ACK
+            // through the current scan filter even if the scan began after this move.
+            this.handleStructuredMessage(ack, rename ? { ...frame, context: this.plugin.syncState.activeSyncContext ?? undefined } : frame);
           }
-        }, before);
+        }, before, async () => {
+          const file = this.plugin.app.vault.getFileByPath(intent.path);
+          if (!file || !intent.oldPath || this.plugin.settings.readonlySyncEnabled || !this.plugin.settings.syncEnabled) {
+            throw Error("Move superseded before upload");
+          }
+          clearRename();
+          this.plugin.concurrencyLimiter.releaseSlot(intent.path);
+          this.plugin.fileHashManager.removeFileHash(intent.oldPath);
+          if (action === "NoteRename") await noteModify(file, this.plugin);
+          else await fileModify(file, this.plugin, false, true);
+        });
       }
       if (!("direction" in injectedData) && ((action === "NoteSync" && this.useNoteCommit()) ||
         ((action === "FileSync" || action === "FolderSync") && this.useResourceCommit()))) {

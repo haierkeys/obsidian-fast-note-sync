@@ -27,7 +27,7 @@ const helpers = {
   LocalStateFileMirror: class { async read() { return null; } scheduleWrite() {} flush() {} },
 };
 const loader = createTsLoader({
-  globals: { window: { setTimeout: noop } },
+  globals: { window: { setTimeout: noop, clearTimeout: noop } },
   mocks: id => {
     if (id === "./hash_partitions") return undefined;
     if (id === "obsidian") return { TFile, TFolder: class {} };
@@ -174,3 +174,16 @@ plugin.fileHashManager.auditSlice();
 assert.ok(inspected > 0 && inspected <= 64);
 for (let i = 0; i < 10 && plugin.fileHashManager.auditCursor; i++) plugin.fileHashManager.auditSlice();
 assert.equal(inspected, plugin.fileHashManager.getStats().totalFiles);
+
+// A chain of moves inside one debounce window retains the original source.
+plugin.websocket.isAuth = true;
+plugin.settings.syncUpdateDelay = 500;
+const moved = new TFile("middle.md");
+events.watchRename(moved, "original.md");
+moved.path = "final.md";
+events.watchRename(moved, "middle.md");
+assert.equal(events.hasPendingRename("original.md"), true);
+assert.equal(events.hasPendingRename("middle.md"), false);
+assert.equal(events.hasPendingRename("final.md"), true);
+events.stop();
+assert.equal(events.hasPendingRename("original.md"), false);
