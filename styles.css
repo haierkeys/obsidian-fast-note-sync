@@ -814,7 +814,7 @@
 
 .fns-connection-icon:not(.fns-hidden) {
   display: inline-flex;
-  color: var(--text-muted);
+  color: var(--text-error);
 }
 .fns-connection-icon:not(.fns-hidden).is-connected {
   color: var(--interactive-accent);
@@ -822,6 +822,46 @@
 .fns-connection-icon:not(.fns-hidden) svg {
   width: 16px;
   height: 16px;
+}
+
+.fns-status-bar-counts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fns-status-bar-counts.fns-hidden {
+  display: none;
+}
+
+.fns-status-issue-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.fns-status-issue-count.fns-hidden {
+  display: none;
+}
+.fns-status-issue-count.is-error {
+  color: var(--text-error);
+}
+.fns-status-issue-count.is-warning {
+  color: var(--text-warning);
+}
+
+.fns-status-issue-icon {
+  display: inline-flex;
+  align-items: center;
+}
+.fns-status-issue-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.fns-status-issue-num {
+  font-size: var(--font-ui-smaller);
+  font-weight: 600;
 }
 
 /* Conflict resolution modal styles / 冲突解决弹窗样式 */
@@ -2298,16 +2338,16 @@
   width: 15px;
   height: 15px;
 }
-.fns-mobile-status-dot.fns-mobile-sync-icon[data-sync-icon=wifi-sync] {
+.fns-mobile-status-dot.fns-mobile-sync-icon[data-sync-icon=wifi-sync], .fns-mobile-status-dot.fns-mobile-sync-icon[data-sync-icon^=fns-sync-ring-] {
   color: var(--interactive-accent);
 }
 .fns-mobile-status-dot.fns-mobile-sync-icon[data-sync-icon=circle-check] {
   color: var(--text-success);
 }
-.fns-mobile-status-dot.fns-mobile-sync-icon[data-sync-icon=triangle-alert] {
+.fns-mobile-status-dot.fns-mobile-sync-icon[data-sync-icon=triangle-alert], .fns-mobile-status-dot.fns-mobile-sync-icon[data-sync-icon=circle-x] {
   color: var(--text-warning);
 }
-.fns-mobile-status-dot.fns-mobile-sync-icon[data-sync-icon=circle-alert] {
+.fns-mobile-status-dot.fns-mobile-sync-icon[data-sync-icon=circle-alert], .fns-mobile-status-dot.fns-mobile-sync-icon[data-sync-icon=wifi-off] {
   color: var(--text-error);
 }
 .fns-mobile-status-dot.fns-mobile-sync-icon[data-sync-icon=ring]::before {
@@ -2317,6 +2357,27 @@
   border-radius: 50%;
   background: conic-gradient(var(--interactive-accent) var(--fns-progress), var(--background-modifier-border) 0);
   mask: radial-gradient(circle, transparent 4px, black 5px);
+}
+
+.fns-status-action[data-sync-icon=wifi-sync], .fns-status-action[data-sync-icon^=fns-sync-ring-] {
+  color: var(--interactive-accent);
+}
+.fns-status-action[data-sync-icon=circle-check] {
+  color: var(--text-success);
+}
+.fns-status-action[data-sync-icon=triangle-alert], .fns-status-action[data-sync-icon=circle-x] {
+  color: var(--text-warning);
+}
+.fns-status-action[data-sync-icon=circle-alert], .fns-status-action[data-sync-icon=wifi-off] {
+  color: var(--text-error);
+}
+.fns-status-action .fns-header-progress-ring {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: conic-gradient(var(--interactive-accent) var(--fns-progress), var(--background-modifier-border) 0);
+  mask: radial-gradient(circle, transparent 4.5px, black 5.5px);
 }
 
 /* Rule editor, markdown table & tooltip styles / 规则编辑器、Markdown 表格与提示气泡样式 */
@@ -5227,5 +5288,3 @@ body .suggestion-container {
 .fns-clickable {
   cursor: pointer;
 }
-
-/*# sourceMappingURL=styles.css.map */

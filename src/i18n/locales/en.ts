@@ -67,6 +67,7 @@ export default {
   "setting.remote.mobile_status_dot_pos_bl": "Bottom Left - Show Status Dot",
   "setting.remote.mobile_status_dot_pos_hint": "⚠️ This setting only applies to the mobile client. Please configure it on your mobile device.",
   "setting.remote.mobile_status_dot_pos_menu": "Top Right - Show Sync Menu",
+  "setting.remote.mobile_status_dot_pos_menu_116_hint": "On Obsidian 1.16+ mobile, the top bar is managed by native chrome and renders icons as monochrome templates (no per-status colors). Use a corner status icon or dot if you prefer colored states.",
 
   // --- setting.sync ---
   "setting.sync.title": "Sync Control",

@@ -32,7 +32,7 @@ import { SyncRuntime } from "./lib/sync/sync_runtime";
 import { RuntimeConfig } from "./lib/sync/runtime_config";
 import { $ } from "./i18n/lang";
 import { SsoImportModal } from "./views/sso-import-modal";
-import { StatusBarManager } from "./lib/ui/status_bar_manager";
+import { StatusBarManager, type StatusIssueCounts } from "./lib/ui/status_bar_manager";
 import { SyncProgressTracker } from "./lib/sync/sync_progress_tracker";
 
 
@@ -918,9 +918,9 @@ export default class FastSync extends Plugin {
    * @param current Optional completed item count / 可选的已完成数量
    * @param total Optional total item count / 可选的总数量
    */
-  updateStatusBar(text: string, current?: number, total?: number) {
+  updateStatusBar(text: string, current?: number, total?: number, counts?: StatusIssueCounts) {
     if (this.statusBarManager) {
-      this.statusBarManager.update(text, current, total);
+      this.statusBarManager.update(text, current, total, counts);
     }
   }
 

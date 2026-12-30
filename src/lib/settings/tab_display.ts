@@ -11,6 +11,7 @@ import { createSettingDef, renderDefinitionsLegacy, showTestToast, type SettingT
  */
 export function getDisplaySettingDefinitions(ctx: SettingTabRenderContext): SettingDefinitionRender[] {
   let posDesc = $("setting.remote.mobile_status_dot_pos_desc");
+  posDesc += "\n\n" + $("setting.remote.mobile_status_dot_pos_menu_116_hint");
   if (!Platform.isMobile) {
     posDesc += "\n\n" + $("setting.remote.mobile_status_dot_pos_hint");
   }

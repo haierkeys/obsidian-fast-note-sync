@@ -67,6 +67,7 @@ export default {
   "setting.remote.mobile_status_dot_pos_bl": "左下 - 顯示狀態點",
   "setting.remote.mobile_status_dot_pos_hint": "⚠️ 此項僅在手機端生效，請在手機端進行設定。",
   "setting.remote.mobile_status_dot_pos_menu": "右上 - 顯示同步選單",
+  "setting.remote.mobile_status_dot_pos_menu_116_hint": "Obsidian 1.16+ 手機端頂欄由原生框架接管，圖示僅支援單色範本著色（無法依同步狀態區分顏色）；如需彩色狀態圖示，請改用左上/右上或左下/右下顯示。",
 
   // --- setting.sync ---
   "setting.sync.title": "同步控制",

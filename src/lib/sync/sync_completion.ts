@@ -145,7 +145,12 @@ export function checkSyncCompletion(
     if (plugin.settings.isShowNotice) {
       showSyncNotice(completionText);
     }
-    plugin.updateStatusBar(completionText);
+    plugin.updateStatusBar(
+      completionText,
+      undefined,
+      undefined,
+      totalFailed > 0 ? { failed: totalFailed } : undefined
+    );
 
     if (plugin.syncState.newConflictedPathsThisRound.size > 0) {
       plugin.syncState.newConflictedPathsThisRound.clear();

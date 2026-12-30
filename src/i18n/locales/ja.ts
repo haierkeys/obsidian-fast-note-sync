@@ -67,6 +67,7 @@ export default {
   "setting.remote.mobile_status_dot_pos_bl": "左下 - 状態ドットを表示",
   "setting.remote.mobile_status_dot_pos_hint": "⚠️ この設定はモバイル端末でのみ有効です。モバイル端末で設定してください。",
   "setting.remote.mobile_status_dot_pos_menu": "右上 - 同期メニューを表示",
+  "setting.remote.mobile_status_dot_pos_menu_116_hint": "Obsidian 1.16+ モバイルでは上部バーがネイティブ UI に管理され、アイコンは単色テンプレートとして描画されます（状態別の色分け不可）。色分け表示が必要な場合は四隅のアイコンまたはドットをご利用ください。",
 
   // --- setting.sync ---
   "setting.sync.title": "同期制御",

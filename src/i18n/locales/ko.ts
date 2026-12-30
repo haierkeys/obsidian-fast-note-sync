@@ -67,6 +67,7 @@ export default {
   "setting.remote.mobile_status_dot_pos_bl": "왼쪽 아래 - 상태 점 표시",
   "setting.remote.mobile_status_dot_pos_hint": "⚠️ 이 설정은 모바일에서만 적용되며, 모바일 기기에서 설정해 주세요.",
   "setting.remote.mobile_status_dot_pos_menu": "오른쪽 위 - 동기화 메뉴 표시",
+  "setting.remote.mobile_status_dot_pos_menu_116_hint": "Obsidian 1.16+ 모바일에서는 상단 바가 네이티브 UI로 관리되어 아이콘이 단색 템플릿으로 렌더링됩니다(상태별 색상 구분 불가). 색상 표시가 필요하면 모서리 아이콘이나 점을 사용하세요.",
 
   // --- setting.sync ---
   "setting.sync.title": "동기화 제어",
