@@ -25,7 +25,7 @@ const cap = { protocolVersion: 3, clientOpId: true, resourceHeads: true, commitP
 
 function fixture(respond) {
   let session;
-  const calls = [], events = [], dispatched = [], saved = new Map();
+  const calls = [], events = [], dispatched = [], saved = new Map(), outboxEvents = [];
   const hashManager = { getPathHash: path => saved.get(path) ?? null, setBaselineHash: (path, hash) => saved.set(path, hash),
     isReady: () => true, removeFileHash: key => saved.delete(key) };
   const plugin = {
@@ -35,6 +35,11 @@ function fixture(respond) {
     app: { vault: { adapter: { read: async () => "abc", exists: async () => false } } },
     syncState: { activeSyncContext: "c", conflictedPaths: new Set() },
     pendingNoteModifies: new Map(), pendingConfigModifies: new Map(), localStorageManager: { syncPathPrefix: "virtual/" },
+    syncOutbox: {
+      ackEdit: (path, hash) => outboxEvents.push(["ackEdit", path, hash]),
+      ackDelete: path => outboxEvents.push(["ackDelete", path]),
+      folderCreated: path => outboxEvents.push(["folderCreated", path]),
+    },
   };
   session = new CommitSession(plugin, negotiateCommits(cap), async (action, body, cancel, sent) => {
     if (cancel()) return true;
@@ -50,7 +55,7 @@ function fixture(respond) {
     (...args) => dispatched.push(args));
   const prepare = (notes = [], delNotes = [], configs = []) => session.prepare(
     { notes, delNotes, context: "c" }, { files: [], delFiles: [] }, { configs, delConfigs: [] }, { folders: [], delFolders: [] });
-  return { plugin, saved, session, send, calls, dispatched, events, prepare };
+  return { plugin, saved, session, send, calls, dispatched, events, outboxEvents, prepare };
 }
 const heads = (body, ok, overrides = {}) => ({ ...ok, data: { kind: body.kind, items: body.paths.map(path => ({
   path, exists: true, deleted: false, revision: rev, contentHash: "old", ...overrides,
@@ -118,6 +123,7 @@ test("v3 preflight protects dirty notes and conditionally deletes missing paths 
   assert.deepEqual(f.calls.map(([a]) => a), ["ResourceHeads", "NoteCommit", "ResourceHeads", "NoteCommitDelete"]);
   assert.equal(f.saved.get("a.md"), hashContent("abc"));
   assert.equal(f.saved.has("b.md"), false);
+  assert.deepEqual(f.outboxEvents, [["ackEdit", "a.md", hashContent("abc")], ["ackDelete", "b.md"]]);
   f.plugin.app.vault.adapter.exists = async () => true;
   await assert.rejects(f.prepare([], [{ path: "b.md" }]), /recreated/);
   assert.equal(f.calls.at(-1)[0], "ResourceHeads");

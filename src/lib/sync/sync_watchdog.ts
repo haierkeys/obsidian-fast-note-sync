@@ -102,6 +102,7 @@ export class SyncWatchdog {
     plugin.totalChunksToUpload = 0;
     plugin.uploadedChunksCount = 0;
     plugin.isSyncing = false;
+    plugin.syncOutbox?.wake();
     plugin.progressTracker.forceComplete();
     plugin.updateStatusBar(statusText);
     window.setTimeout(() => {

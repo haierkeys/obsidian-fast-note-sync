@@ -24,6 +24,7 @@ import {
   checkAndNotifyCaseConflict,
   notifySyncFailureOnce,
   logMemorySnapshot,
+  showSyncNotice,
   hashFileAsync,
   vaultDelete,
 } from "../utils/helpers";
@@ -305,6 +306,37 @@ export const resetFileOperations = (): void => {
  * @param eventEnter Whether triggered from a vault event listener / 是否由 Vault 事件监听器触发
  * @param forceCheck Whether to bypass the cache-match fast return / 是否跳过缓存命中快速拦截
  */
+// The vault keeps the same TFile object when it is renamed. Move the
+// interrupted-write marker synchronously, before another modify event.
+export function movePartialDownload(plugin: FastSync, from: string, to: string) {
+  const runtime = getSyncRuntime(plugin);
+  const meta = runtime.downloadCommits.read(plugin, from);
+  if (!meta || !runtime.downloadCommits.move(plugin, from, to, { moved: true })) return;
+  return meta;
+}
+
+export function replacedPartialDownload(plugin: FastSync, path: string) {
+  const runtime = getSyncRuntime(plugin);
+  const meta = runtime.downloadCommits.read(plugin, path);
+  const file = plugin.app.vault.getFileByPath(path);
+  if (!meta?.moved || !file?.stat || plugin.isIgnoredFile?.(path)) return false;
+  if (file.stat.size !== meta.size) {
+    // An explicit edit of a partial file may itself be partial. Preserve both
+    // versions instead of uploading a fragment or downloading over the edit.
+    if (!meta.needsReview) {
+      runtime.downloadCommits.mark(plugin, path, { ...meta, needsReview: true });
+      showSyncNotice("下载中移动的附件又发生了修改，已暂停覆盖，请核对本地文件：" + path, 8000);
+    }
+    return false;
+  }
+  runtime.downloadCommits.clear(plugin, path);
+  return true;
+}
+
+export function partialDownloadNeedsReview(plugin: FastSync, path: string) {
+  return getSyncRuntime(plugin).downloadCommits.read(plugin, path)?.needsReview === true;
+}
+
 export const fileModify = async function (
   file: TAbstractFile,
   plugin: FastSync,
@@ -316,6 +348,7 @@ export const fileModify = async function (
   if (file.path.endsWith(".md")) return;
   if (eventEnter && plugin.isIgnoredFile(file.path)) return;
   if (isPathExcluded(file.path, plugin)) return;
+  if (!forceCheck && plugin.syncOutbox?.protected(normalizePath(file.path))) return;
   const runtime = getSyncRuntime(plugin);
   // The last download write was interrupted and the local file may be truncated: don't upload it
   // 上次下载写盘被打断，本地文件可能残缺：不上传，等重新下载覆盖
@@ -381,6 +414,7 @@ export const fileModify = async function (
       if (!await plugin.concurrencyLimiter.waitForSlot(file.path)) return;
       runtime.uploadTracker.setContext(file.path, plugin.syncState.activeSyncContext);
       runtime.uploadTracker.armAckTimeout(file.path, plugin, (target, p) => fileModify(target, p, false, true));
+      if (plugin.websocket?.useResourceCommit?.()) plugin.syncOutbox?.edit(normalizePath(file.path), contentHash);
       void plugin.websocket.SendMessage("FileUploadCheck", data);
       dump(`File modify check sent`, data.path, data.contentHash);
     } finally {
@@ -534,6 +568,15 @@ export const fileRename = async function (
     return;
   }
 
+  if (plugin.syncOutbox && plugin.websocket?.useResourceCommit?.()) {
+    const from = normalizePath(oldfile);
+    const to = normalizePath(file.path);
+    plugin.syncOutbox.move(from, to);
+    // A live upload owns the old path until its receipt, timeout or disconnect.
+    if (runtime.uploadTracker.hasActiveUpload(from) || runtime.uploadTracker.hasSentUpload(from) ||
+        plugin.pendingFileRenames.some(entry => entry.newPath === from)) return;
+  }
+
   await plugin.lockManager.withLock([oldfile, file.path], async () => {
     plugin.addIgnoredFile(file.path);
     try {
@@ -546,7 +589,7 @@ export const fileRename = async function (
       } else {
         // Move any pending download commit marker to the new path and skip hashing the truncated file
         // 若旧路径有未完成下载写盘标记，迁移到新路径并跳过对残缺文件计算哈希
-        const movedPendingCommit = runtime.downloadCommits.move(plugin, oldfile, file.path);
+        const movedPendingCommit = runtime.downloadCommits.move(plugin, oldfile, file.path, { moved: true });
         const { mtime, size } = file.stat;
         // The base hash is that of the last synced content; with unsynced local changes it must not be paired with current mtime/size
         // 基准哈希是上次同步的内容；本地若有未同步的修改，就不能和现在的时间、大小配对
@@ -586,6 +629,7 @@ export const fileRename = async function (
           size: isCurrent ? size : 0,
         });
         if (!await plugin.concurrencyLimiter.waitForSlot(file.path, true)) return;
+        if (plugin.websocket?.useResourceCommit?.()) plugin.syncOutbox?.sending(normalizePath(oldfile), normalizePath(file.path));
         void plugin.websocket.SendMessage("FileRename", data);
       }
     } finally {
@@ -918,6 +962,13 @@ export const receiveFileSyncUpdate = async function (data: ReceiveFileSyncUpdate
   }
   if (skipNotePathAttachmentMessage(plugin, "FileUpdate", [data.path], data.pageIndex)) return;
   const runtime = getSyncRuntime(plugin);
+  if (plugin.syncOutbox?.deferPush(normalizePath(data.path)) ||
+      partialDownloadNeedsReview(plugin, normalizePath(data.path))) {
+    const receipt = (data as { receipt?: string }).receipt;
+    if (receipt) plugin.websocket.confirmApplied(receipt);
+    plugin.recordSyncCompleted("file", data.pageIndex);
+    return;
+  }
   // Server push will overwrite the path: drop in-flight upload snapshots so a late old Ack cannot
   // confirm stale bytes while the remote version is being applied.
   // 服务端推送将覆盖该路径：作废在途上传快照，避免迟到旧 Ack 在远端版本落盘前确认陈旧字节。
@@ -1692,6 +1743,7 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
       }
     }
 
+    let commitAborted = false;
     await plugin.lockManager.withLock(normalizedPath, async () => {
       runtime.downloadGuard.assertCommittable(plugin, session);
       plugin.addIgnoredFile(normalizedPath);
@@ -1737,11 +1789,45 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
             file = plugin.app.vault.getFileByPath(normalizedPath);
             if (!file) throw new Error(`Created file not found: ${normalizedPath}`);
           }
+          const interrupted = async (chunk: ArrayBuffer) => {
+            commitAborted = true;
+            // Android can finish an already-dispatched append at the old path
+            // after the vault moved the file. Only trash our exact orphan chunk.
+            if (!plugin.syncOutbox?.movingFile(normalizedPath, file.path)) return;
+            await sleep(100);
+            const orphan = plugin.app.vault.getFileByPath(normalizedPath);
+            if (!orphan || orphan === file || orphan.stat.size !== chunk.byteLength) return;
+            const mtime = orphan.stat.mtime;
+            const written = new Uint8Array(await plugin.app.vault.readBinary(orphan));
+            const expected = new Uint8Array(chunk);
+            if (written.length !== expected.length || !written.every((byte, i) => byte === expected[i])) return;
+            if (!plugin.syncOutbox.movingFile(normalizedPath, file.path) ||
+                plugin.app.vault.getFileByPath(normalizedPath) !== orphan || orphan.stat.mtime !== mtime ||
+                orphan.stat.size !== chunk.byteLength || plugin.app.vault.getFileByPath(file.path) !== file) return;
+            plugin.addIgnoredFile(normalizedPath);
+            try {
+              await vaultDelete(plugin.app.vault, orphan);
+            } finally {
+              plugin.removeIgnoredFile(normalizedPath);
+            }
+            plugin.syncOutbox.wake();
+          };
           for (let i = 1; i < session.totalChunks; i++) {
             const chunk = await readDownloadChunk(plugin, session, i);
             if (!chunk) throw new Error(`Missing downloaded chunk ${i}`);
+            // A user can rename a still-streaming file between chunk reads.
+            // Never follow the mutable TFile into their new destination.
+            if (file.path !== normalizedPath || plugin.app.vault.getFileByPath(normalizedPath) !== file) {
+              commitAborted = true;
+              return;
+            }
             await vault.appendBinary!(file, chunk, i === session.totalChunks - 1 ? timeOptions : undefined);
+            if (file.path !== normalizedPath) {
+              await interrupted(chunk);
+              return;
+            }
           }
+          if (file.path !== normalizedPath) { commitAborted = true; return; }
           const written = await plugin.app.vault.adapter.stat(normalizedPath);
           if (!written || written.size !== session.size) {
             throw new Error(`Written file size mismatch: got ${written?.size}, expected ${session.size}`);
@@ -1773,6 +1859,14 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
       dump(`Download complete and hash updated for: ${session.path}`, contentHash);
     }, { maxRetries: 5, retryInterval: 100 });
 
+    if (commitAborted) {
+      runtime.downloadStorage.releaseSessionMemory(session);
+      plugin.fileDownloadSessions.delete(session.sessionId);
+      if (session.tempDir) await clearTempChunksDir(plugin, session.sessionId);
+      releaseOwner(session);
+      plugin.recordSyncCompleted("file", session.pageIndex);
+      return;
+    }
     runtime.downloadStorage.releaseSessionMemory(session);
     plugin.fileDownloadSessions.delete(session.sessionId);
     if (session.tempDir) await clearTempChunksDir(plugin, session.sessionId);
@@ -1809,8 +1903,8 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
  * @param plugin Plugin instance / 插件实例
  * @returns Number of recovery downloads requested / 本次发起的恢复下载数量
  */
-export const recoverInterruptedDownloads = async function (plugin: FastSync): Promise<number> {
-  return getSyncRuntime(plugin).downloadCommits.recoverInterrupted(plugin, receiveFileSyncUpdate);
+export const recoverInterruptedDownloads = async function (plugin: FastSync, onlyPath?: string): Promise<number> {
+  return getSyncRuntime(plugin).downloadCommits.recoverInterrupted(plugin, receiveFileSyncUpdate, onlyPath);
 };
 
 // ─── File ACK handlers ────────────────────────────────────────────────────────────────────
@@ -1828,6 +1922,7 @@ export const receiveFileRenameAck = function (data: { lastTime?: number; path?: 
   if (index < 0) return;
   const pending = queue.splice(index, 1)[0];
   if (pending) {
+    plugin.syncOutbox?.ackMove(normalizePath(pending.oldPath), normalizePath(pending.newPath), pending.contentHash || undefined);
     plugin.fileHashManager.removeFileHash(pending.oldPath);
     if (!getSyncRuntime(plugin).downloadCommits.hasPending(plugin, pending.newPath)) {
       plugin.fileHashManager.setFileHash(pending.newPath, pending.contentHash, pending.mtime, pending.size);
@@ -1879,6 +1974,7 @@ export const receiveFileUploadAck = async function (
   plugin.recordSyncCompleted("file", pushPageIndex);
 
   if (!path || confirmedHash === undefined) return;
+  plugin.syncOutbox?.ackEdit(normalizePath(path), confirmedHash);
   // The server only confirmed the bytes actually sent; a local edit in flight must not pair the old hash with the new stat.
   // 服务端确认的内容只是实际发送的字节；上传期间若本地又改了，不能把旧哈希配到新 stat 上。
   let file: TFile | null;
@@ -1929,6 +2025,7 @@ export const receiveFileUploadAck = async function (
  */
 export const receiveFileDeleteAck = function (data: { lastTime?: number; path?: string }, plugin: FastSync) {
   if (data.path && plugin.pendingFileDeleteAcks.has(data.path)) {
+    plugin.syncOutbox?.ackDelete(normalizePath(data.path));
     plugin.fileHashManager.removeFileHash(data.path);
     plugin.pendingFileDeleteAcks.delete(data.path);
   }

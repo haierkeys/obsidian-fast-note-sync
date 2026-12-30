@@ -217,6 +217,7 @@ export function markConflictPath(plugin: FastSync, notePath: string): void {
   plugin.syncState.newConflictedPathsThisRound.add(normalizedPath);
   plugin.localStorageManager.setConflictedPaths(plugin.syncState.conflictedPaths);
   plugin.statusBarManager.updateConflictBadge();
+  plugin.syncOutbox?.conflict(normalizedPath);
 }
 
 /**

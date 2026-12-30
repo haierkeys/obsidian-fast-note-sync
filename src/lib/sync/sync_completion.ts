@@ -129,6 +129,7 @@ export function checkSyncCompletion(
     applyDeferredFileSyncTime(plugin, plugin.syncState.activeSyncContext);
     plugin.syncState.activeSyncContext = null;
     plugin.isSyncing = false;
+    plugin.syncOutbox?.wake();
     plugin.syncTypeCompleteCount = 0;
     plugin.resetSyncTasks();
     plugin.syncPageStateMap.clear();

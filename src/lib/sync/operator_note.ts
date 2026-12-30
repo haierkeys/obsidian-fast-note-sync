@@ -135,7 +135,14 @@ function consumeNoteUploadSnapshot(plugin: FastSync, path: string, id?: string):
   return snapshot;
 }
 
-function clearNoteUploadPathGuard(plugin: FastSync, path: string): void {
+/** Check whether a note upload snapshot is still in flight for the path. */
+export function hasNoteUploadInFlight(plugin: FastSync, path: string): boolean {
+  const guard = noteUploadGuards.get(plugin);
+  const pending = guard?.snapshots.get(noteUploadGuardKey(path));
+  return !!pending?.some(item => !item.superseded);
+}
+
+export function clearNoteUploadPathGuard(plugin: FastSync, path: string): void {
   const guard = noteUploadGuards.get(plugin);
   if (!guard) return;
   const key = noteUploadGuardKey(path);
@@ -241,6 +248,8 @@ export const noteModify = async function (file: TAbstractFile, plugin: FastSync,
     dump(`Note modify paused, unresolved conflict: ${file.path}`)
     return
   }
+  // A queued move owns both paths until its receipt settles.
+  if (plugin.websocket?.useNoteCommit?.() && plugin.syncOutbox?.protected(file.path)) return
 
   const uploadPath = file.path
   await plugin.lockManager.withLock(uploadPath, async () => {
@@ -306,6 +315,7 @@ export const noteModify = async function (file: TAbstractFile, plugin: FastSync,
         plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
       }
       if (!await plugin.concurrencyLimiter.waitForSlot(uploadPath)) return
+      if (plugin.websocket?.useNoteCommit?.()) plugin.syncOutbox?.edit(normalizePath(uploadPath), contentHash)
       const clientOpId = "n-" + Date.now().toString(36) + "-" + (++nextNoteOp).toString(36)
       recordNoteUploadSnapshot(plugin, uploadPath, { clientOpId, hash: contentHash, mtime: sentMtime, size: sentSize })
       void plugin.websocket.SendMessage("NoteModify", { ...data, clientOpId })
@@ -456,6 +466,7 @@ export const noteRename = async function (file: TAbstractFile, oldfile: string, 
   }
 
   const target = file.path
+  if (plugin.websocket?.useNoteCommit?.()) plugin.syncOutbox?.move(normalizePath(oldfile), normalizePath(target))
   await plugin.lockManager.withLock([oldfile, target], async () => {
     if (!file.stat) return
     clearEmptyNoteConfirmedAbsent(plugin, oldfile)
@@ -486,6 +497,7 @@ export const noteRename = async function (file: TAbstractFile, oldfile: string, 
       // 将重命名信息存入 Map（key 为 newPath），等待服务端 NoteRenameAck 按 path 精确匹配后再更新 hashManager
       plugin.pendingNoteRenames.set(target, { oldPath: oldfile, newPath: target, contentHash, mtime: isCurrent ? mtime : 0, size: isCurrent ? size : 0 })
       if (!await plugin.concurrencyLimiter.waitForSlot(target, true)) return
+      if (plugin.websocket?.useNoteCommit?.()) plugin.syncOutbox?.sending(normalizePath(oldfile), normalizePath(target))
       void plugin.websocket.SendMessage("NoteRename", data)
       dump(`Note rename send`, data.path, data.pathHash)
     } catch (e) {
@@ -518,6 +530,11 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
   dump(`Receive note modify:`, data.path, data.contentHash, data.mtime, data.pathHash)
 
   const normalizedPath = normalizePath(data.path)
+  if (plugin.syncOutbox?.deferPush(normalizedPath)) {
+    if (data.receipt) plugin.websocket.confirmApplied(data.receipt)
+    plugin.recordSyncCompleted('note', data.pageIndex)
+    return
+  }
   // #205: this NoteSyncModify may be the verdict of an empty-note probe (server has the note);
   // clear the in-flight probe mark
   // #205：NoteSyncModify 可能是空白笔记探测的结论（服务端已有该笔记），清除在途探测标记
@@ -1173,6 +1190,7 @@ export const receiveNoteModifyAck = async function (data: { clientOpId?: string;
     return
   }
   if (!path) return
+  plugin.syncOutbox?.ackEdit(normalizePath(path), ackedHash)
   if (snapshot) noteUploadGuard(plugin).verifying.set(key, snapshot)
 
   const file = plugin.app.vault.getFileByPath(normalizePath(path))
@@ -1263,6 +1281,7 @@ export const receiveNoteRenameAck = function (data: { lastTime?: number; path?: 
     }
   }
   if (pending) {
+    plugin.syncOutbox?.ackMove(normalizePath(pending.oldPath), normalizePath(pending.newPath), pending.contentHash || undefined)
     plugin.fileHashManager.removeFileHash(pending.oldPath)
     plugin.fileHashManager.setFileHash(pending.newPath, pending.contentHash, pending.mtime, pending.size)
     // The server moved its old bytes. An edit coalesced with the move still needs its own write.
@@ -1275,6 +1294,8 @@ export const receiveNoteRenameAck = function (data: { lastTime?: number; path?: 
         void readNote(plugin, file).then(hashContentAsync).then(hash => {
           if (file.path === path && hash !== baseline && plugin.fileHashManager.getPathHash(path) === baseline) {
             scheduleNoteReupload(plugin, path, hash, epoch)
+          } else if (file.path === path && hash === plugin.fileHashManager.getPathHash(path)) {
+            plugin.syncOutbox?.verified(path, hash)
           }
         }).catch(error => dumpError("Failed to verify moved note", error))
       }
@@ -1295,6 +1316,7 @@ export const receiveNoteRenameAck = function (data: { lastTime?: number; path?: 
  */
 export const receiveNoteDeleteAck = function (data: { lastTime?: number; path?: string }, plugin: FastSync) {
   if (data.path && plugin.pendingNoteDeleteAcks.has(data.path)) {
+    plugin.syncOutbox?.ackDelete(normalizePath(data.path))
     plugin.fileHashManager.removeFileHash(data.path)
     plugin.pendingNoteDeleteAcks.delete(data.path)
   }

@@ -5,7 +5,7 @@ import { dump, showSyncNotice } from "../utils/helpers";
 import { enSendDTOToProtobuf, deReceivePacket } from "../../pb/protobuf_mapper";
 import { receiveOperators } from "./operator";
 import { getSyncRuntime } from "./sync_runtime";
-import { cleanupNoteUploadGuards, noteModify } from "./operator_note";
+import { cleanupNoteUploadGuards, clearNoteUploadPathGuard, noteModify } from "./operator_note";
 import { cleanupConfigUploadSnapshots, takeSentConfigUpload } from "./operator_config";
 import { SyncLogManager } from "./sync_log_manager";
 import * as WSAction from "./websocket_action";
@@ -60,6 +60,10 @@ export class WebSocketManager {
   public client: WebSocketClient;
   private commits?: CommitSession;
   public hasPendingRename(path: string) { return this.commits?.hasPendingRename(path) ?? false; }
+  public async resourceHeads(kind: "note" | "file" | "folder", paths: string[]) {
+    if (!this.commits || !this.isAuth) throw Error("Resource heads unavailable");
+    return this.commits.resourceHeads(kind, paths);
+  }
   public useResourceCommit() { return this.commits?.capabilities.resource === true; }
   public useNoteCommit() { return this.commits?.capabilities.note === true; }
   public isConfigConflict(_path: string): boolean { return false; }
@@ -553,6 +557,12 @@ export class WebSocketManager {
               tracker.clearTracking(intent.path);
               tracker.clearSentUploadsForPath(intent.path);
             }
+            if (action.startsWith("Note")) clearNoteUploadPathGuard(this.plugin, intent.path);
+            if (action.endsWith("Delete")) {
+              this.plugin.pendingNoteDeleteAcks?.delete(intent.path);
+              this.plugin.pendingFileDeleteAcks?.delete(intent.path);
+            }
+            this.plugin.syncOutbox?.wake();
             handleWebSocketErrorResponse(frame, this.plugin, ack);
           } else {
             // CommitSession already matched vault, path and operation ID. Route the local ACK
@@ -673,6 +683,7 @@ export class WebSocketManager {
           this.commits = new CommitSession(this.plugin, capabilities,
             (action, body, cancelled, sent) => this.client.SendMessage(action, body, cancelled, sent));
         }
+        this.plugin.syncOutbox?.wake();
       }
       this.getHandshakeCoordinator().handleAuthResponse(data, this.plugin, this.client, () => {
         this.sendClientInfo();

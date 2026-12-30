@@ -24,6 +24,7 @@ import { EventManager } from "./lib/utils/events_manager";
 import { WebSocketManager } from "./lib/sync/websocket_manager";
 import { MenuManager } from "./lib/ui/menu_manager";
 import { LockManager } from "./lib/sync/lock_manager";
+import { SyncOutbox } from "./lib/sync/sync_outbox";
 import { handleSync, cancelSync } from "./lib/sync/operator";
 import { cleanupConfigReloadTimer } from "./lib/sync/operator_config";
 import { HttpApiService } from "./lib/api/http_api_service";
@@ -127,6 +128,8 @@ export default class FastSync extends Plugin {
    * 同步子模块生命周期容器。
    */
   readonly syncRuntime = new SyncRuntime()
+  /** Persistent operation queue for notes, attachments and folders. */
+  readonly syncOutbox = new SyncOutbox(this)
 
   // ─── Sync page state tracking ───────────────────────────────────────────────
   // ─── 同步分页状态追踪 ────────────────────────────────────────────────────────
@@ -1306,6 +1309,7 @@ export default class FastSync extends Plugin {
     // Cancel active syncs and reset runtime state.
     // 取消当前正在进行的同步，重置运行时状态。
     cancelSync(this)
+    this.syncOutbox.stop()
     abortAllFileOperations(this)
     this.localStorageManager?.stopWatch()
     this.shareIndicatorManager?.unload()

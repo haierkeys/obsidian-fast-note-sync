@@ -8,7 +8,15 @@ import { getSyncRuntime } from "./sync_runtime";
 type Kind = "Note" | "File" | "Folder" | "Setting";
 type Body = Record<string, unknown>;
 type Intent = Body & { path: string; vault: string; context?: string };
-type Head = { path: string; exists: boolean; deleted: boolean; revision: string; contentHash?: string; byteHash?: string };
+export interface ResourceHead {
+  path: string;
+  exists: boolean;
+  deleted: boolean;
+  revision: string;
+  contentHash?: string;
+  byteHash?: string;
+}
+type Head = ResourceHead;
 type Wire = (action: string, data: Body, cancelled: () => boolean, sent: () => void) => Promise<unknown>;
 type Pending = { action: string; path?: string; finish: (response?: StructuredMessageData) => void };
 
@@ -216,6 +224,12 @@ export class CommitSession {
       if (expected.size) throw Error("Incomplete resource heads");
     }
     return result;
+  }
+
+  /** Expose resource heads to the persistent outbox for recovery reconciliation. */
+  async resourceHeads(kind: "note" | "file" | "folder", paths: string[], context?: string): Promise<Map<string, ResourceHead>> {
+    const title = kind === "note" ? "Note" : kind === "file" ? "File" : "Folder";
+    return this.heads(title, paths, context);
   }
 
   private baseline(kind: Kind, path: string) {
@@ -493,10 +507,12 @@ export class CommitSession {
           if (head.exists) await this.commit(kind + "Delete", data, head);
           if (kind === "Folder") p.folderSnapshotManager.removeFolder(path);
           else manager.removeFileHash(path);
+          if (kind !== "Setting") p.syncOutbox?.ackDelete(path);
           continue;
         }
         if (kind === "Folder") {
           if (!head.exists) await this.commit("FolderModify", data, head);
+          p.syncOutbox?.folderCreated(path);
           continue;
         }
         const snapshot = item as SnapFile;
@@ -534,6 +550,7 @@ export class CommitSession {
         }
         manager.setBaselineHash(path, snapshot.contentHash);
         (kind === "Note" ? p.pendingNoteModifies : kind === "Setting" ? p.pendingConfigModifies : p.pendingUploadHashes).delete(path);
+        if (kind !== "Setting") p.syncOutbox?.ackEdit(path, snapshot.contentHash);
       }
     };
     const depth = (item: SnapFolder) => item.path.split("/").length;

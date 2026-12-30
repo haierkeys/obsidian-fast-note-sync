@@ -100,6 +100,8 @@ export async function handleConflictError(data: StructuredMessageData, plugin: F
     }
   }
 
+  if (path) plugin.syncOutbox?.conflict(path);
+
   dump("[ConflictDebug] handleConflictError triggered. Path:", path,
     "serverContent length:", serverContent ? serverContent.length : "undefined/null",
     "serverHash:", serverHash,
@@ -181,6 +183,15 @@ export function handleWebSocketErrorResponse(
   // #205：空白笔记探测收到普通错误回复（如 NoteRePush 被拒）：放弃在途登记，下一次扫描可重新查询。
   const errorPath = typeof data.data?.path === "string" ? data.data.path : undefined;
   if (errorPath) releaseEmptyNoteProbe(plugin, errorPath);
+  if ((data.code === 441 || data.code === 530) && errorPath) {
+    const conflict = data.data?.conflict as Record<string, unknown> | undefined;
+    const paths = new Set([normalizePath(errorPath)]);
+    if (typeof conflict?.path === "string") paths.add(normalizePath(conflict.path));
+    for (const path of paths) {
+      if (conflict?.cause === "folder_not_empty") plugin.syncOutbox?.keepPopulatedFolder(path);
+      else plugin.syncOutbox?.conflict(path);
+    }
+  }
 
   // Handle conflict error code.
   // 处理冲突相关错误码。

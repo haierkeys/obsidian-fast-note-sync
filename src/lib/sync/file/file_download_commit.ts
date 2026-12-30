@@ -47,6 +47,10 @@ export interface DownloadCommitMeta {
    * 服务端内容哈希（可选）。
    */
   contentHash?: string;
+  /** Set when a local rename moved the marker before assembly finished. */
+  moved?: boolean;
+  /** Set when a renamed partial file was edited and must be reviewed instead of overwritten. */
+  needsReview?: boolean;
   /**
    * Write start timestamp.
    * 开始落盘时间戳。
@@ -244,12 +248,15 @@ export class FileDownloadCommitStore implements SyncLifecycleParticipant {
   async recoverInterrupted(
     plugin: FastSync,
     triggerDownload: (msg: ReceiveFileSyncUpdateMessage, plugin: FastSync) => Promise<void>,
+    onlyPath?: string,
   ): Promise<number> {
     if (plugin.settings.syncEnabled == false) return 0;
     const commits = this.getCommits(plugin);
     if (commits.size === 0) return 0;
     let requested = 0;
     for (const path of Array.from(commits.keys())) {
+      if (onlyPath && path !== onlyPath) continue;
+      if (plugin.syncOutbox?.protected(path)) continue;
       if (getPluginUnloading() || !plugin.settings.syncEnabled || plugin.isSyncing || plugin.syncState?.activeSyncContext) break;
       if (Array.from(plugin.fileDownloadSessions.values()).some((s) => normalizePath(s.path) === path)) continue;
       const meta = this.read(plugin, path);
@@ -257,6 +264,7 @@ export class FileDownloadCommitStore implements SyncLifecycleParticipant {
         this.clear(plugin, path);
         continue;
       }
+      if (meta.needsReview) continue;
       try {
         const stat = await plugin.app.vault.adapter.stat(path);
         if (stat?.type === "file" && stat.size === meta.size && meta.contentHash) {

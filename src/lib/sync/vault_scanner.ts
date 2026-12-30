@@ -134,7 +134,8 @@ export async function scanVaultForSync(
       !replayFloors?.has("note") && !replayFloors?.has("file") && !replayFloors?.has("folder");
     const round = plugin.fileHashManager.scanIndex?.begin(plugin, allowSubset);
     // A live rename owns both paths from the debounce timer through the conditional ACK.
-    const moving = (path: string) => plugin.eventManager?.hasPendingRename?.(path) || plugin.websocket?.hasPendingRename?.(path);
+    const moving = (path: string) => plugin.eventManager?.hasPendingRename?.(path) ||
+      plugin.websocket?.hasPendingRename?.(path) || plugin.syncOutbox?.protected(path);
     const list = round?.subset ?? plugin.app.vault.getAllLoadedFiles();
     baseProcessedCount = list.length;
     let complete = true;
