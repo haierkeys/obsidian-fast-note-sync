@@ -114,6 +114,10 @@ export default class FastSync extends Plugin {
   // Guard against duplicate onLayoutReady init.
   // 防止 onLayoutReady 重复初始化。
   private menuManagerInitialized = false
+  // Unload guard to prevent post-unload writes/reloads.
+  // 插件卸载标记，阻断卸载后的写入与重载。
+  private isUnloaded = false
+  get unloaded() { return this.isUnloaded }
 
   // ─── Aggregated state objects (replaces 30+ scattered fields) ────────────────
   // ─── 聚合状态对象（替代 30 多个分散字段）────────────────────────────────────
@@ -952,6 +956,7 @@ export default class FastSync extends Plugin {
 
     // Register custom colored icons.
     // 注册自定义颜色图标。
+    this.isUnloaded = false
     resetFileOperations()
     const colors = {
       'note': '#08b94e',
@@ -1303,6 +1308,8 @@ export default class FastSync extends Plugin {
     // Clear redaction context so the plugin reference is not retained after unload.
     // 清除脱敏上下文，避免卸载后继续持有插件引用。
     setDiagnosticRedactionContext(null)
+    this.isUnloaded = true
+    this.versionManager?.upgradeDialogs.forEach(dialog => dialog.dispose())
     // Cancel active syncs and reset runtime state.
     // 取消当前正在进行的同步，重置运行时状态。
     cancelSync(this)

@@ -490,3 +490,304 @@
   padding-bottom: 8px;
   border-bottom: 1px dashed var(--background-modifier-border-faint);
 }
+
+/* Upgrade progress panel & minimizable floating notice / 升级进度面板与可最小化悬浮通知 */
+
+@property --fns-ring-value {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --fns-sheen-x {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: -16%;
+}
+
+.fns-upgrade-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fns-upgrade-buttons button:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fns-upgrade-buttons button[hidden] {
+  display: none;
+}
+
+.fns-upgrade-notice {
+  --fns-notice-icon-size: 16px;
+
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  white-space: normal;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.fns-upgrade-notice .fast-note-sync-status-bar-progress {
+  font-size: var(--font-ui-medium);
+  line-height: 1.45;
+  block-size: 1lh;
+}
+
+/* Scoped circular progress ring host so upstream status bar bar styles stay untouched.
+   作用域限定的圆环宿主样式，避免影响上游原有状态栏条形进度条。 */
+.fns-progress-ring-host {
+  --fns-ring-size: var(--fns-notice-icon-size, 16px);
+  --fns-ring-thickness: 2.5px;
+
+  position: relative;
+  display: block;
+  width: var(--fns-ring-size);
+  height: var(--fns-ring-size);
+  min-width: var(--fns-ring-size);
+  flex-shrink: 0;
+  background-color: transparent;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+
+  .fns-progress-ring {
+    position: absolute;
+    inset: 0;
+    display: block;
+    box-sizing: border-box;
+    border-radius: 50%;
+    background: conic-gradient(
+      var(--interactive-accent) calc(var(--fns-ring-value, 0) * 1%),
+      color-mix(in srgb, var(--text-muted) 35%, transparent) 0
+    );
+    mask-image: radial-gradient(
+      circle closest-side,
+      transparent calc(100% - var(--fns-ring-thickness) - 0.5px),
+      #000000 calc(100% - var(--fns-ring-thickness))
+    );
+    transition: --fns-ring-value 0s ease;
+
+    @media (prefers-reduced-motion: no-preference) {
+      transition-duration: 0.18s;
+    }
+
+    @media (forced-colors: active) {
+      forced-color-adjust: none;
+      background: conic-gradient(
+        CanvasText calc(var(--fns-ring-value, 0) * 1%),
+        Canvas 0
+      );
+    }
+  }
+
+  .fns-progress-ring-sheen-clip {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    pointer-events: none;
+    mask-image:
+      radial-gradient(
+        circle closest-side,
+        transparent calc(100% - var(--fns-ring-thickness) - 0.5px),
+        #000000 calc(100% - var(--fns-ring-thickness))
+      ),
+      conic-gradient(#000000 calc(var(--fns-ring-value, 0) * 1%), transparent 0);
+    mask-composite: intersect;
+  }
+
+  .fns-progress-ring-sheen {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: conic-gradient(
+      from 0deg,
+      transparent 0deg,
+      rgb(255 255 255 / 85%) 24deg,
+      transparent 48deg
+    );
+    opacity: 0;
+    transform: rotate(-48deg);
+  }
+
+  .fns-progress-ring-dot {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--interactive-accent);
+    opacity: 0.35;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+}
+
+.fns-upgrade-notice .fast-note-sync-status-bar-progress.is-syncing {
+  --fns-ring-cycle: 1s;
+
+  .fns-progress-ring-sheen {
+    opacity: 1;
+    animation: fns-ring-sheen var(--fns-ring-cycle) linear infinite, fns-sheen-visibility var(--fns-ring-cycle) step-end infinite;
+  }
+
+  .fns-progress-ring-dot {
+    animation: fns-ring-dot var(--fns-ring-cycle) ease-in-out infinite;
+  }
+}
+
+@keyframes fns-sheen-visibility {
+  0% { opacity: 1; }
+  20%, 100% { opacity: 0; }
+}
+
+@keyframes fns-ring-sheen {
+  0% { transform: rotate(-48deg); }
+  20%, 100% { transform: rotate(calc(var(--fns-ring-value, 0) * 3.6deg)); }
+}
+
+@keyframes fns-ring-dot {
+  0%, 20%, 100% {
+    opacity: 0.35;
+    transform: translate(-50%, -50%) scale(0.8);
+  }
+
+  10% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fns-upgrade-notice .fast-note-sync-status-bar-progress.is-syncing .fns-progress-ring-sheen {
+    animation: none;
+    opacity: 0;
+  }
+
+  .fns-upgrade-notice .fast-note-sync-status-bar-progress.is-syncing .fns-progress-ring-dot {
+    animation: none;
+    opacity: 0.85;
+  }
+}
+
+.fns-upgrade-notice-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--font-ui-small);
+}
+
+.fns-upgrade-notice-body strong {
+  display: block;
+  line-height: 1.45;
+  font-size: var(--font-ui-medium);
+}
+
+.fns-upgrade-notice .fns-upgrade-buttons {
+  margin-top: 8px;
+}
+
+.fns-upgrade-amount {
+  font-variant-numeric: tabular-nums;
+}
+
+.fns-upgrade-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fns-upgrade-notice .is-indeterminate {
+    animation: fns-upgrade-turn 1.2s linear infinite;
+  }
+}
+
+@keyframes fns-upgrade-turn {
+  to { transform: rotate(360deg); }
+}
+
+.fns-upgrade-progress {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin-bottom: 14px;
+  padding: 12px 16px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 10px;
+  background: var(--background-primary);
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+}
+
+.fns-upgrade-progress progress {
+  width: 100%;
+  margin-block: 8px;
+  accent-color: var(--interactive-accent);
+}
+
+@keyframes fns-bar-sweep {
+  0% { --fns-sheen-x: -16%; }
+  20%, 100% { --fns-sheen-x: 116%; }
+}
+
+.fns-upgrade-progress progress[value] {
+  appearance: none;
+  height: 8px;
+  border: 0;
+  border-radius: 8px;
+  overflow: clip;
+  background: var(--background-modifier-border);
+}
+
+.fns-upgrade-progress progress[value]::-webkit-progress-bar {
+  background: transparent;
+}
+
+.fns-upgrade-progress progress[value]::-webkit-progress-value {
+  border-radius: inherit;
+  background-color: var(--interactive-accent);
+}
+
+.fns-upgrade-progress progress[value]::-moz-progress-bar {
+  border-radius: inherit;
+  background-color: var(--interactive-accent);
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .fns-upgrade-progress progress[value] {
+    --fns-bar-highlight: linear-gradient(
+      90deg,
+      transparent calc(var(--fns-sheen-x) - 16%),
+      rgb(255 255 255 / 85%) var(--fns-sheen-x),
+      transparent calc(var(--fns-sheen-x) + 16%)
+    );
+
+    animation: fns-bar-sweep 1s linear infinite;
+  }
+
+  .fns-upgrade-progress progress[value]::-webkit-progress-value {
+    background-image: var(--fns-bar-highlight);
+  }
+
+  .fns-upgrade-progress progress[value]::-moz-progress-bar {
+    background-image: var(--fns-bar-highlight);
+  }
+}
+
+.fns-upgrade-detail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}

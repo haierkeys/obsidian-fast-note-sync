@@ -1,13 +1,19 @@
+import { UpgradePresentation, describeProgress, type UpgradeProgress } from "./upgrade-progress";
+import type { ServerUpgradeStatus } from "../lib/api/http_api_service";
 import { App, Modal, MarkdownRenderer, Component } from "obsidian";
 import { createRoot, Root } from "react-dom/client";
 import * as React from "react";
 
 import type FastSync from "../main";
-import { dumpError } from "../lib/utils/helpers";
 import { showSyncNotice } from "../lib/utils/helpers";
 import { $ } from "../i18n/lang";
 import { LucideIcon } from "./note-history/lucide-icon";
 
+function formatUpgradeError(prefix: string, err: unknown): string {
+    const detail = err instanceof Error ? err.message.trim() : typeof err === "string" ? err.trim() : "";
+    if (!detail || detail === prefix) return prefix;
+    return `${prefix}: ${detail}`;
+}
 
 /**
  * Version info and upgrade modal dialog.
@@ -15,6 +21,7 @@ import { LucideIcon } from "./note-history/lucide-icon";
  */
 export class AboutModal extends Modal {
     private root: Root | null = null;
+    private presentation: UpgradePresentation;
 
     /**
      * Creates a new AboutModal instance.
@@ -25,6 +32,13 @@ export class AboutModal extends Modal {
      */
     constructor(app: App, private plugin: FastSync, private type: 'plugin' | 'server') {
         super(app);
+        this.presentation = new UpgradePresentation(this, type);
+    }
+
+    override open(): void {
+        if (!UpgradePresentation.restoreExisting(this.plugin.versionManager.upgradeDialogs, this.presentation.kind)) {
+            super.open();
+        }
     }
 
     /**
@@ -32,13 +46,15 @@ export class AboutModal extends Modal {
      * 弹窗打开时挂载 React 版本信息视图。
      */
     onOpen() {
+        if (this.presentation.resume()) return;
+        this.plugin.versionManager.upgradeDialogs.add(this.presentation);
         const { contentEl } = this;
         this.containerEl.addClass("fns-about-modal-container");
         this.titleEl.setText(this.type === 'plugin' ? $("ui.about.plugin_version") : $("ui.about.server_version"));
 
-        this.root = createRoot(contentEl);
+        this.root = createRoot(contentEl.createDiv());
         this.root.render(
-            <AboutView plugin={this.plugin} type={this.type} closeModal={() => this.close()} />
+            <AboutView presentation={this.presentation} plugin={this.plugin} type={this.type} closeModal={() => this.presentation.dispose()} />
         );
     }
 
@@ -47,6 +63,8 @@ export class AboutModal extends Modal {
      * 弹窗关闭时卸载 React 根节点并清空内容。
      */
     onClose() {
+        if (this.presentation.minimized) return;
+        this.plugin.versionManager.upgradeDialogs.delete(this.presentation);
         this.containerEl.removeClass("fns-about-modal-container");
         if (this.root) {
             this.root.unmount();
@@ -62,11 +80,19 @@ export class AboutModal extends Modal {
  * @param props Component props / 组件属性
  * @returns Rendered about view element / 渲染后的版本信息视图元素
  */
-const AboutView = ({ plugin, type, closeModal }: { plugin: FastSync; type: 'plugin' | 'server'; closeModal: () => void }) => {
+const AboutView = ({ plugin, type, closeModal, presentation }: { presentation: UpgradePresentation; plugin: FastSync; type: 'plugin' | 'server'; closeModal: () => void }) => {
     const [isUpgrading, setIsUpgrading] = React.useState(false);
     const [upgradeStatus, setUpgradeStatus] = React.useState("");
+    const [progress, setProgress] = React.useState<UpgradeProgress>();
+    const [cancelling, setCancelling] = React.useState(false);
+    const [refreshTick, setRefreshTick] = React.useState(0);
+    const pluginDownload = React.useRef<AbortController | null>(null);
+    const busy = React.useRef(false);
 
-    const versionData = React.useMemo(() => plugin.versionManager.getVersionData(), [plugin]);
+    const versionData = React.useMemo(() => {
+        void refreshTick;
+        return plugin.versionManager.getVersionData();
+    }, [plugin, refreshTick]);
     const { plugin: pluginInfo, server: serverInfo } = versionData;
 
     const pluginCurrent = pluginInfo.current;
@@ -87,12 +113,14 @@ const AboutView = ({ plugin, type, closeModal }: { plugin: FastSync; type: 'plug
     const [isAdmin, setIsAdmin] = React.useState(false);
     const abortControllerRef = React.useRef<AbortController | null>(null);
     const isMounted = React.useRef(true);
+    const outcomeRef = React.useRef<{ message: string }>({ message: "" });
 
     React.useEffect(() => {
         isMounted.current = true;
         abortControllerRef.current = new AbortController();
         return () => {
             isMounted.current = false;
+            pluginDownload.current?.abort();
             if (abortControllerRef.current) {
                 abortControllerRef.current.abort();
             }
@@ -107,42 +135,161 @@ const AboutView = ({ plugin, type, closeModal }: { plugin: FastSync; type: 'plug
         }
     }, [type, plugin.api]);
 
-    const handleUpgrade = async () => {
+    const watchServer = React.useCallback(async (existing?: ServerUpgradeStatus) => {
+        if (busy.current || !isMounted.current) return;
+        busy.current = true;
+        outcomeRef.current = { message: "" };
         setIsUpgrading(true);
+        setUpgradeStatus($("ui.version.upgrading"));
         try {
-            await plugin.versionManager.upgradeServer((status) => {
-                if (isMounted.current) setUpgradeStatus(status);
-            }, abortControllerRef.current?.signal);
-            
-            if (isMounted.current) setUpgradeStatus("");
+            const result = await plugin.versionManager.upgradeServer((status, task) => {
+                if (!isMounted.current) return;
+                setUpgradeStatus(status);
+                setProgress(task);
+            }, abortControllerRef.current?.signal, existing);
+            if (!isMounted.current) return;
+            const msg = result === "cancelled" ? $("ui.version.cancelled") :
+                result === "current" ? $("ui.version.up_to_date") : $("ui.version.updated");
+            outcomeRef.current = { message: msg };
+            setUpgradeStatus(msg);
+            setRefreshTick(t => t + 1);
         } catch (e) {
-            dumpError("Upgrade server error:", e);
-            showSyncNotice($("ui.version.upgrade_fail") + ": " + (e instanceof Error ? e.message : String(e)));
+            if (!isMounted.current) return;
+            const msg = formatUpgradeError($("ui.version.upgrade_fail"), e);
+            outcomeRef.current = { message: msg };
+            setUpgradeStatus(msg);
         } finally {
-            if (isMounted.current) setIsUpgrading(false);
+            busy.current = false;
+            if (isMounted.current) {
+                setIsUpgrading(false);
+                setProgress(undefined);
+                setCancelling(false);
+            }
         }
-    };
+    }, [plugin]);
+
+    // Attach to a task started in WebGUI or another client. / 接续观察其他端发起的升级。
+    React.useEffect(() => {
+        if (type !== "server" || !isAdmin || isUpgrading) return;
+        const controller = new AbortController();
+        let timer: number | undefined;
+        let consecutiveApiErrors = 0;
+        const poll = async () => {
+            try {
+                const task = await plugin.api.adminUpgradeStatus(controller.signal);
+                consecutiveApiErrors = 0;
+                if (!task || controller.signal.aborted || busy.current) return;
+                if (["preparing", "downloading", "extracting", "restarting"].includes(task.phase)) {
+                    void watchServer(task);
+                    return;
+                }
+            } catch (e) {
+                // Stop polling immediately on terminal auth/permission errors or repeated API rejections.
+                if (controller.signal.aborted) return;
+                if (typeof e === "object" && e !== null) {
+                    const err = e as { nonRetryable?: unknown; status?: unknown };
+                    if (err.nonRetryable === true) return;
+                    if (typeof err.status === "number" && err.status >= 200) {
+                        consecutiveApiErrors++;
+                        if (consecutiveApiErrors >= 3) return;
+                    }
+                }
+            }
+            timer = window.setTimeout(() => { void poll(); }, 3000);
+        };
+        void poll();
+        return () => {
+            controller.abort();
+            window.clearTimeout(timer);
+        };
+    }, [type, isAdmin, isUpgrading, watchServer, plugin]);
+
+    const cancelUpgrade = React.useCallback(async () => {
+        if (!progress?.cancellable || cancelling) return;
+        if (type === "plugin") {
+            setCancelling(true);
+            pluginDownload.current?.abort();
+            return;
+        }
+        if (!progress.id) return;
+        setCancelling(true);
+        try {
+            await plugin.api.cancelServerUpgrade(progress.id);
+        } catch (e) {
+            if (isMounted.current) {
+                setCancelling(false);
+                const msg = e instanceof Error && e.message.trim() ? e.message.trim() : $("ui.button.cancel");
+                showSyncNotice(msg, 4000);
+            }
+        }
+    }, [progress, cancelling, type, plugin]);
+
+    React.useLayoutEffect(() => {
+        if (isUpgrading) {
+            presentation.update(upgradeStatus, progress, () => { void cancelUpgrade(); }, cancelling);
+        } else if (presentation.minimized) {
+            const finalMessage = outcomeRef.current.message || upgradeStatus;
+            queueMicrotask(() => presentation.finish(finalMessage));
+        }
+    }, [isUpgrading, upgradeStatus, progress, cancelling, presentation, cancelUpgrade]);
 
     const handlePluginUpgrade = async () => {
+        if (busy.current) return;
+        busy.current = true;
+        const controller = new AbortController();
+        pluginDownload.current = controller;
+        outcomeRef.current = { message: "" };
         setIsUpgrading(true);
         try {
-            await plugin.versionManager.upgradePlugin((status) => {
-                if (isMounted.current) setUpgradeStatus(status);
-            }, abortControllerRef.current?.signal);
+            await plugin.versionManager.upgradePlugin((status, state) => {
+                if (isMounted.current && !controller.signal.aborted) {
+                    setUpgradeStatus(status);
+                    setProgress(state ?? { downloaded: 0, total: 0, cancellable: true });
+                }
+            }, controller.signal);
 
             if (isMounted.current) {
+                outcomeRef.current = { message: "" };
                 closeModal();
             }
         } catch (e) {
-            dumpError("Upgrade plugin error:", e);
-            showSyncNotice($("ui.version.upgrade_fail") + ": " + (e instanceof Error ? e.message : String(e)));
+            if (!isMounted.current) return;
+            const aborted = controller.signal.aborted;
+            const msg = aborted ? $("ui.version.cancelled")
+                : formatUpgradeError($("ui.version.upgrade_plugin_fail"), e);
+            outcomeRef.current = { message: msg };
+            setUpgradeStatus(msg);
         } finally {
-            if (isMounted.current) setIsUpgrading(false);
+            pluginDownload.current = null;
+            busy.current = false;
+            if (isMounted.current) {
+                setIsUpgrading(false);
+                setProgress(undefined);
+                setCancelling(false);
+            }
         }
     };
 
     return (
         <div className="fns-about-view">
+            {upgradeStatus && (
+                <div className="fns-upgrade-progress">
+                    <div role="status">{cancelling ? $("ui.version.cancelling") : upgradeStatus}</div>
+                    {isUpgrading && <progress aria-label={upgradeStatus} max={progress?.total || 1}
+                        value={progress?.total ? Math.min(progress.downloaded, progress.total) : undefined} />}
+                    {isUpgrading && <div className="fns-upgrade-detail">
+                        <span>{progress && describeProgress(progress)}</span>
+                        <div className="fns-upgrade-buttons">
+                            <button onClick={() => presentation.minimize()}>
+                                <LucideIcon icon="minimize-2" size={14} />{$("ui.version.minimize")}
+                            </button>
+                            {progress?.cancellable && <button disabled={cancelling} onClick={() => { void cancelUpgrade(); }}>
+                                {$("ui.button.cancel")}
+                            </button>}
+                        </div>
+                    </div>}
+                </div>
+            )}
             <div className="fns-version-section">
                 {type === 'plugin' && (
                     <VersionItem
@@ -156,7 +303,6 @@ const AboutView = ({ plugin, type, closeModal }: { plugin: FastSync; type: 'plug
                         canUpgrade={pluginIsNew}
                         onUpgrade={() => { void handlePluginUpgrade(); }}
                         isUpgrading={isUpgrading}
-                        status={upgradeStatus}
                         app={plugin.app}
                     />
                 )}
@@ -171,9 +317,8 @@ const AboutView = ({ plugin, type, closeModal }: { plugin: FastSync; type: 'plug
                         changelog={serverNewChangelog || serverCurrentChangelog || serverBaseChangelog}
                         history={serverHistory}
                         canUpgrade={serverIsNew && isAdmin}
-                        onUpgrade={() => { void handleUpgrade(); }}
+                        onUpgrade={() => { void watchServer(); }}
                         isUpgrading={isUpgrading}
-                        status={upgradeStatus}
                         app={plugin.app}
                     />
                 )}
@@ -260,11 +405,11 @@ const ChangelogHistoryItem = ({
  * @returns Rendered version section element / 渲染后的版本详情区块
  */
 const VersionItem = ({
-    title, current, latest, isNew, changelog, history, canUpgrade, onUpgrade, isUpgrading, status, isPlugin, app
+    title, current, latest, isNew, changelog, history, canUpgrade, onUpgrade, isUpgrading, isPlugin, app
 }: {
     title: string; current: string; latest: string; isNew: boolean; changelog?: string;
     history?: { version: string; changelogContent: string }[];
-    canUpgrade?: boolean; onUpgrade?: () => void; isUpgrading?: boolean; status?: string; isPlugin: boolean;
+    canUpgrade?: boolean; onUpgrade?: () => void; isUpgrading?: boolean; isPlugin: boolean;
     app: App;
 }) => {
     const [firstHistoryOpen, setFirstHistoryOpen] = React.useState(false);
@@ -383,19 +528,17 @@ const VersionItem = ({
                 </div>
             )}
 
-            {canUpgrade && (
+            {canUpgrade && !isUpgrading && (
                 <div className="fns-upgrade-actions">
                     <button
-                        className={`fns-upgrade-btn ${isUpgrading ? 'is-loading' : 'mod-cta'}`}
-                        disabled={isUpgrading}
+                        className="fns-upgrade-btn mod-cta"
                         onClick={onUpgrade}
                     >
-                        <LucideIcon 
-                            icon={isUpgrading ? "refresh-cw" : "arrow-up-circle"} 
-                            size={16} 
-                            className={isUpgrading ? "is-spinning" : ""} 
+                        <LucideIcon
+                            icon="arrow-up-circle"
+                            size={16}
                         />
-                        {isUpgrading ? status : (isPlugin ? $("ui.version.upgrade_plugin") : $("ui.version.upgrade_server"))}
+                        {isPlugin ? $("ui.version.upgrade_plugin") : $("ui.version.upgrade_server")}
                     </button>
                 </div>
             )}
