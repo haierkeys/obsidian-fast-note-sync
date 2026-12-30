@@ -15,8 +15,16 @@ type Pending = { action: string; path?: string; finish: (response?: StructuredMe
 const mutations = /^(Note|File|Folder|Setting)(Modify|UploadCheck|Delete|Rename)$/;
 const live = /^sha256:[0-9a-f]{64}$/;
 const deleted = /^deleted:[1-9]\d*$/;
+const FOLDER_NOT_EMPTY_RETRY_DELAYS_MS = [300, 600, 1200, 2000];
+const RECENT_DESCENDANT_DELETE_TTL_MS = 15000;
 function revision(value: unknown): value is string {
   return typeof value === "string" && (value === "absent" || live.test(value) || deleted.test(value));
+}
+
+function isFolderNotEmptyError(error: unknown): boolean {
+  if (!(error instanceof CommitError)) return false;
+  const conflict = error.frame.data?.conflict as Body | undefined;
+  return error.frame.code === 441 && conflict?.cause === "folder_not_empty";
 }
 
 function matches(head: Head, baseline: string | null): boolean {
@@ -37,6 +45,9 @@ export function negotiateCommits(data: Body | null | undefined) {
 export class CommitSession {
   private pending = new Map<string, Pending>();
   private queued = new Map<string, Promise<void>>();
+  private queuedDeletes = new Map<string, Set<Promise<void>>>();
+  private recentDescendantDeleteAt = new Map<string, number>();
+  private retryTimers = new Set<{ timer: number; wake: () => void }>();
   private tombstones = new Map<string, string>();
   private closed = false;
   private readonly scope: string;
@@ -58,8 +69,70 @@ export class CommitSession {
   close() {
     this.closed = true;
     for (const op of this.pending.values()) op.finish();
+    for (const entry of Array.from(this.retryTimers)) {
+      window.clearTimeout(entry.timer);
+      entry.wake();
+    }
+    this.retryTimers.clear();
     this.queued.clear();
+    this.queuedDeletes.clear();
+    this.recentDescendantDeleteAt.clear();
     this.tombstones.clear();
+  }
+
+  private markAncestorsDeleted(path: string) {
+    if (!path || !path.includes("/")) return;
+    const now = Date.now();
+    const parts = path.split("/").filter(Boolean);
+    for (let i = 1; i < parts.length; i++) {
+      this.recentDescendantDeleteAt.set(parts.slice(0, i).join("/"), now);
+    }
+    if (this.recentDescendantDeleteAt.size > 512) {
+      const cutoff = now - RECENT_DESCENDANT_DELETE_TTL_MS;
+      for (const [key, ts] of this.recentDescendantDeleteAt) {
+        if (ts < cutoff) this.recentDescendantDeleteAt.delete(key);
+      }
+    }
+  }
+
+  private hasPendingDescendantDeletes(folderPath: string): boolean {
+    const prefix = folderPath + "/";
+    for (const key of this.queuedDeletes.keys()) {
+      if (key.startsWith(prefix)) return true;
+    }
+    return false;
+  }
+
+  private hadRecentDescendantDelete(folderPath: string): boolean {
+    const ts = this.recentDescendantDeleteAt.get(folderPath);
+    return typeof ts === "number" && Date.now() - ts <= RECENT_DESCENDANT_DELETE_TTL_MS;
+  }
+
+  private async waitForDescendantDeletes(folderPath: string, context?: string) {
+    const prefix = folderPath + "/";
+    while (!this.closed && this.current(context)) {
+      const pending: Promise<void>[] = [];
+      for (const [key, jobs] of this.queuedDeletes) {
+        if (key.startsWith(prefix)) pending.push(...jobs);
+      }
+      if (!pending.length) return;
+      await Promise.allSettled(pending);
+    }
+  }
+
+  private sleepRetry(ms: number): Promise<void> {
+    return new Promise(resolve => {
+      if (this.closed) { resolve(); return; }
+      const entry = {
+        timer: 0,
+        wake: () => {
+          this.retryTimers.delete(entry);
+          resolve();
+        },
+      };
+      entry.timer = window.setTimeout(entry.wake, ms);
+      this.retryTimers.add(entry);
+    });
   }
 
   accepts(action: string) {
@@ -126,7 +199,7 @@ export class CommitSession {
     return (kind === "Setting" ? this.plugin.configHashManager : this.plugin.fileHashManager).getPathHash(path);
   }
 
-  private async commit(action: string, data: Intent, head?: Head, sent?: () => void, invalid?: () => boolean) {
+  private async commit(action: string, data: Intent, head?: Head, sent?: () => void, invalid?: () => boolean, emitConflict = true) {
     const [, domain, op] = mutations.exec(action)!;
     const kind = domain as Kind;
     const path = data.path;
@@ -176,7 +249,7 @@ export class CommitSession {
     if (data.vault !== this.plugin.settings.vault || this.plugin.settings.readonlySyncEnabled) throw Error("Invalid write scope");
     const result = await this.request(wireAction, body, data.context, sent, invalid);
     if (!result.status || result.code <= 0 || result.code >= 300) {
-      if (result.code === 441 || result.code === 530) this.plugin.websocket.emit(kind + "CommitConflict", result.data);
+      if (emitConflict && (result.code === 441 || result.code === 530)) this.plugin.websocket.emit(kind + "CommitConflict", result.data);
       throw new CommitError(result);
     }
     const rev = result.data?.revision;
@@ -189,11 +262,48 @@ export class CommitSession {
   /** Serialize edits on the same path so FIFO config/file snapshots still refer to the right intent. */
   send(action: string, data: Intent, after: (() => void) | undefined, dispatch: (action: string, frame: StructuredMessageData) => void, invalid?: () => boolean) {
     const key = data.path;
+    const isDelete = action.endsWith("Delete");
+    if (isDelete) this.markAncestorsDeleted(key);
     const previous = this.queued.get(key) ?? Promise.resolve();
-    const job = previous.then(async () => {
+    let deleteSet: Set<Promise<void>> | undefined;
+    let job!: Promise<void>;
+    job = previous.then(async () => {
       const folder = action.startsWith("Folder");
       try {
-        const frame = await this.commit(action, data, undefined, folder ? undefined : after, invalid);
+        let frame: StructuredMessageData;
+        if (action === "FolderDelete") {
+          const existedBefore = Boolean(this.plugin.app?.vault?.getAbstractFileByPath?.(key));
+          let attempt = 0;
+          for (;;) {
+            await this.waitForDescendantDeletes(key, data.context);
+            if (this.closed || !this.current(data.context) || invalid?.()) return;
+            if (!existedBefore && this.plugin.app?.vault?.getAbstractFileByPath?.(key)) return;
+            try {
+              const attemptData = attempt === 0 ? data : { ...data, clientOpId: generateUUID() };
+              frame = await this.commit(action, attemptData, undefined, undefined, invalid, false);
+              break;
+            } catch (error) {
+              const canRetry =
+                isFolderNotEmptyError(error) &&
+                attempt < FOLDER_NOT_EMPTY_RETRY_DELAYS_MS.length &&
+                !this.closed &&
+                this.current(data.context) &&
+                !invalid?.() &&
+                !this.plugin.app?.vault?.getAbstractFileByPath?.(key) &&
+                (this.hasPendingDescendantDeletes(key) || this.hadRecentDescendantDelete(key));
+              if (!canRetry) {
+                if (error instanceof CommitError && (error.frame.code === 441 || error.frame.code === 530)) {
+                  this.plugin.websocket.emit("FolderCommitConflict", error.frame.data);
+                }
+                throw error;
+              }
+              const backoffMs = FOLDER_NOT_EMPTY_RETRY_DELAYS_MS[attempt++] ?? 2000;
+              await this.sleepRetry(backoffMs);
+            }
+          }
+        } else {
+          frame = await this.commit(action, data, undefined, folder ? undefined : after, invalid);
+        }
         if (folder) after?.();
         if (action === "NoteModify" && !data.clientOpId && frame.data) {
           // The legacy manual-merge sender has no snapshot; only credit the exact content we sent.
@@ -206,10 +316,27 @@ export class CommitSession {
         if (this.closed || this.scope !== this.identity()) return;
         const frame = failure(data.path, error);
         dispatch(action + "Ack", { ...frame, data: { ...frame.data, path: data.path, clientOpId: data.clientOpId } });
+      } finally {
+        if (this.queued.get(key) === job) this.queued.delete(key);
+        if (deleteSet) {
+          deleteSet.delete(job);
+          if (deleteSet.size === 0 && this.queuedDeletes.get(key) === deleteSet) {
+            this.queuedDeletes.delete(key);
+          }
+          this.markAncestorsDeleted(key);
+        }
       }
     });
     this.queued.set(key, job);
-    return job.finally(() => { if (this.queued.get(key) === job) this.queued.delete(key); });
+    if (isDelete) {
+      deleteSet = this.queuedDeletes.get(key);
+      if (!deleteSet) {
+        deleteSet = new Set();
+        this.queuedDeletes.set(key, deleteSet);
+      }
+      deleteSet.add(job);
+    }
+    return job;
   }
 
   /** In v3 the inventory is pull-only. Resolve offline writes first and stop before pulling over a conflict. */

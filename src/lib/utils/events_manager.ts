@@ -259,6 +259,9 @@ export class EventManager {
     }
     if (this.plugin.settings.manualSyncEnabled || this.plugin.settings.readonlySyncEnabled) return
 
+    // Give burst file/note deletes a short head start over parent folder deletes
+    // so nested folder trees retire bottom-up without transient folder_not_empty errors.
+    const deleteDelay = file instanceof TFolder ? 120 : 0
     this.runWithDelay(file.path, () => {
       if (file instanceof TFile) {
         if (file.path.endsWith(".md")) {
@@ -269,7 +272,7 @@ export class EventManager {
       } else if (file instanceof TFolder) {
         void folderDelete(file, this.plugin, true)
       }
-    })
+    }, deleteDelay)
   }
 
   private watchRename = (file: TAbstractFile, oldFile: string, ctx?: unknown) => {

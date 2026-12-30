@@ -196,3 +196,87 @@ test("pending settings conflicts block offline writes and preserve their baselin
   assert.equal(f.saved.get("settings.json"), "old");
   assert.deepEqual(f.calls.map(c => c[0]), ["ResourceHeads"]);
 });
+
+test("live nested folder deletes wait for descendant deletes and commit strictly bottom-up", async () => {
+  const serverNotes = new Set(["docs/ch1/edit.md"]);
+  const serverFiles = new Set(["docs/ch1/edit.assets/1.png"]);
+  const serverFolders = new Set(["docs", "docs/ch1", "docs/ch1/edit.assets"]);
+  const deleteOrder = [];
+  const f = fixture((action, data, ok) => {
+    if (action === "ResourceHeads") return heads(data, ok);
+    if (action === "NoteCommitDelete") {
+      serverNotes.delete(data.path);
+      deleteOrder.push(`${action}:${data.path}`);
+      return ok;
+    }
+    if (action === "FileCommitDelete") {
+      serverFiles.delete(data.path);
+      deleteOrder.push(`${action}:${data.path}`);
+      return ok;
+    }
+    if (action === "FolderCommitDelete") {
+      const prefix = data.path + "/";
+      const nonEmpty =
+        Array.from(serverNotes).some(p => p.startsWith(prefix)) ||
+        Array.from(serverFiles).some(p => p.startsWith(prefix)) ||
+        Array.from(serverFolders).some(p => p.startsWith(prefix));
+      if (nonEmpty) {
+        return { ...ok, status: false, code: 441, details: "REVISION_CHANGED", data: { ...ok.data, conflict: { cause: "folder_not_empty", path: data.path } } };
+      }
+      serverFolders.delete(data.path);
+      deleteOrder.push(`${action}:${data.path}`);
+      return ok;
+    }
+    return ok;
+  });
+  f.saved.set("docs/ch1/edit.md", "old");
+  f.saved.set("docs/ch1/edit.assets/1.png", "old");
+
+  // Fire parent-first concurrently (worst-case burst order)
+  await Promise.all([
+    f.send("FolderDelete", { path: "docs" }),
+    f.send("FolderDelete", { path: "docs/ch1" }),
+    f.send("FolderDelete", { path: "docs/ch1/edit.assets" }),
+    f.send("FileDelete", { path: "docs/ch1/edit.assets/1.png" }),
+    f.send("NoteDelete", { path: "docs/ch1/edit.md" }),
+  ]);
+
+  assert.equal(serverNotes.size, 0);
+  assert.equal(serverFiles.size, 0);
+  assert.equal(serverFolders.size, 0);
+  assert.equal(f.events.length, 0, "zero conflict events on clean nested folder delete");
+  assert.ok(deleteOrder.indexOf("FileCommitDelete:docs/ch1/edit.assets/1.png") < deleteOrder.indexOf("FolderCommitDelete:docs/ch1/edit.assets"));
+  assert.ok(deleteOrder.indexOf("FolderCommitDelete:docs/ch1/edit.assets") < deleteOrder.indexOf("FolderCommitDelete:docs/ch1"));
+  assert.ok(deleteOrder.indexOf("NoteCommitDelete:docs/ch1/edit.md") < deleteOrder.indexOf("FolderCommitDelete:docs/ch1"));
+  assert.ok(deleteOrder.indexOf("FolderCommitDelete:docs/ch1") < deleteOrder.indexOf("FolderCommitDelete:docs"));
+});
+
+test("transient folder_not_empty retries silently after recent descendant delete while standalone non-empty fails immediately", async () => {
+  let folderAttempts = 0;
+  const f = fixture((action, data, ok) => {
+    if (action === "ResourceHeads") return heads(data, ok);
+    if (action === "FolderCommitDelete" && data.path === "book/a.assets") {
+      folderAttempts++;
+      if (folderAttempts === 1) {
+        return { ...ok, status: false, code: 441, details: "REVISION_CHANGED", data: { ...ok.data, conflict: { cause: "folder_not_empty", path: data.path } } };
+      }
+      return ok;
+    }
+    if (action === "FolderCommitDelete" && data.path === "standalone") {
+      return { ...ok, status: false, code: 441, details: "REVISION_CHANGED", data: { ...ok.data, conflict: { cause: "folder_not_empty", path: data.path } } };
+    }
+    return ok;
+  });
+  f.saved.set("book/a.assets/pic.png", "old");
+  await f.send("FileDelete", { path: "book/a.assets/pic.png" });
+  await f.send("FolderDelete", { path: "book/a.assets" });
+  assert.equal(folderAttempts, 2, "transient folder_not_empty heals silently on retry");
+  assert.equal(f.events.length, 0, "silent retry emits no conflict event");
+  assert.equal(f.dispatched.at(-1)[1].status, true);
+
+  // Standalone folder with no local descendant deletes must fail immediately without retrying
+  await f.send("FolderDelete", { path: "standalone" });
+  assert.equal(f.events.length, 1);
+  assert.equal(f.events[0][0], "FolderCommitConflict");
+  assert.equal(f.dispatched.at(-1)[1].code, 441);
+});
