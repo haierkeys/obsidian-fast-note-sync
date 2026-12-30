@@ -297,7 +297,11 @@ const rejected = (ok, conflict, code = 441) => ({ ...ok, status: false, code, da
 test("move waits for create, retries matching source and deleted target, leaves only the new path", async () => {
   const cloud = new Map();
   const f = moving((action, data, ok) => {
-    if (action === "NoteCommit") cloud.set(data.path, data.content);
+    if (action === "NoteCommit") {
+      cloud.set(data.path, data.content);
+      // Another device re-saved identical bytes before the move reached the server.
+      return { ...ok, data: { ...ok.data, revision: "sha256:" + "b".repeat(64) } };
+    }
     if (action === "ResourceHeads") {
       assert.equal(cloud.get("a.md"), "abc");
       return heads(data, ok, { contentHash: hashContent("abc") });
@@ -372,4 +376,74 @@ test("move before initial upload uses normal upload only for a truly absent sour
       assert.equal(f.calls.length, deleted ? 2 : 1);
     }
   }
+});
+
+test("a move reserves its destination while its source is busy, including after an error", async () => {
+  const { LockManager } = load("lib/sync/lock_manager");
+  const locks = new LockManager();
+  const order = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const edit = locks.withLock("a", () => gate);
+  const move = locks.withLock(["a", "b"], () => { order.push("move"); throw Error("failed"); });
+  const write = locks.withLock("b", () => order.push("write"));
+  const reverse = locks.withLock(["b", "a"], () => order.push("reverse"));
+  await locks.withLock("other", () => order.push("other"));
+  assert.deepEqual(order, ["other"]);
+  release();
+  await Promise.all([edit, assert.rejects(move, /failed/), write, reverse]);
+  assert.deepEqual(order, ["other", "move", "write", "reverse"]);
+});
+
+test("a queued edit, two moves and a final edit chain only their own accepted revisions", async () => {
+  const revisions = ["a", "b", "c", "d"].map(letter => "sha256:" + letter.repeat(64));
+  let index = 0;
+  const f = moving((_action, _data, ok) => ({ ...ok, data: { ...ok.data, revision: revisions[index++] } }));
+  f.plugin.pendingNoteRenames.set("c.md", { oldPath: "b.md", contentHash: "stale", mtime: 42, size: 10 });
+  await Promise.all([
+    f.send("NoteModify", { path: "a.md", clientOpId: "edit", baseHash: "absent", content: "abc", contentHash: hashContent("abc") }),
+    f.move(),
+    f.send("NoteRename", { oldPath: "b.md", path: "c.md" }),
+    f.send("NoteModify", { path: "c.md", clientOpId: "final", content: "abcd", contentHash: hashContent("abcd") }),
+  ]);
+  assert.deepEqual(f.calls.map(([name, data]) => [name, data.path, data.baseHash]), [
+    ["NoteCommit", "a.md", "absent"], ["NoteCommitRename", "b.md", revisions[0]],
+    ["NoteCommitRename", "c.md", revisions[1]], ["NoteCommit", "c.md", revisions[2]],
+  ]);
+  assert.deepEqual(f.plugin.pendingNoteRenames.get("c.md"), { oldPath: "b.md", contentHash: hashContent("abc"), mtime: 0, size: 0 });
+  assert.ok(f.dispatched.every(([, frame]) => frame.status));
+});
+
+test("a statless source permits a retry only when the adapter confirms absence", async () => {
+  for (const state of ["absent", "recreated", "unknown"]) {
+    const f = moving((action, data, ok) => action === "ResourceHeads" ? heads(data, ok) :
+      data.targetBaseHash === "absent" ? rejected(ok, {
+        cause: "target_exists", path: "b.md", deleted: true, revision: "deleted:9",
+      }) : ok);
+    f.saved.set("a.md", "old");
+    const vault = f.plugin.app.vault;
+    const stale = { stat: null };
+    vault.getAbstractFileByPath = path => path === "a.md" ? stale : vault.getFileByPath(path);
+    vault.adapter.exists = async () => {
+      if (state === "unknown") throw Error("disk unavailable");
+      return state === "recreated";
+    };
+    await f.move();
+    assert.equal(f.calls.length, state === "absent" ? 3 : 2);
+    assert.equal(f.dispatched[0][1].status, state === "absent");
+    assert.equal(f.plugin.pendingNoteRenames.get("b.md").contentHash, "old");
+  }
+});
+
+test("an intervening remote edit still conflicts after a locally acknowledged edit", async () => {
+  const f = moving((action, data, ok) => action === "NoteCommit" ? ok :
+    rejected(ok, { cause: "modified", path: "a.md", revision: "sha256:" + "e".repeat(64), content: "remote" }));
+  await Promise.all([
+    f.send("NoteModify", { path: "a.md", clientOpId: "edit", baseHash: "absent", content: "abc", contentHash: hashContent("abc") }),
+    f.move(),
+  ]);
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls[1][1].baseHash, rev);
+  assert.deepEqual(f.events.map(([name]) => name), ["NoteCommitConflict"]);
+  assert.equal(f.dispatched.at(-1)[1].status, false);
 });

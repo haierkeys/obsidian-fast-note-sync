@@ -534,7 +534,7 @@ export const fileRename = async function (
     return;
   }
 
-  await plugin.lockManager.withLock(file.path, async () => {
+  await plugin.lockManager.withLock([oldfile, file.path], async () => {
     plugin.addIgnoredFile(file.path);
     try {
       dump(`File rename`, oldfile, file.path);
@@ -1526,7 +1526,7 @@ export const receiveFileSyncRename = async function (
     return;
   }
 
-  await plugin.lockManager.withLock(normalizedNewPath, async () => {
+  await plugin.lockManager.withLock([normalizedOldPath, normalizedNewPath], async () => {
     const file = plugin.app.vault.getFileByPath(normalizedOldPath);
     if (file instanceof TFile) {
       if (blockAliasedRemoteMutation(plugin, file, data.oldPath, "FileRename")) return;

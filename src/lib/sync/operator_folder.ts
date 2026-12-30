@@ -145,7 +145,7 @@ export const folderRename = async function (folder: TFolder, oldPath: string, pl
         return
     }
 
-    await plugin.lockManager.withLock(folder.path, async () => {
+    await plugin.lockManager.withLock([oldPath, folder.path], async () => {
         plugin.addIgnoredFile(folder.path)
         try {
             const now = Date.now();
@@ -323,7 +323,7 @@ export const receiveFolderSyncRename = async function (data: FolderSyncRenameMes
     const normalizedNewPath = normalizePath(data.path)
 
     try {
-        await plugin.lockManager.withLock(normalizedNewPath, async () => {
+        await plugin.lockManager.withLock([normalizedOldPath, normalizedNewPath], async () => {
             const folder = plugin.app.vault.getAbstractFileByPath(normalizedOldPath)
             if (folder instanceof TFolder) {
                 if (blockAliasedRemoteMutation(plugin, folder, data.oldPath, "FolderRename")) return

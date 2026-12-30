@@ -227,6 +227,21 @@ async function flushMicrotasks(count = 20) {
     assert.equal(timers.size, 0);
   }
 
+  { // A moved source can remain in the index with no stat while its receipts arrive.
+    const f = fixture();
+    await notes.noteModify(f.file, f.plugin);
+    f.edit("latest", 200);
+    await notes.noteModify(f.file, f.plugin);
+    f.file.stat = null;
+    for (const { data } of f.sent) {
+      await notes.receiveNoteModifyAck({ path: "a.md", clientOpId: data.clientOpId }, f.plugin);
+    }
+    assert.equal(f.base.get("a.md"), hash("latest"));
+    assert.equal(f.plugin.pendingNoteModifies.has("a.md"), false);
+    assert.equal(f.released.length, 2);
+    assert.equal(timers.size, 0);
+  }
+
   { // Normal Ack: content unchanged, cache keeps the sent hash with its frozen stat
     const f = fixture("a.md", "v1");
     await notes.noteModify(f.file, f.plugin);

@@ -45,6 +45,8 @@ export function negotiateCommits(data: Body | null | undefined) {
 export class CommitSession {
   private pending = new Map<string, Pending>();
   private queued = new Map<string, Promise<void>>();
+  // A receipt belongs only to the immediately preceding queued job, never a later session.
+  private noteReceipts = new WeakMap<Promise<void>, { path: string; revision: string; hash: string }>();
   private renames = new Set<Intent>();
   private movedInRound = new Set<string>();
   private moveContext?: string | null;
@@ -221,13 +223,23 @@ export class CommitSession {
     return (kind === "Setting" ? this.plugin.configHashManager : this.plugin.fileHashManager).getPathHash(path);
   }
 
+  // Obsidian can briefly return a stale TFile with no stat after a move.
+  private async absentSource(kind: Kind, path: string) {
+    const vault = this.plugin.app.vault;
+    const entry = vault.getAbstractFileByPath(path);
+    if (!entry) return true;
+    if (kind !== "Note" || !("stat" in entry) || entry.stat) return false;
+    return !await vault.adapter.exists(path).catch(() => true) && !entry.stat && vault.getAbstractFileByPath(path) === entry;
+  }
+
   /** Retry only the failed precondition. Never adopt a live destination or unseen source edit. */
   private async retryRename(kind: Kind, data: Intent, body: Body, result: StructuredMessageData, invalid?: () => boolean) {
     const vault = this.plugin.app.vault;
     const source = String(data.oldPath);
     const target = vault.getAbstractFileByPath(data.path);
+    const original = vault.getAbstractFileByPath(source);
     const current = () => this.current(data.context) && !invalid?.() && this.plugin.settings.syncEnabled &&
-      !this.plugin.settings.readonlySyncEnabled && !vault.getAbstractFileByPath(source) &&
+      !this.plugin.settings.readonlySyncEnabled && vault.getAbstractFileByPath(source) === original && (!original || ("stat" in original && !original.stat)) &&
       target && vault.getAbstractFileByPath(data.path) === target;
     for (let attempt = 0; attempt < 2 && current(); attempt++) {
       const conflict = result.data?.conflict as Body | undefined;
@@ -240,18 +252,19 @@ export class CommitSession {
           !conflict.deleted && live.test(conflict.revision) && conflict.revision !== body.baseHash && !conflict.contentOmitted &&
           typeof conflict.content === "string") {
         const file = vault.getFileByPath(data.path);
-        if (!file || file !== target || this.plugin.syncState.conflictedPaths.has(data.path)) break;
+        if (!file?.stat || file !== target || this.plugin.syncState.conflictedPaths.has(data.path)) break;
         const { mtime, size } = file.stat;
         const unchanged = this.plugin.fileHashManager.scanGuard?.(file);
         const local = await vault.read(file).catch(() => undefined);
         if (local !== conflict.content || !current() || unchanged?.() === false ||
-            mtime !== file.stat.mtime || size !== file.stat.size) break;
+            mtime !== file.stat?.mtime || size !== file.stat.size) break;
         // The rename ACK must install the verified source bytes, not a stale cached baseline.
         const pending = this.plugin.pendingNoteRenames.get(data.path);
         if (pending?.oldPath !== source) break;
         Object.assign(pending, { contentHash: hashContent(conflict.content), mtime, size });
         body = { ...body, baseHash: conflict.revision };
       } else break;
+      if (!await this.absentSource(kind, source) || !current()) break;
       body.clientOpId = generateUUID();
       result = await this.request(kind + "CommitRename", body, data.context, undefined, () => !current());
     }
@@ -330,18 +343,34 @@ export class CommitSession {
     const source = action.endsWith("Rename") ? String(data.oldPath) : undefined;
     if (source) this.renames.add(data);
     // A create or earlier move to the source may still be waiting for its receipt.
-    const previous = source ? Promise.all([this.queued.get(source), this.queued.get(key)]) : this.queued.get(key) ?? Promise.resolve();
+    const predecessor = this.queued.get(source ?? key);
+    const previous = source ? Promise.all([predecessor, this.queued.get(key)]) : predecessor ?? Promise.resolve();
     let deleteSet: Set<Promise<void>> | undefined;
     let job!: Promise<void>;
     job = previous.then(async () => {
       const folder = action.startsWith("Folder");
       try {
         let frame: StructuredMessageData;
-        if (source && !folder && !revision(data.baseHash)) {
+        const receipt = predecessor && this.noteReceipts.get(predecessor);
+        const move = action === "NoteRename" ? this.plugin.pendingNoteRenames?.get(key) : undefined;
+        // A queued edit may settle after the move captured its hash. Use only our own
+        // confirmed revision, so another device changing the source still causes a conflict.
+        if (receipt && receipt.path === (source ?? key) && !revision(data.baseHash) && !data.isConflictResolved &&
+            (action === "NoteRename" || action === "NoteModify")) {
+          if (move && move.oldPath === source && move.contentHash !== receipt.hash) {
+            Object.assign(move, { contentHash: receipt.hash, mtime: 0, size: 0 });
+          }
+          frame = await this.commit(action, { ...data, baseHash: receipt.revision }, undefined, after, invalid);
+        } else if (source && !folder && !revision(data.baseHash)) {
           const kind = action === "NoteRename" ? "Note" : "File";
           const head = (await this.heads(kind, [source], data.context)).get(source)!;
           if (!this.current(data.context) || invalid?.()) throw Error("Operation cancelled");
-          if (!head.exists && !head.deleted && uploadMoved && !this.plugin.app.vault.getAbstractFileByPath(source)) {
+          const baseline = this.baseline(kind, source);
+          if (move && move.oldPath === source && matches(head, baseline) && move.contentHash !== baseline) {
+            Object.assign(move, { contentHash: baseline, mtime: 0, size: 0 });
+          }
+          if (!head.exists && !head.deleted && uploadMoved && await this.absentSource(kind, source)) {
+            if (!this.current(data.context) || invalid?.()) throw Error("Operation cancelled");
             // The original create never reached the server. Use the normal guarded upload pipeline.
             await uploadMoved();
             return;
@@ -379,6 +408,10 @@ export class CommitSession {
           }
         } else {
           frame = await this.commit(action, data, undefined, folder ? undefined : after, invalid);
+        }
+        const hash = action === "NoteModify" ? data.contentHash : move?.oldPath === source ? move?.contentHash : undefined;
+        if (typeof hash === "string" && typeof frame.data?.revision === "string") {
+          this.noteReceipts.set(job, { path: key, revision: frame.data.revision, hash });
         }
         if (source) this.rememberMove(source);
         if (folder) after?.();

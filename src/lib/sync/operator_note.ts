@@ -242,8 +242,10 @@ export const noteModify = async function (file: TAbstractFile, plugin: FastSync,
     return
   }
 
-  await plugin.lockManager.withLock(file.path, async () => {
-    plugin.addIgnoredFile(file.path)
+  const uploadPath = file.path
+  await plugin.lockManager.withLock(uploadPath, async () => {
+    if (!file.stat || file.path !== uploadPath) return
+    plugin.addIgnoredFile(uploadPath)
 
     try {
       const baseHash = plugin.fileHashManager.getPathHash(file.path)
@@ -273,6 +275,7 @@ export const noteModify = async function (file: TAbstractFile, plugin: FastSync,
         contentHash = await hashContentAsync(content)
       }
 
+      if (!file.stat || file.path !== uploadPath) return
       // #205: empty + never synced + not conflicted -> hold the upload, probe the server first
       // #205：空白 + 从未同步 + 非冲突 → 不上传，先探测服务端是否已有该笔记
       if (probeEmptyNoteInsteadOfUpload(plugin, file.path, content, baseHash)) return
@@ -302,9 +305,9 @@ export const noteModify = async function (file: TAbstractFile, plugin: FastSync,
         plugin.pendingNoteModifies.set(file.path, contentHash)
         plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
       }
-      if (!await plugin.concurrencyLimiter.waitForSlot(file.path)) return
+      if (!await plugin.concurrencyLimiter.waitForSlot(uploadPath)) return
       const clientOpId = "n-" + Date.now().toString(36) + "-" + (++nextNoteOp).toString(36)
-      recordNoteUploadSnapshot(plugin, file.path, { clientOpId, hash: contentHash, mtime: sentMtime, size: sentSize })
+      recordNoteUploadSnapshot(plugin, uploadPath, { clientOpId, hash: contentHash, mtime: sentMtime, size: sentSize })
       void plugin.websocket.SendMessage("NoteModify", { ...data, clientOpId })
       dump(`Note modify send`, data.path, data.contentHash, data.mtime, data.pathHash)
     } catch (e) {
@@ -317,7 +320,7 @@ export const noteModify = async function (file: TAbstractFile, plugin: FastSync,
       }
       throw e
     } finally {
-      plugin.removeIgnoredFile(file.path)
+      plugin.removeIgnoredFile(uploadPath)
     }
   }, { maxRetries: 5, retryInterval: 50 });
 }
@@ -452,12 +455,12 @@ export const noteRename = async function (file: TAbstractFile, oldfile: string, 
     return
   }
 
-  // Rename involves two paths; lock the new path while the caller or atomicity guards the old path
-  // 重命名涉及两个路径，我们锁定新路径，旧路径由调用方或原子性保证
-  await plugin.lockManager.withLock(file.path, async () => {
+  const target = file.path
+  await plugin.lockManager.withLock([oldfile, target], async () => {
+    if (!file.stat) return
     clearEmptyNoteConfirmedAbsent(plugin, oldfile)
-    clearEmptyNoteConfirmedAbsent(plugin, file.path)
-    plugin.addIgnoredFile(file.path)
+    clearEmptyNoteConfirmedAbsent(plugin, target)
+    plugin.addIgnoredFile(target)
     try {
       const { mtime, size } = file.stat
       let contentHash = plugin.fileHashManager.getPathHash(oldfile)
@@ -473,29 +476,29 @@ export const noteRename = async function (file: TAbstractFile, oldfile: string, 
 
       const data = {
         vault: plugin.settings.vault,
-        path: file.path,
-        pathHash: hashContent(file.path),
+        path: target,
+        pathHash: hashContent(target),
         oldPath: oldfile,
         oldPathHash: hashContent(oldfile),
       }
 
       // Store rename info in Map (keyed by newPath), update hashManager only after server NoteRenameAck matches by path
       // 将重命名信息存入 Map（key 为 newPath），等待服务端 NoteRenameAck 按 path 精确匹配后再更新 hashManager
-      plugin.pendingNoteRenames.set(file.path, { oldPath: oldfile, newPath: file.path, contentHash, mtime: isCurrent ? mtime : 0, size: isCurrent ? size : 0 })
-      if (!await plugin.concurrencyLimiter.waitForSlot(file.path, true)) return
+      plugin.pendingNoteRenames.set(target, { oldPath: oldfile, newPath: target, contentHash, mtime: isCurrent ? mtime : 0, size: isCurrent ? size : 0 })
+      if (!await plugin.concurrencyLimiter.waitForSlot(target, true)) return
       void plugin.websocket.SendMessage("NoteRename", data)
       dump(`Note rename send`, data.path, data.pathHash)
     } catch (e) {
       if (isUnreadableNonEmptyFileError(e)) {
         const message = e instanceof Error ? e.message : String(e)
-        dumpError(`[FastSync] Skip noteRename for unreadable non-empty file: ${file.path}`, e)
-        SyncLogManager.getInstance().addLog('send', 'NoteRename', message, 'error', file.path)
-        if (typeof notifySyncFailureOnce === "function") notifySyncFailureOnce(plugin, file.path, message)
+        dumpError(`[FastSync] Skip noteRename for unreadable non-empty file: ${target}`, e)
+        SyncLogManager.getInstance().addLog('send', 'NoteRename', message, 'error', target)
+        if (typeof notifySyncFailureOnce === "function") notifySyncFailureOnce(plugin, target, message)
         return
       }
       throw e
     } finally {
-      plugin.removeIgnoredFile(file.path)
+      plugin.removeIgnoredFile(target)
     }
   }, { maxRetries: 5, retryInterval: 50 });
 }
@@ -524,7 +527,7 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
     await plugin.lockManager.withLock(normalizedPath, async () => {
       const file = plugin.app.vault.getFileByPath(normalizedPath)
       // A replay already in flight may still carry the old path after the local move.
-      if (!file && (plugin.eventManager?.hasPendingRename?.(normalizedPath) || plugin.websocket?.hasPendingRename?.(normalizedPath))) return
+      if (!file?.stat && (plugin.eventManager?.hasPendingRename?.(normalizedPath) || plugin.websocket?.hasPendingRename?.(normalizedPath))) return
       plugin.addIgnoredFile(normalizedPath)
       try {
         if (file) {
@@ -1030,7 +1033,7 @@ export const receiveNoteSyncRename = async function (data: { path: string, oldPa
   try {
     // Lock the new path so it is not claimed concurrently; the old path is being moved out
     // 对于重命名，我们需要确保新路径不被占用。旧路径通常正在被移动，所以锁定新路径。
-    await plugin.lockManager.withLock(normalizedNewPath, async () => {
+    await plugin.lockManager.withLock([normalizedOldPath, normalizedNewPath], async () => {
       const file = plugin.app.vault.getFileByPath(normalizedOldPath)
       if (file instanceof TFile) {
         if (blockAliasedRemoteMutation(plugin, file, data.oldPath, "NoteRename")) return
@@ -1177,7 +1180,7 @@ export const receiveNoteModifyAck = async function (data: { clientOpId?: string;
   let currentMtime = 0
   let currentSize = 0
   let readFailed = false
-  if (file) {
+  if (file?.stat) {
     // 先抓 stat 快照再读内容：读期间文件再变也不能把新 stat 配旧哈希
     // Snapshot stat before reading so a write during the await cannot pair a new stat with old content
     currentMtime = file.stat.mtime
@@ -1204,11 +1207,11 @@ export const receiveNoteModifyAck = async function (data: { clientOpId?: string;
   // Re-read pending after the await: a newer upload on this path may have replaced it
   const currentPending = plugin.pendingNoteModifies.get(path)
 
-  if (!file) {
+  if (!file?.stat) {
     // 文件已删：按删除流程只推进基准并清队列/timer；pending 仅当仍是本次确认的哈希才删除
     // File gone: per delete flow advance baseline only and clear queue/timer; drop pending only if it still holds the acknowledged hash
     advanceNoteBaselineOnly(plugin, path, ackedHash)
-    clearNoteUploadPathGuard(plugin, path)
+    if (!hasLaterInFlight) clearNoteUploadPathGuard(plugin, path)
     if (currentPending === ackedHash) {
       plugin.pendingNoteModifies.delete(path)
       plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
@@ -1265,7 +1268,7 @@ export const receiveNoteRenameAck = function (data: { lastTime?: number; path?: 
     // The server moved its old bytes. An edit coalesced with the move still needs its own write.
     if (plugin.websocket?.useNoteCommit?.()) {
       const file = plugin.app.vault.getFileByPath(pending.newPath)
-      if (file && !plugin.syncState.conflictedPaths.has(file.path)) {
+      if (file?.stat && !plugin.syncState.conflictedPaths.has(file.path)) {
         const epoch = noteUploadGuard(plugin).epoch
         const path = pending.newPath
         const baseline = pending.contentHash
