@@ -145,7 +145,12 @@ export function checkSyncCompletion(
     if (plugin.settings.isShowNotice) {
       showSyncNotice(completionText);
     }
-    plugin.updateStatusBar(completionText);
+    plugin.updateStatusBar(
+      completionText,
+      undefined,
+      undefined,
+      totalFailed > 0 ? { failed: totalFailed } : undefined
+    );
 
     if (plugin.syncState.newConflictedPathsThisRound.size > 0) {
       plugin.syncState.newConflictedPathsThisRound.clear();
@@ -180,7 +185,6 @@ export function checkSyncCompletion(
 
     void plugin.shareIndicatorManager?.syncWithServer();
 
-    window.setTimeout(() => plugin.updateStatusBar(""), 10000);
   } else {
     let statusText = $("ui.status.syncing");
     if (bufferedAmount > 0) {
@@ -260,7 +264,6 @@ export function cancelSync(plugin: FastSync): void {
 
   plugin.progressTracker.forceComplete();
   plugin.updateStatusBar($("ui.status.cancelled") || "Sync Cancelled");
-  window.setTimeout(() => plugin.updateStatusBar(""), 10000);
 
   const syncType = plugin.syncState.currentSyncType;
   const summaryMessage = JSON.stringify({

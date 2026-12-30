@@ -1,4 +1,4 @@
-import { Menu, MenuItem, setIcon, Platform, WorkspaceLeaf, normalizePath, Notice, type ItemView } from 'obsidian';
+import { Menu, MenuItem, setIcon, addIcon, requireApiVersion, Platform, WorkspaceLeaf, normalizePath, Notice, type ItemView } from 'obsidian';
 
 import { startupSync, startupFullSync, resetSettingSyncTime, rebuildAllHashes, clearAllHashes, cancelSync } from '../sync/operator';
 import { isExternalDocumentPath, readConflictSide, readVaultNoteText, showSyncNotice } from '../utils/helpers';
@@ -7,7 +7,7 @@ import { NoteHistoryModal } from '../../views/note-history/history-modal';
 import { RecycleBinModal } from '../../views/recycle-bin-modal';
 import { readConflictBackups } from '../sync/conflict_manager';
 import { SyncLogManager } from '../sync/sync_log_manager';
-import { StatusBarManager } from './status_bar_manager';
+import { StatusBarManager, type StatusIssueCounts } from './status_bar_manager';
 import { ShareModal } from '../../views/share-modal';
 import { AboutModal } from '../../views/about-modal';
 import { $ } from "../../i18n/lang";
@@ -16,6 +16,47 @@ import FastSync from "../../main";
 
 const isExternalPath = (path: string) =>
   typeof isExternalDocumentPath === "function" && isExternalDocumentPath(path);
+
+const SYNC_RING_RADIUS = 35.5;
+const SYNC_RING_STROKE = 13;
+const SYNC_RING_DOT_RADIUS = 10.5;
+const SYNC_RING_CIRCUMFERENCE = Number((2 * Math.PI * SYNC_RING_RADIUS).toFixed(2));
+const SYNC_RING_STEP = 5;
+const registeredSyncRingSteps = new Set<number>();
+
+function quantizeSyncRingStep(pct: number): number {
+  const clamped = Math.max(0, Math.min(100, Number.isFinite(pct) ? pct : 0));
+  if (clamped === 0) return 0;
+  if (clamped < SYNC_RING_STEP) return SYNC_RING_STEP;
+  return Math.min(100, Math.round(clamped / SYNC_RING_STEP) * SYNC_RING_STEP);
+}
+
+function buildSyncRingSvg(step: number): string {
+  const track = `<circle cx="50" cy="50" r="${SYNC_RING_RADIUS}" fill="none" stroke="currentColor" stroke-width="${SYNC_RING_STROKE}" opacity="0.3"/>`;
+  let arc = "";
+  if (step >= 100) {
+    arc = `<circle cx="50" cy="50" r="${SYNC_RING_RADIUS}" fill="none" stroke="currentColor" stroke-width="${SYNC_RING_STROKE}"/>`;
+  } else if (step > 0) {
+    const filled = ((step / 100) * SYNC_RING_CIRCUMFERENCE).toFixed(2);
+    arc = `<circle cx="50" cy="50" r="${SYNC_RING_RADIUS}" fill="none" stroke="currentColor" stroke-width="${SYNC_RING_STROKE}" stroke-dasharray="${filled} ${SYNC_RING_CIRCUMFERENCE}" transform="rotate(-90 50 50)"/>`;
+  }
+  const dot = `<circle cx="50" cy="50" r="${SYNC_RING_DOT_RADIUS}" fill="currentColor" opacity="0.85"/>`;
+  return track + arc + dot;
+}
+
+function ensureSyncRingIcon(pct: number): string {
+  const step = quantizeSyncRingStep(pct);
+  const iconId = `fns-sync-ring-${step}`;
+  if (!registeredSyncRingSteps.has(step) && typeof addIcon === "function") {
+    addIcon(iconId, buildSyncRingSvg(step));
+    registeredSyncRingSteps.add(step);
+  }
+  return iconId;
+}
+
+function usesNativeChromeHeader(): boolean {
+  return typeof requireApiVersion === "function" && requireApiVersion("1.16.0") && typeof addIcon === "function";
+}
 
 
 
@@ -259,7 +300,7 @@ export class MenuManager {
    */
   updateRibbonIcon(status: boolean) {
     this.ribbonIconStatus = status;
-    if (!this.ribbonIcon) return;
+    this.statusBarManager?.setConnected(status);
 
     // Mobile uses "wifi" fixedly, desktop switches based on status
     // 手机端固定使用 wifi 图标，桌面端根据状态切换
@@ -270,6 +311,8 @@ export class MenuManager {
     if (Platform.isMobile) {
       this.updateMobileStatusDot(status);
     }
+
+    if (!this.ribbonIcon) return;
 
     // Performance optimization: avoid frequent re-renders (e.g. flickering on layout-change)
     // Skip repainting if the expected SVG icon and badge are still attached
@@ -373,11 +416,64 @@ export class MenuManager {
         pos === 'bottom-right' ? 'pos-br' : 'pos-bl';
     this.mobileStatusDot.addClass(posClass);
 
-    if (status) {
-      this.mobileStatusDot.addClass("is-connected");
+    if (pos === "top-left" || pos === "top-right") {
+      this.mobileStatusDot.addClass("fns-mobile-sync-icon");
+      this.mobileStatusDot.setAttribute("role", "img");
+      this.renderMobileStatus();
     } else {
-      this.mobileStatusDot.removeClass("is-connected");
+      this.mobileStatusDot.empty();
+      this.mobileStatusDot.removeAttribute("role");
+      this.mobileStatusDot.removeAttribute("aria-label");
+      this.mobileStatusDot.removeAttribute("data-sync-icon");
+      this.mobileStatusDot.toggleClass("is-connected", status);
     }
+  }
+
+  private mobileVisual = {icon: "wifi-off", label: $("setting.remote.disconnected"), pct: 0};
+
+  paintMobileStatus(icon: string, label: string, pct: number): void {
+    if (!Platform.isMobile) return;
+    this.mobileVisual = {icon, label, pct};
+    this.renderMobileStatus();
+  }
+
+  private renderMobileStatus(): void {
+    const {icon, label, pct} = this.mobileVisual;
+    const el = this.mobileStatusDot;
+    if (el?.hasClass("fns-mobile-sync-icon")) {
+      if (el.dataset.syncIcon !== icon) {
+        el.dataset.syncIcon = icon;
+        el.empty();
+        if (icon !== "ring") setIcon(el, icon);
+      }
+      if (icon === "ring") el.setCssProps({"--fns-progress": pct + "%"});
+      el.setAttribute("aria-label", label);
+    }
+    if (this.plugin.settings?.mobileStatusDotPosition === "menu-bar" && typeof activeDocument !== "undefined") {
+      activeDocument.querySelectorAll<HTMLElement>(".fns-status-action").forEach(btn => this.paintHeaderStatusAction(btn));
+    }
+  }
+
+  private paintHeaderStatusAction(btn: HTMLElement): void {
+    const {icon, label, pct} = this.mobileVisual;
+    const useNativeSvgRing = icon === "ring" && usesNativeChromeHeader();
+    const targetIcon = useNativeSvgRing ? ensureSyncRingIcon(pct) : icon;
+    if (btn.dataset.syncIcon !== targetIcon) {
+      btn.dataset.syncIcon = targetIcon;
+      btn.empty();
+      if (icon === "ring" && !useNativeSvgRing) {
+        const ring = btn.createSpan("fns-header-progress-ring");
+        ring.setCssProps({"--fns-progress": pct + "%"});
+      } else {
+        setIcon(btn, targetIcon);
+      }
+      const badge = btn.createDiv("fns-ribbon-badge");
+      const showBadge = !!(this.plugin.settings?.showUpgradeBadge && this.plugin.versionManager?.hasNewVersion?.());
+      badge.toggleClass("fns-hidden", !showBadge);
+    } else if (icon === "ring" && !useNativeSvgRing) {
+      btn.querySelector<HTMLElement>(".fns-header-progress-ring")?.setCssProps({"--fns-progress": pct + "%"});
+    }
+    btn.setAttribute("aria-label", $("ui.menu.ribbon_title") + " · " + label);
   }
 
   /**
@@ -502,6 +598,9 @@ export class MenuManager {
     activeDocument.querySelectorAll('.fns-status-action .fns-ribbon-badge').forEach((el) => {
       (el as HTMLElement).toggleClass("fns-hidden", ribbonShow === "none");
     });
+    // Notify SyncLogView and other subscribers to refresh their upgrade badge reactively
+    // 通知同步日志视图等订阅者实时刷新升级红点
+    (this.plugin.app?.workspace as unknown as { trigger?: (name: string) => void } | undefined)?.trigger?.("fns:upgrade-badge-change");
   }
 
   /**
@@ -510,10 +609,11 @@ export class MenuManager {
    * @param text Status text to display / 要显示的状态文本
    * @param current Current completed item count / 当前已完成数量
    * @param total Total item count / 总数量
+   * @param counts Optional compact failure/warning counts / 可选的失败/告警数量
    */
-  updateStatusBar(text: string, current?: number, total?: number) {
+  updateStatusBar(text: string, current?: number, total?: number, counts?: StatusIssueCounts) {
     if (this.statusBarManager) {
-      this.statusBarManager.update(text, current, total);
+      this.statusBarManager.update(text, current, total, counts);
     }
   }
 
