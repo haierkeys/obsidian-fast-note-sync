@@ -14,6 +14,7 @@ import {
 import {
   hashContent,
   hashArrayBuffer,
+  StreamingFileHash,
   dump,
   dumpError,
   sleep,
@@ -1753,6 +1754,7 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
     }
 
     let commitAborted = false;
+    let streamedHash: StreamingFileHash | undefined;
     await plugin.lockManager.withLock(normalizedPath, async () => {
       runtime.downloadGuard.assertCommittable(plugin, session);
       plugin.addIgnoredFile(normalizedPath);
@@ -1786,8 +1788,13 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
             await plugin.app.vault.createBinary(normalizedPath, completeFile.buffer as ArrayBuffer, timeOptions);
           }
         } else {
+          // Hash the incoming plaintext, not a subsequent read of a possibly
+          // edited local file.
+          // 对收到的明文分片直接计算哈希，避免写盘后重读被编辑过的本地文件。
+          streamedHash = session.contentHash ? undefined : new StreamingFileHash(session.size);
           const first = await readDownloadChunk(plugin, session, 0);
           if (!first) throw new Error(`Missing downloaded chunk 0`);
+          streamedHash?.update(new Uint8Array(first));
           let file = plugin.app.vault.getFileByPath(normalizedPath);
           if (file) {
             await plugin.app.vault.modifyBinary(file, first);
@@ -1830,6 +1837,7 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
               commitAborted = true;
               return;
             }
+            streamedHash?.update(new Uint8Array(chunk));
             await vault.appendBinary!(file, chunk, i === session.totalChunks - 1 ? timeOptions : undefined);
             if (file.path !== normalizedPath) {
               await interrupted(chunk);
@@ -1840,6 +1848,10 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
           const written = await plugin.app.vault.adapter.stat(normalizedPath);
           if (!written || written.size !== session.size) {
             throw new Error(`Written file size mismatch: got ${written?.size}, expected ${session.size}`);
+          }
+          if (file.path !== normalizedPath || plugin.app.vault.getFileByPath(normalizedPath) !== file) {
+            commitAborted = true;
+            return;
           }
         }
       } finally {
@@ -1852,7 +1864,9 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
 
       let contentHash = session.contentHash;
       if (!contentHash) {
-        contentHash = completeFile ? await hashArrayBuffer(completeFile.buffer as ArrayBuffer) : await hashFileAsync(plugin.app, normalizedPath);
+        contentHash = completeFile
+          ? await hashArrayBuffer(completeFile.buffer as ArrayBuffer)
+          : streamedHash ? streamedHash.digest() : await hashFileAsync(plugin.app, normalizedPath);
         dump(`Download complete: server missing hash, local calculated: ${session.path}`, contentHash);
       } else {
         dump(`Download complete: using server provided hash: ${session.path}`, contentHash);
@@ -1949,7 +1963,7 @@ export const receiveFileRenameAck = function (data: { lastTime?: number; path?: 
  * @param plugin Plugin instance / 插件实例
  */
 export const receiveFileUploadAck = async function (
-  data: { lastTime?: number; path?: string; pathHash?: string },
+  data: { lastTime?: number; path?: string; pathHash?: string; revision?: string },
   plugin: FastSync,
 ) {
   // Server confirmed the upload: finish synchronous bookkeeping first (release slot, settle
@@ -1983,7 +1997,7 @@ export const receiveFileUploadAck = async function (
   plugin.recordSyncCompleted("file", pushPageIndex);
 
   if (!path || confirmedHash === undefined) return;
-  plugin.syncOutbox?.ackEdit(normalizePath(path), confirmedHash);
+  plugin.syncOutbox?.ackEdit(normalizePath(path), confirmedHash, undefined, data.revision);
   // The server only confirmed the bytes actually sent; a local edit in flight must not pair the old hash with the new stat.
   // 服务端确认的内容只是实际发送的字节；上传期间若本地又改了，不能把旧哈希配到新 stat 上。
   let file: TFile | null;

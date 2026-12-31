@@ -13,7 +13,7 @@ import {
 import { TFile, TAbstractFile, normalizePath } from "obsidian";
 
 import { ReceiveMessage, ReceiveMtimeMessage, ReceivePathMessage, SyncEndData } from "../utils/types";
-import { readVaultNoteText, UnreadableNonEmptyFileError, hashContent, hashContentAsync, dump, dumpError, isPathExcluded, getSafeCtime, checkAndNotifyCaseConflict, notifySyncFailureOnce } from "../utils/helpers";
+import { readVaultNoteText, UnreadableNonEmptyFileError, hashContent, hashContentAsync, dump, dumpError, isPathExcluded, getSafeCtime, checkAndNotifyCaseConflict, notifySyncFailureOnce, showSyncNotice } from "../utils/helpers";
 import { SyncLogManager } from "./sync_log_manager";
 import type FastSync from "../../main";
 
@@ -235,12 +235,18 @@ function scheduleNoteReupload(plugin: FastSync, path: string, currentHash: strin
  * @param plugin Plugin instance / 插件实例
  * @param eventEnter Whether triggered from a vault event listener / 是否由 Vault 事件监听器触发
  */
-export const noteModify = async function (file: TAbstractFile, plugin: FastSync, eventEnter: boolean = false) {
+export const noteModify = async function (
+  file: TAbstractFile,
+  plugin: FastSync,
+  eventEnter: boolean = false,
+  options?: { baseHash?: string; current?: () => boolean },
+) {
   if (plugin.settings.syncEnabled == false || plugin.settings.readonlySyncEnabled) return
   if (!(file instanceof TFile)) return
   if (!file.path.endsWith(".md")) return
   if (eventEnter && plugin.isIgnoredFile(file.path)) return
   if (isPathExcluded(file.path, plugin)) return
+  if (options?.current && !options.current()) return
   // Uploads of an unresolved conflict are paused, or this device's stale copy overwrites newer content
   // from other devices (#276); the conflict resolve modal pushes the merged result itself
   // 冲突未解决的路径暂停上传，否则本端旧稿会覆盖其他端的新内容（#276）；解决冲突时由冲突合并窗口自行推送
@@ -254,10 +260,11 @@ export const noteModify = async function (file: TAbstractFile, plugin: FastSync,
   const uploadPath = file.path
   await plugin.lockManager.withLock(uploadPath, async () => {
     if (!file.stat || file.path !== uploadPath) return
+    if (options?.current && !options.current()) return
     plugin.addIgnoredFile(uploadPath)
 
     try {
-      const baseHash = plugin.fileHashManager.getPathHash(file.path)
+      const baseHash = options?.baseHash ?? plugin.fileHashManager.getPathHash(file.path)
       const lastSyncMtime = plugin.lastSyncMtime.get(file.path)
 
       // Optimization: try reading a valid hash from cache first
@@ -285,6 +292,7 @@ export const noteModify = async function (file: TAbstractFile, plugin: FastSync,
       }
 
       if (!file.stat || file.path !== uploadPath) return
+      if (options?.current && !options.current()) return
       // #205: empty + never synced + not conflicted -> hold the upload, probe the server first
       // #205：空白 + 从未同步 + 非冲突 → 不上传，先探测服务端是否已有该笔记
       if (probeEmptyNoteInsteadOfUpload(plugin, file.path, content, baseHash)) return
@@ -315,6 +323,7 @@ export const noteModify = async function (file: TAbstractFile, plugin: FastSync,
         plugin.localStorageManager.savePending('pendingNoteModifies', plugin.pendingNoteModifies)
       }
       if (!await plugin.concurrencyLimiter.waitForSlot(uploadPath)) return
+      if (options?.current && !options.current()) return
       if (plugin.websocket?.useNoteCommit?.()) plugin.syncOutbox?.edit(normalizePath(uploadPath), contentHash)
       const clientOpId = "n-" + Date.now().toString(36) + "-" + (++nextNoteOp).toString(36)
       recordNoteUploadSnapshot(plugin, uploadPath, { clientOpId, hash: contentHash, mtime: sentMtime, size: sentSize })
@@ -902,6 +911,42 @@ export const receiveNoteSyncMtime = async function (data: ReceiveMtimeMessage, p
 }
 
 /**
+ * The rename destination exists locally but its source was moved or removed by another device.
+ * Persist a resolvable conflict snapshot at the destination and keep the local note instead of
+ * submitting a rename against a tombstone (which would silently recreate the source).
+ * 改名的目标文件仍在本地，但源路径已被其他设备移动或删除。在目标路径记录可解决的冲突快照并保留本地笔记，
+ * 而不是拿墓碑当作改名基准提交（否则会静默重建源路径）。
+ * @param plugin Plugin instance / 插件实例
+ * @param path Rename destination path / 改名目标路径
+ * @param revision Observed remote revision / 观察到的远端版本号
+ * @param current Re-check local state before and after async work / 异步操作前后复核本地状态
+ */
+export async function recordMissingRenameSource(
+  plugin: FastSync,
+  path: string,
+  revision: string,
+  current: () => boolean,
+) {
+  if (!current()) return;
+  await safeWriteConflictBackups(
+    plugin,
+    path,
+    { remoteContent: "", baseContent: "" },
+    `[FastSync] Failed to write rename conflict backup: ${path}`,
+  );
+  if (!current()) return;
+  markConflictPath(plugin, path);
+  SyncLogManager.getInstance().addLog(
+    "receive",
+    "NoteRenameConflict",
+    `原路径已在其他设备上移动或删除，已保留本地笔记：${path}（远端版本：${revision || "absent"}）`,
+    "cancelled",
+    path,
+  );
+  showSyncNotice(`原路径已在其他设备上移动或删除，已保留本地笔记并等待处理冲突：${path}`, 8000);
+}
+
+/**
  * Handle inbound note delete notifications from the server.
  * 接收服务端笔记删除通知。
  * @param data Note delete payload from server / 服务端笔记删除消息载荷
@@ -932,6 +977,7 @@ export const receiveNoteSyncDelete = async function (data: ReceiveMessage, plugi
       const file = plugin.app.vault.getFileByPath(normalizedPath)
       if (file instanceof TFile) {
         if (blockAliasedRemoteMutation(plugin, file, data.path, "NoteDelete")) return
+        if (plugin.syncOutbox?.deferRecreatedDelete?.(normalizedPath, data.lastTime)) return
         if (!plugin.settings.readonlySyncEnabled) {
           // #205: an in-flight probe means this local empty file was never synced; the server's
           // NoteSyncDelete is the probe verdict, not a delete of a synced note. Keep the local
@@ -1153,7 +1199,7 @@ export const receiveNoteSyncRename = async function (data: { path: string, oldPa
  * @param data NoteModifyAck payload / NoteModifyAck 消息载荷
  * @param plugin Plugin instance / 插件实例
  */
-export const receiveNoteModifyAck = async function (data: { clientOpId?: string; lastTime?: number; path?: string }, plugin: FastSync) {
+export const receiveNoteModifyAck = async function (data: { clientOpId?: string; lastTime?: number; path?: string; revision?: string }, plugin: FastSync) {
   // Server confirmed the write: never pair the sent hash with the Ack-time disk stat directly (#325 / #304)
   // 服务端确认笔记写入成功：不再把发送时哈希直接配到 Ack 时刻的磁盘 stat 上（#325 / #304）
   const path = data.path
@@ -1190,7 +1236,7 @@ export const receiveNoteModifyAck = async function (data: { clientOpId?: string;
     return
   }
   if (!path) return
-  plugin.syncOutbox?.ackEdit(normalizePath(path), ackedHash)
+  plugin.syncOutbox?.ackEdit(normalizePath(path), ackedHash, undefined, data.revision)
   if (snapshot) noteUploadGuard(plugin).verifying.set(key, snapshot)
 
   const file = plugin.app.vault.getFileByPath(normalizePath(path))
@@ -1266,7 +1312,7 @@ export const receiveNoteModifyAck = async function (data: { clientOpId?: string;
  * @param data NoteRenameAck payload / NoteRenameAck 消息载荷
  * @param plugin Plugin instance / 插件实例
  */
-export const receiveNoteRenameAck = function (data: { lastTime?: number; path?: string }, plugin: FastSync) {
+export const receiveNoteRenameAck = function (data: { lastTime?: number; path?: string; revision?: string }, plugin: FastSync) {
   let pending: { oldPath: string; newPath: string; contentHash: string; mtime: number; size: number } | undefined
   if (data.path) {
     pending = plugin.pendingNoteRenames.get(data.path)
@@ -1281,7 +1327,13 @@ export const receiveNoteRenameAck = function (data: { lastTime?: number; path?: 
     }
   }
   if (pending) {
-    plugin.syncOutbox?.ackMove(normalizePath(pending.oldPath), normalizePath(pending.newPath), pending.contentHash || undefined)
+    // The server retires the source and creates the target at the same timestamp.
+    // A deliberate recreation must use this tombstone, never an unseen deletion.
+    // 服务端在同一时间戳退役源路径并创建目标路径；有意重建必须使用这条墓碑版本号。
+    const retired = typeof data.lastTime === "number" && Number.isSafeInteger(data.lastTime) && data.lastTime > 0
+      ? `deleted:${data.lastTime}` : undefined
+    plugin.syncOutbox?.ackMove(normalizePath(pending.oldPath), normalizePath(pending.newPath), pending.contentHash || undefined,
+      data.revision, retired)
     plugin.fileHashManager.removeFileHash(pending.oldPath)
     plugin.fileHashManager.setFileHash(pending.newPath, pending.contentHash, pending.mtime, pending.size)
     // The server moved its old bytes. An edit coalesced with the move still needs its own write.

@@ -30,7 +30,7 @@ const loader = createTsLoader({
     return undefined;
   },
 });
-const { hashArrayBuffer, hashFileAsync } = loader.load("src/lib/utils/hash_utils.ts");
+const { hashArrayBuffer, hashFileAsync, StreamingFileHash } = loader.load("src/lib/utils/hash_utils.ts");
 
 const makeFile = (size) => {
   const bytes = new Uint8Array(size);
@@ -71,9 +71,22 @@ const appFor = (bytes) => ({
 });
 
 (async () => {
-  for (const size of [10 * MiB + 1, 12 * MiB, 19 * MiB + 262_833]) {
+  const feedStreamed = (bytes, steps) => {
+    const stream = new StreamingFileHash(bytes.length);
+    let at = 0, i = 0;
+    while (at < bytes.length) {
+      const len = Math.min(bytes.length - at, steps[i++ % steps.length]);
+      stream.update(bytes.subarray(at, at + len));
+      at += len;
+    }
+    return stream.digest();
+  };
+  for (const size of [1024, 5 * MiB + 123, 10 * MiB + 1, 12 * MiB, 19 * MiB + 262_833]) {
     const bytes = makeFile(size);
     const expected = await hashArrayBuffer(bytes.buffer);
+    assert.equal(feedStreamed(bytes, [700_001, 1_234_567, 555_555]), expected, `streaming hash, ${size} bytes`);
+    assert.equal(feedStreamed(bytes, [bytes.length]), expected, `streaming hash single chunk, ${size} bytes`);
+    if (size < 10 * MiB) continue;
     for (const [name, server] of Object.entries(platforms)) {
       requests = [];
       respond = server(bytes);

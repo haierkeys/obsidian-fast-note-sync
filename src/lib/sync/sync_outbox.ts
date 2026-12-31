@@ -13,7 +13,7 @@ import {
   vaultDelete,
   showSyncNotice,
 } from "../utils/helpers";
-import { noteDeleteByPath, noteModify, noteRename, hasNoteUploadInFlight } from "./operator_note";
+import { noteDeleteByPath, noteModify, noteRename, recordMissingRenameSource, hasNoteUploadInFlight } from "./operator_note";
 import {
   fileModify,
   fileDeleteByPath,
@@ -44,6 +44,7 @@ interface Intent {
   changed?: boolean;
   recreated?: boolean;
   blocked?: boolean;
+  revision?: string;
   deletedRevision?: string;
   manifest?: string;
 }
@@ -53,11 +54,19 @@ function validPath(path: unknown): path is string {
     !path.split("/").some(part => !part || part === ".." || part === ".") && !/[\\:\0]/.test(path);
 }
 
-/** Server tombstone revision token: "deleted:<lastTime>". */
-// 服务端墓碑版本号：deleted:<lastTime>。
+/** Server revision tokens: live "sha256:<hex>" and tombstone "deleted:<lastTime>". */
+// 服务端版本号：存活 "sha256:<hex>" 与墓碑 "deleted:<lastTime>"。
+const LIVE_REVISION = /^sha256:[0-9a-f]{64}$/;
 const TOMBSTONE_REVISION = /^deleted:[1-9]\d*$/;
+function isLiveRevision(value: unknown): value is string {
+  return typeof value === "string" && LIVE_REVISION.test(value);
+}
 function isTombstoneRevision(value: unknown): value is string {
   return typeof value === "string" && TOMBSTONE_REVISION.test(value);
+}
+function tombstoneRevision(lastTime: unknown): string | undefined {
+  return typeof lastTime === "number" && Number.isSafeInteger(lastTime) && lastTime > 0
+    ? `deleted:${lastTime}` : undefined;
 }
 
 /** Attachment manifest "<byteSize>:<sha256 hex>" bound to a conflict choice. */
@@ -285,7 +294,7 @@ export class SyncOutbox {
           if (typeof row === "string") { this.jobs.delete(row); continue; }
           if (!row || !validPath(row.from) || !validPath(row.to) || (row.via !== undefined && !validPath(row.via)) ||
               [row.remove, row.changed, row.recreated].some(x => x !== undefined && typeof x !== "boolean") ||
-              [row.base, row.sent, row.deletedRevision, row.manifest].some(x => x !== undefined && typeof x !== "string")) continue;
+              [row.base, row.sent, row.revision, row.deletedRevision, row.manifest].some(x => x !== undefined && typeof x !== "string")) continue;
           row.kind ??= "note";
           if (!["note", "file", "folder"].includes(row.kind) ||
               (row.retireTo !== undefined && (row.kind !== "folder" || !row.remove || !validPath(row.retireTo) || row.retireTo === row.from)) ||
@@ -437,7 +446,14 @@ export class SyncOutbox {
   move(from: string, to: string, kind: Kind = fileKind(to)) {
     if (!this.writable(kind) || !this.allowed(from, kind) || !this.allowed(to, kind) || from === to) return;
     this.load();
-    const job = this.target(from) ?? this.jobs.get(from) ?? this.create(from, kind);
+    const pending = this.target(from) ?? this.jobs.get(from);
+    // A parent move already retargeted the child. Obsidian subsequently
+    // reports the same move from its intermediate (never uploaded) name.
+    // 父目录移动已重定向子项后，Obsidian 会以从未上传过的中间路径再次上报同一移动。
+    const owner = !pending && this.target(to);
+    if (owner && owner.kind === kind && owner.from !== to && !owner.remove &&
+        (kind === "folder" ? this.p.folderSnapshotManager.getMtime(from) == null : !this.p.fileHashManager.getPathHash(from))) return;
+    const job = pending ?? this.create(from, kind);
     if (job.kind !== kind) return;
     if (job.to !== from && job.to !== to) return;
     if (kind === "file") {
@@ -467,7 +483,7 @@ export class SyncOutbox {
     const job = this.target(path) ?? this.jobs.get(path) ?? this.create(path, kind);
     if (job.kind !== kind) return;
     if (job.to !== path) return;
-    if (kind !== "folder" && job.from === path && !job.via && !job.base && !job.sent) {
+    if (kind !== "folder" && job.from === path && !job.via && !job.base && !job.sent && !job.revision) {
       // A never-sent draft cannot authorize deleting an unseen remote note.
       this.jobs.delete(path);
       this.save(job.from);
@@ -509,7 +525,22 @@ export class SyncOutbox {
     return this.protected(path);
   }
 
-  ackEdit(path: string, hash: string, confirmedManifest?: string) {
+  // A page can report the source tombstone before our rename ACK arrives.
+  // The replacement belongs to a separate operation. Let replay verify both
+  // heads first; only the matching tombstone authorizes the new create.
+  // 页面可能先于改名 ACK 上报源路径墓碑；重建属于独立操作，先让重放核对两端，
+  // 只有墓碑版本号匹配时才授权新的创建。
+  deferRecreatedDelete(path: string, lastTime?: number) {
+    if (!this.writable("note") || !this.enabled("note")) return false;
+    this.load();
+    const job = this.jobs.get(path);
+    if (!job || job.kind !== "note" || job.remove) return false;
+    if (job.recreated && job.via && job.to !== path) { this.wake(); return true; }
+    const tombstone = tombstoneRevision(lastTime);
+    return !!tombstone && job.to === path && !!job.revision && job.revision === tombstone;
+  }
+
+  ackEdit(path: string, hash: string, confirmedManifest?: string, revision?: string) {
     this.load();
     const job = this.jobs.get(path);
     if (!job || (job.sent && job.sent !== hash)) return;
@@ -519,6 +550,7 @@ export class SyncOutbox {
       job.blocked = false;
       this.p.statusBarManager?.updateConflictBadge?.();
     }
+    if (revision !== undefined) job.revision = isLiveRevision(revision) ? revision : undefined;
     job.base = hash;
     job.sent = undefined;
     if (job.from === job.to && !job.via && !job.remove && !job.changed) this.jobs.delete(path);
@@ -532,7 +564,7 @@ export class SyncOutbox {
     if (job?.remove) { this.retireSent(job); this.jobs.delete(path); this.save(path); }
   }
 
-  ackMove(from: string, to: string, hash?: string) {
+  ackMove(from: string, to: string, hash?: string, revisionAfterMove?: string, retiredRevision?: string) {
     this.load();
     const job = this.jobs.get(from);
     if (!job || (job.via ?? job.to) !== to) return;
@@ -540,11 +572,18 @@ export class SyncOutbox {
     this.jobs.delete(from);
     this.retireSent(job);
     if (job.recreated && this.p.app.vault.getFileByPath(from)?.stat && job.to !== from) {
-      this.jobs.set(from, { kind: job.kind, from, to: from, changed: true });
+      this.jobs.set(from, {
+        kind: job.kind, from, to: from, changed: true,
+        revision: isTombstoneRevision(retiredRevision) ? retiredRevision : undefined,
+      });
       this.wake();
     }
     job.recreated = undefined;
     job.from = to;
+    // The destination keeps the revision the server acknowledged; a later
+    // edit must build on it rather than the old path's state.
+    // 目标路径保存服务端确认的版本号，后续编辑必须基于它而不是旧路径状态。
+    job.revision = isLiveRevision(revisionAfterMove) ? revisionAfterMove : undefined;
     job.base = hash ?? job.base;
     job.via = job.sent = undefined;
     if (job.kind !== "folder" || job.remove || job.to !== to) this.jobs.set(to, job);
@@ -720,7 +759,7 @@ export class SyncOutbox {
     const matches = (hash?: string) => this.headMatch(source, hash);
     if (via && !source.exists && target.exists && this.headMatch(target, job.base, sent)) {
       const hash = target.contentHash ?? target.byteHash ?? job.base;
-      this.ackMove(from, via, hash);
+      this.ackMove(from, via, hash, target.revision);
       if (!vault.getFileByPath(from)?.stat) p.fileHashManager.removeFileHash(from);
       if (hash) p.fileHashManager.setBaselineHash(via, hash);
       this.wake();
@@ -742,6 +781,22 @@ export class SyncOutbox {
     if (!ready() || file !== p.app.vault.getFileByPath(to) || mtime !== file.stat?.mtime || size !== file.stat.size) return;
     if (from !== to) {
       const entry = vault.getFileByPath(from);
+      // A previous client may have resolved the replacement manually after
+      // losing the rename ACK. Retire only if both current files are confirmed.
+      // 旧版客户端可能在丢失改名回执后手动处理了重建文件；仅在确认两端当前文件后退役队列项。
+      if (job.recreated && via === to && entry?.stat && source.exists && target.exists &&
+          target.contentHash === local && source.contentHash) {
+        const { mtime: modified, size: length } = entry.stat;
+        const original = await hashContentAsync(await p.app.vault.read(entry));
+        if (!ready() || entry !== p.app.vault.getFileByPath(from) || entry.stat?.mtime !== modified ||
+            entry.stat.size !== length || file !== p.app.vault.getFileByPath(to) ||
+            file.stat?.mtime !== mtime || file.stat.size !== size) return;
+        if (source.contentHash === original) {
+          this.jobs.delete(from);
+          this.save(from);
+          return;
+        }
+      }
       const replacement = job.recreated && entry?.stat && entry !== file && source.exists &&
         matches(source.contentHash) ? entry : undefined;
       if (!replacement && (entry?.stat || await vault.adapter.exists(from))) return;
@@ -749,6 +804,16 @@ export class SyncOutbox {
       if (!source.exists && !source.deleted && !job.base && !target.exists) {
         this.ackMove(from, via ?? to);
         this.wake();
+        return;
+      }
+      // A peer already removed/moved the source. Never submit a tombstone
+      // as the base of a rename, or silently recreate it as a second note.
+      // 其他设备已删除/移动源路径时，绝不以墓碑作为改名基准，也不静默重建出第二篇笔记。
+      if (!source.exists) {
+        if (target.exists || (via && via !== to)) return this.block(job);
+        const current = () => ready() && !job.remove && file === vault.getFileByPath(to) &&
+          file.stat?.mtime === mtime && file.stat.size === size;
+        if (current()) await recordMissingRenameSource(p, to, target.revision, current);
         return;
       }
       const known = matches(job.base) || matches(sent) || local === source.contentHash;
@@ -768,7 +833,21 @@ export class SyncOutbox {
       } else if (!source.exists) {
         p.fileHashManager.removeFileHash(from);
       }
-      await noteModify(file, p, false);
+      // Pass the server revision only when it matches local bytes or the exact
+      // tombstone recorded for a deliberate recreation; otherwise CommitSession
+      // rejects the write with a conflict.
+      // 仅当版本号与本地字节一致，或是重建记录的那条墓碑时才显式传入；
+      // 其余情况交由 CommitSession 以冲突拒绝写入。
+      let revision: string | undefined;
+      if (source.exists) {
+        if (source.contentHash && (matches(job.base) || matches(sent) || local === source.contentHash) &&
+            isLiveRevision(source.revision)) revision = source.revision;
+      } else if (source.deleted && job.revision === source.revision && isTombstoneRevision(source.revision)) {
+        revision = source.revision;
+      }
+      const current = () => ready() && file === vault.getFileByPath(to) &&
+        file.stat?.mtime === mtime && file.stat.size === size;
+      await noteModify(file, p, false, revision ? { baseHash: revision, current } : undefined);
     }
   }
 
@@ -778,6 +857,13 @@ export class SyncOutbox {
     const to = folder.path;
     if (!this.writable("folder") || !this.allowed(from, "folder") || !this.allowed(to, "folder") || from === to) return false;
     this.load();
+    // Obsidian emits a separate rename for every descendant. The parent
+    // already owns both legs, including empty leaves. Do not convert its
+    // deferred cleanup into a rename against a newly created target.
+    // Obsidian 会为每个子项单独发改名事件；父目录已拥有两端（含空叶子），
+    // 不要把它的延迟清理转成针对新建目标的改名。
+    const planned = this.jobs.get(from);
+    if (planned?.kind === "folder" && planned.remove && planned.retireTo === to) return true;
     if (!folder.children.length) {
       this.move(from, to, "folder");
       return false;
@@ -962,7 +1048,7 @@ export class SyncOutbox {
     const known = (head: ResourceHead) => this.headMatch(head, job.base, sent);
     if (via && !source.exists && target.exists && known(target)) {
       const hash = target.contentHash ?? target.byteHash ?? job.base;
-      this.ackMove(from, via, hash);
+      this.ackMove(from, via, hash, target.revision);
       if (!vault.getFileByPath(from)?.stat) p.fileHashManager.removeFileHash(from);
       if (hash) p.fileHashManager.setBaselineHash(via, hash);
       return;

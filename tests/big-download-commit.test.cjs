@@ -17,6 +17,8 @@ class TFile {
 
 const Platform = { isMobile: false };
 const logs = [];
+const hashFileCalls = [];
+const streamedCalls = [];
 
 const helpers = {
   dump: noop,
@@ -27,8 +29,15 @@ const helpers = {
   checkAndNotifyCaseConflict: () => false,
   notifySyncFailureOnce: noop,
   hashArrayBuffer: async (buf) => "h" + buf.byteLength,
-  hashFileAsync: async (app, filePath) =>
-    "h" + (app.vault.getFileByPath(filePath)?.data.byteLength ?? 0),
+  hashFileAsync: async (app, filePath) => {
+    hashFileCalls.push(filePath);
+    return "h" + (app.vault.getFileByPath(filePath)?.data.byteLength ?? 0);
+  },
+  StreamingFileHash: class {
+    constructor(size) { this.size = size; this.total = 0; }
+    update(bytes) { this.total += bytes.byteLength; }
+    digest() { streamedCalls.push(this.size); return "h" + this.total; }
+  },
   hashContent: (p) => "ph:" + p,
   getPluginDir: () => ".plugin",
   logMemorySnapshot: noop,
@@ -923,6 +932,25 @@ const getPersistedMarker = (store, filePath) => {
     assert.equal(operatorFile.hasPendingDownloadCommit(fx.plugin, "rec.m4a"), true, "still protected");
     await interruptedWrite(6000);
     assert.equal(await operatorFile.recoverInterruptedDownloads(fx.plugin), 1, "a newer server version gets its own tries");
+  });
+
+  // 20. 服务端未提供哈希时用接收到的分片计算哈希，不再写盘后重读本地文件
+  // Without a server hash the streamed chunks are hashed instead of re-reading the written file.
+  await runGroup(
+    20,
+    "Streaming download without a server hash hashes the received chunks",
+    "服务端未提供哈希时直接用流式分片计算哈希",
+    async () => {
+    const chunks = makeThreeChunks();
+    const fx = createFixture();
+    const session = await fx.createSession(chunks);
+    session.contentHash = undefined;
+    const hashCallsBefore = hashFileCalls.length;
+    await operatorFile.testComplete(session, fx.plugin);
+    assert.equal(fx.cachedHashes.at(-1)[0], "rec.m4a");
+    assert.equal(fx.cachedHashes.at(-1)[1], "h" + chunks.reduce((sum, c) => sum + c.byteLength, 0));
+    assert.equal(streamedCalls.at(-1), chunks.reduce((sum, c) => sum + c.byteLength, 0), "streamed hash was used");
+    assert.equal(hashFileCalls.length, hashCallsBefore, "no disk re-read for hashing");
   });
 
   console.log(`SUMMARY  Big download commit tests passed (${passedGroups} groups) / 大附件分片落盘测试全部通过（共 ${passedGroups} 组）`);

@@ -81,9 +81,14 @@ function fixture(options = {}) {
       }
       if (id.endsWith("operator_note")) {
         return {
-          noteModify: async (file, _plugin, eventEnter) => {
-            calls.push(["noteModify", file.path, !!eventEnter]);
-            await ops.noteModify?.(file);
+          noteModify: async (file, _plugin, eventEnter, options) => {
+            const entry = ["noteModify", file.path, !!eventEnter];
+            if (options?.baseHash) entry.push(options.baseHash);
+            calls.push(entry);
+            await ops.noteModify?.(file, options);
+          },
+          recordMissingRenameSource: async (_plugin, path, revision, current) => {
+            calls.push(["recordMissingRenameSource", path, revision, current()]);
           },
           noteRename: async (file, from, _plugin, eventEnter) => {
             calls.push(["noteRename", from, file.path, !!eventEnter]);
@@ -279,7 +284,7 @@ test("recovery settles edits the server already holds and uploads newer bytes", 
   g.setHead("b.md", { contentHash: hashText("old") });
   g.outbox.edit("b.md");
   await g.outbox.recover();
-  assert.deepEqual(g.calls, [["noteModify", "b.md", false]]);
+  assert.deepEqual(g.calls, [["noteModify", "b.md", false, "sha256:" + "a".repeat(64)]]);
   assert.equal(g.baseline.get("b.md"), hashText("old"));
 });
 
@@ -653,4 +658,99 @@ test("segmented browser snapshots restore and retire every entry after a restart
   assert.equal(r.jobs.size, 500);
   for (let i = 0; i < 500; i++) r.conflict("p" + i + ".md");
   assert.equal([...f.saved.keys()].some(k => k.startsWith("fns-note-outbox-v1-")), false);
+});
+
+test("rename ACK carries destination and retired source revisions for recreated notes", () => {
+  const f = fixture();
+  f.setFile("b.md", "moved");
+  f.setFile("a.md", "new");
+  f.outbox.move("a.md", "b.md");
+  f.outbox.sending("a.md", "b.md");
+  f.outbox.edit("a.md");
+  assert.equal(f.rows()[0].recreated, true);
+  assert.equal(f.outbox.deferRecreatedDelete("a.md", 3010), true, "recreated source delete is deferred while the move is in flight");
+  const live = "sha256:" + "b".repeat(64);
+  f.outbox.ackMove("a.md", "b.md", hashText("moved"), live, "deleted:3010");
+  assert.equal(f.outbox.jobs.get("b.md").revision, live);
+  const recreated = f.outbox.jobs.get("a.md");
+  assert.equal(recreated.to, "a.md");
+  assert.equal(recreated.changed, true);
+  assert.equal(recreated.revision, "deleted:3010");
+  assert.equal(f.outbox.deferRecreatedDelete("a.md", 3010), true, "the matching tombstone defers its paged delete");
+  assert.equal(f.outbox.deferRecreatedDelete("a.md", 3011), false);
+  assert.equal(f.outbox.deferRecreatedDelete("a.md"), false);
+});
+
+test("outbox replay passes matching live or tombstone revisions to noteModify", async () => {
+  const live = "sha256:" + "c".repeat(64);
+  const seed = (path, row) => {
+    const f = fixture();
+    f.outbox.edit("seed.md");
+    const key = [...f.saved.keys()].find(k => k.startsWith("fns-note-outbox-v1-"));
+    f.saved.set(key, JSON.stringify([row]));
+    return { f, outbox: f.load() };
+  };
+
+  const tomb = seed("a.md", { from: "a.md", to: "a.md", changed: true, revision: "deleted:3010" });
+  tomb.f.setFile("a.md", "new");
+  tomb.f.setHead("a.md", { exists: false, deleted: true, revision: "deleted:3010" });
+  await tomb.outbox.recover();
+  assert.deepEqual(tomb.f.calls, [["noteModify", "a.md", false, "deleted:3010"]]);
+
+  const stale = seed("a.md", { from: "a.md", to: "a.md", changed: true, revision: "deleted:3010" });
+  stale.f.setFile("a.md", "new");
+  stale.f.setHead("a.md", { exists: false, deleted: true, revision: "deleted:9999" });
+  await stale.outbox.recover();
+  assert.deepEqual(stale.f.calls, [["noteModify", "a.md", false]], "a newer tombstone is not authorized");
+
+  const liveCase = seed("b.md", { from: "b.md", to: "b.md", changed: true, base: hashText("old") });
+  liveCase.f.setFile("b.md", "new");
+  liveCase.f.setHead("b.md", { contentHash: hashText("old"), revision: live });
+  await liveCase.outbox.recover();
+  assert.deepEqual(liveCase.f.calls, [["noteModify", "b.md", false, live]]);
+});
+
+test("rename whose source was deleted on another device records a conflict instead of renaming", async () => {
+  const f = fixture();
+  f.setFile("dest.md", "renamed");
+  f.outbox.move("src.md", "dest.md");
+  f.setHead("src.md", { exists: false, deleted: true, revision: "deleted:3010" });
+  f.setHead("dest.md", { exists: false, deleted: false, revision: "absent" });
+  await f.outbox.recover();
+  assert.deepEqual(f.calls, [["recordMissingRenameSource", "dest.md", "absent", true]]);
+
+  const g = fixture();
+  g.setFile("dest.md", "renamed");
+  g.outbox.move("src.md", "dest.md");
+  g.setHead("src.md", { exists: false, deleted: true, revision: "deleted:3010" });
+  g.setHead("dest.md", { contentHash: hashText("other"), revision: "sha256:" + "d".repeat(64) });
+  await g.outbox.recover();
+  assert.deepEqual(g.calls, []);
+  assert.equal(g.outbox.jobs.get("src.md").blocked, true);
+});
+
+test("manual replacement of a recreated source retires the rename job only when both files match", async () => {
+  const f = fixture();
+  f.outbox.edit("seed.md");
+  const key = [...f.saved.keys()].find(k => k.startsWith("fns-note-outbox-v1-"));
+  f.saved.set(key, JSON.stringify([{ from: "a.md", to: "b.md", via: "b.md", recreated: true }]));
+  const outbox = f.load();
+  f.setFile("b.md", "moved");
+  f.setFile("a.md", "orig");
+  f.setHead("a.md", { contentHash: hashText("orig") });
+  f.setHead("b.md", { contentHash: hashText("moved") });
+  await outbox.recover();
+  assert.equal(outbox.jobs.size, 0);
+  assert.deepEqual(f.calls, []);
+});
+
+test("parent move retargeting suppresses the duplicate child move from the intermediate path", () => {
+  const f = fixture();
+  const root = new TFolder("new", [new TFile("old/note.md", "note")]);
+  f.setFolder("new");
+  f.setFile("new/note.md", "note");
+  f.outbox.moveFolder(root, "old");
+  f.outbox.move("mid/note.md", "new/note.md");
+  assert.deepEqual([...f.outbox.jobs.keys()].sort(), ["new", "old", "old/note.md"]);
+  assert.equal(f.outbox.jobs.get("old/note.md").to, "new/note.md");
 });
