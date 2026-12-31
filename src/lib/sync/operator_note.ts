@@ -540,7 +540,7 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
               // 保持在冲突列表中并刷新状态栏
               markConflictPath(plugin, normalizedPath);
 
-              SyncLogManager.getInstance().addLog('receive', 'NoteModifyConflict', `本地存在未同步的改动，跳过服务端覆盖，等待下一轮同步处理冲突: ${normalizedPath}`, 'cancelled', data.path)
+              SyncLogManager.getInstance().addLog('receive', 'NoteModifyConflict', `本地存在未同步的改动，跳过服务端覆盖，等待下一轮同步处理冲突: ${normalizedPath}`, 'warning', data.path)
               return
             }
 
@@ -644,7 +644,7 @@ export const receiveNoteUpload = async function (data: ReceivePathMessage, plugi
   // Unresolved conflict: do not answer the server's upload request, so the stale copy never overwrites the server (#276)
   // 冲突未解决：不响应服务端的上传请求，避免旧稿覆盖服务端（#276）
   if (plugin.syncState.conflictedPaths.has(file.path)) {
-    SyncLogManager.getInstance().addLog('send', 'NoteModifyConflict', `冲突未解决，暂停上传: ${file.path}`, 'cancelled', data.path)
+    SyncLogManager.getInstance().addLog('send', 'NoteModifyConflict', `冲突未解决，暂停上传: ${file.path}`, 'warning', data.path)
     plugin.recordSyncCompleted('note', data.pageIndex)
     return
   }
@@ -864,7 +864,7 @@ export const receiveNoteSyncDelete = async function (data: ReceiveMessage, plugi
           // #205：探测在途意味着本地空白文件从未同步过，服务端回 NoteSyncDelete 是探测结论
           // 而不是对已同步笔记的删除；保留本地文件并在锁外重新提交（探测结论已放行上传）
           if (wasEmptyNoteProbing) {
-            SyncLogManager.getInstance().addLog('receive', 'NoteDeleteConflict', `本地存在未同步的改动，保留本地并重新上传: ${normalizedPath}`, 'cancelled', data.path)
+            SyncLogManager.getInstance().addLog('receive', 'NoteDeleteConflict', `本地存在未同步的改动，保留本地并重新上传: ${normalizedPath}`, 'warning', data.path)
             keptLocal = file
             return
           }
@@ -877,11 +877,11 @@ export const receiveNoteSyncDelete = async function (data: ReceiveMessage, plugi
                 ?? await hashContentAsync(await readNote(plugin, file)),
           })
           if (decision === "keep-only") {
-            SyncLogManager.getInstance().addLog('receive', 'NoteDeleteConflict', `本地文件尚未同步且已重新上传，等待服务端确认，保留本地: ${normalizedPath}`, 'cancelled', data.path)
+            SyncLogManager.getInstance().addLog('receive', 'NoteDeleteConflict', `本地文件尚未同步且已重新上传，等待服务端确认，保留本地: ${normalizedPath}`, 'warning', data.path)
             return
           }
           if (decision === "keep-and-reupload") {
-            SyncLogManager.getInstance().addLog('receive', 'NoteDeleteConflict', `本地存在未同步的改动，保留本地并重新上传: ${normalizedPath}`, 'cancelled', data.path)
+            SyncLogManager.getInstance().addLog('receive', 'NoteDeleteConflict', `本地存在未同步的改动，保留本地并重新上传: ${normalizedPath}`, 'warning', data.path)
             keptLocal = file
             return
           }

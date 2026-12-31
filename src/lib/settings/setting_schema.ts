@@ -19,6 +19,9 @@ export interface PluginSettings {
    * Log level ("off", "console", "internal").
    * 日志记录级别（"off"、"console"、"internal"）。
    */
+  syncLogFileEnabled: boolean
+  syncLogUnlimited: boolean
+  developerLogOutput: boolean
   logEnabled: "off" | "console" | "internal"
   /**
    * API base URL.
@@ -254,6 +257,9 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   // 是否自动上传
   syncEnabled: true,
   configSyncEnabled: false,
+  syncLogFileEnabled: false,
+  syncLogUnlimited: false,
+  developerLogOutput: false,
   logEnabled: "off",
   // API gateway URL
   // API 网关地址

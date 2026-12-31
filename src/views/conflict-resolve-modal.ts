@@ -1,3 +1,4 @@
+import { installConflictFind, selectedSourceText } from "./conflict-find";
 import { App, Modal, setIcon, TFile, Platform, Notice } from "obsidian";
 import type FastSync from "../main";
 import { $ } from "../i18n/lang";
@@ -28,6 +29,7 @@ export class ConflictResolveModal extends Modal {
 
   private editorEl: HTMLTextAreaElement;
   private editorContainerEl: HTMLElement;
+  private cleanupTools?: () => void;
   private resolved: boolean = false;
   // Registered ResizeObservers cleaned up on modal close
   // 模态框关闭时需断开的 ResizeObserver 列表
@@ -135,7 +137,47 @@ export class ConflictResolveModal extends Modal {
 
     const { textarea, lineNumbers } = this.createEditorColumn(diffWrap);
     this.editorEl = textarea;
-    let edited = false;
+    const choices = diffWrap.querySelectorAll(".conflict-source-choice");
+    const drafts = [this.localContent, this.serverContent].map(text => text.replace(/\r\n?/g, "\n"));
+    const updateChoice = () => {
+      choices.forEach((btn, index) => btn.setAttribute("aria-pressed", String(textarea.value === drafts[index])));
+    };
+    textarea.addEventListener("input", updateChoice);
+    updateChoice();
+
+    if (!Platform.isMobile && (localDiffLines.length || remoteDiffLines.length)) {
+      const toolbar = container.createDiv({ cls: "fns-conflict-find" });
+      container.insertBefore(toolbar, diffWrap);
+      const panes = [localScrollEl, remoteScrollEl];
+      const find = installConflictFind(toolbar, panes);
+      const shortcut = this.scope.register(["Mod"], "f", () => {
+        find.focus();
+        return false;
+      });
+      const insert = toolbar.createEl("button", { text: $("ui.conflict.insert_selection"), attr: { type: "button" } });
+      const doc = toolbar.ownerDocument;
+      let selection = "";
+      const updateSelection = () => {
+        selection = selectedSourceText(panes, doc.getSelection());
+        insert.disabled = !selection;
+      };
+      updateSelection();
+      doc.addEventListener("selectionchange", updateSelection);
+      insert.addEventListener("mousedown", e => e.preventDefault());
+      insert.onClickEvent(() => {
+        if (!selection) return;
+        textarea.setRangeText(selection, textarea.selectionStart, textarea.selectionEnd, "end");
+        textarea.dispatchEvent(new Event("input"));
+        textarea.focus();
+        this.triggerFlashEffect();
+      });
+      this.cleanupTools = () => {
+        doc.removeEventListener("selectionchange", updateSelection);
+        this.scope.unregister(shortcut);
+        find.destroy();
+      };
+    }
+        let edited = false;
     textarea.addEventListener("input", event => { if (event.isTrusted) edited = true; });
 
     // Mobile tab switcher: insert a tab bar before the diff columns
@@ -511,7 +553,7 @@ export class ConflictResolveModal extends Modal {
     // Action button if provided
     // 如果提供了自定义动作按钮（如“使用本地”/“使用云端”）则渲染它
     if (!unreadable && actionText && actionCallback) {
-      const actionBtn = btnGroup.createEl("button", { text: actionText });
+      const actionBtn = btnGroup.createEl("button", { cls: "conflict-source-choice", text: actionText });
       actionBtn.onClickEvent(() => {
         actionCallback();
       });
@@ -723,6 +765,8 @@ export class ConflictResolveModal extends Modal {
    * 断开 ResizeObserver、移除活动路径记录并清空弹窗内容。
    */
   onClose() {
+    this.cleanupTools?.();
+    this.cleanupTools = undefined;
     for (const observer of this.resizeObservers) {
       observer.disconnect();
     }
