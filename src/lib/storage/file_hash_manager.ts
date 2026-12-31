@@ -13,6 +13,7 @@ const isExternalPath = (path: string) =>
  * 哈希缓存结构。
  */
 interface HashCache {
+  digest?: string;
   hash: string;
   mtime: number;
   size: number;
@@ -614,6 +615,13 @@ export class FileHashManager {
       this.edits.get(file) === generation;
   }
 
+  /** Full digest of the last streamed download, independent of the sampled wire hash. */
+  getPlaintextDigest(path: string) {
+    this.ensureScope();
+    const cached = this.hashMap.get(path);
+    return cached?.hash === this.syncHashMap.get(path) ? cached?.digest : undefined;
+  }
+
   /**
    * Get the valid cached hash.
    * Returns the cached hash if present and both mtime and size match; otherwise returns null.
@@ -663,12 +671,12 @@ export class FileHashManager {
    * @param mtime File modification time in ms / 文件修改时间戳（毫秒）
    * @param size File size in bytes / 文件大小（字节）
    */
-  setFileHash(path: string, hash: string, mtime: number = 0, size: number = 0): void {
+  setFileHash(path: string, hash: string, mtime: number = 0, size: number = 0, digest?: string): void {
     if (isExternalPath(path)) return;
     this.ensureScope();
     this.mutationSeq++;
     if (mtime === 0 && size === 0) this.scanIndex.touch(path);
-    this.hashMap.set(path, { hash, mtime, size });
+    this.hashMap.set(path, { hash, mtime, size, ...(digest && { digest }) });
     this.syncHashMap.set(path, hash);
     this.partitions?.touch(path);
     this.scheduleSave();
@@ -855,7 +863,8 @@ export class FileHashManager {
           ) {
             return false;
           }
-          migratedMap.set(path, { hash: entry.hash, mtime: entry.mtime, size: entry.size });
+          migratedMap.set(path, { hash: entry.hash, mtime: entry.mtime, size: entry.size,
+            ...(typeof entry.digest === "string" && /^[0-9a-f]{64}$/.test(entry.digest) && { digest: entry.digest }) });
         } else {
           return false;
         }

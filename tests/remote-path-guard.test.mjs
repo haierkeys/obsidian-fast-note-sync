@@ -25,6 +25,7 @@ const loader = createTsLoader({
     },
   },
   mocks: (id) => {
+    if (id.startsWith("@noble/hashes/")) return {};
     if (id === "obsidian") return { TFile, TFolder, normalizePath, Platform: { isMobile: false } };
     if (id.includes("sync_log_manager")) return { SyncLogManager: logger };
     if (id.includes("i18n/lang")) return { $: key => key };

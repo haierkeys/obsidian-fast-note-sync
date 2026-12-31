@@ -49,6 +49,7 @@
   "dependencies": {
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.43.13",
+    "@noble/hashes": "1.8.0",
     "fflate": "^0.8.4",
     "file-type": "^21.3.4",
     "pinyin-pro": "^3.29.5",

@@ -534,6 +534,27 @@ test("attachment conflict binds keep-local and confirmed-delete to the displayed
   assert.deepEqual(g.rows(), []);
 });
 
+test("an attachment ACK without matching bytes or after a later edit leaves the job dirty", async () => {
+  for (const edited of [false, true]) {
+    const f = fixture();
+    const path = "retry.dat";
+    f.setFile(path, "ab");
+    f.setHead(path, { exists: false, deleted: true, revision: "deleted:3010" });
+    f.outbox.edit(path);
+    await f.outbox.recover();
+    const item = f.outbox.attachmentConflicts()[0];
+    const hash = hashBytes(textBytes("ab"));
+    f.outbox.ackEdit(path, hash);
+    assert.equal(f.outbox.attachmentConflicts().length, 1, "unrelated ACK cannot clear a blocked choice");
+    assert.equal(await f.outbox.resolveAttachment(item, "local"), true);
+    f.outbox.edit(path, hash);
+    assert.equal(f.outbox.retryManifest(path), item.manifest);
+    if (edited) f.outbox.edit(path);
+    f.outbox.ackEdit(path, hash, edited ? item.manifest : undefined);
+    assert.equal(f.rows()[0].changed, true);
+  }
+});
+
 test("mobile outbox commits deltas to IndexedDB before browser storage flush and ignores stale copies", async () => {
   const databases = new Map();
   function request(result) {

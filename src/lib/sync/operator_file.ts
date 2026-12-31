@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { blockAliasedRemoteMutation } from "./remote_path_guard";
 import { decideRemoteDeleteAction } from "./remote_delete_guard";
 import { TFile, TAbstractFile, normalizePath, Platform } from "obsidian";
@@ -707,6 +709,8 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
 
     let sentSnapshot: SentFileUploadSnapshot | null = null;
     try {
+      const { mtime, size } = file.stat;
+      const retryManifest = plugin.syncOutbox?.retryManifest?.(normalizePath(data.path));
       let content: ArrayBuffer | null = null;
       try {
         logMemorySnapshot(`before upload read ${data.path}`);
@@ -733,7 +737,8 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
       // 服务端按询问时报上去的哈希记录这次上传，内容却在此刻才读取。两者不符（文件中途被改，或报上去的缓存哈希已过期）时
       // 放弃这次上传并重新询问，否则服务端会把这份内容记在另一个版本的哈希下。
       const announcedHash = plugin.syncState?.announcedUploadHashes?.get(data.path);
-      if (announcedHash !== undefined && announcedHash !== contentHash) {
+      const mismatch = retryManifest && retryManifest !== `${content.byteLength}:${bytesToHex(sha256(new Uint8Array(content)))}`;
+      if (mismatch || (announcedHash !== undefined && announcedHash !== contentHash)) {
         dump(`File content differs from the announced hash, announcing it again: ${data.path}`);
         content = null;
         try {
@@ -749,12 +754,20 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
         plugin.totalChunksToUpload -= actualTotalChunks;
         plugin.concurrencyLimiter.releaseSlot(data.path);
         plugin.recordSyncCompleted("file", data.pageIndex);
+        if (retryManifest) {
+          // Changed bytes require a fresh conflict choice, never a blind re-announcement.
+          plugin.pendingUploadHashes.delete(data.path);
+          plugin.localStorageManager.savePending("pendingUploadHashes", plugin.pendingUploadHashes);
+          plugin.syncOutbox?.edit(normalizePath(data.path));
+          plugin.syncOutbox?.wake();
+          return;
+        }
         void fileModify(file, plugin, false, true).catch((e) => dumpError(`Failed to announce changed file: ${data.path}`, e));
         return;
       }
       // Record the snapshot actually sent; FileUploadAck verifies local content against it.
       // 记录本次实际发送的快照，FileUploadAck 到达时据此校验本地内容是否仍等于上传内容。
-      sentSnapshot = { hash: contentHash };
+      sentSnapshot = retryManifest ? { hash: contentHash, retryManifest, mtime, size } : { hash: contentHash };
       runtime.uploadTracker.recordSentUpload(data.path, sentSnapshot);
       // Temporarily store hash in pending map, update hashManager only after server FileUploadAck.
       // 将 hash 暂存到 pending map，等待服务端 FileUploadAck 后再写入 hashManager。
@@ -1109,6 +1122,15 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
         normalizedPath,
         hasPendingEdit: plugin.pendingUploadHashes.has(normalizedPath),
         computeLocalHash: async () => {
+          const digest = plugin.fileHashManager.getPlaintextDigest?.(normalizedPath);
+          if (digest) {
+            if (isLargeBinarySyncRisk(file.stat.size, plugin)) return null;
+            const bytes = await plugin.app.vault.readBinary(file);
+            if (bytesToHex(sha256(new Uint8Array(bytes))) !== digest) {
+              plugin.fileHashManager.removeCachedHash(normalizedPath);
+              return null;
+            }
+          }
           let localHash = plugin.fileHashManager.getValidHash(normalizedPath, file.stat.mtime, file.stat.size);
           if (localHash === null && !isLargeBinarySyncRisk(file.stat.size, plugin)) {
             localHash = await hashFileAsync(plugin.app, normalizedPath);
@@ -1754,6 +1776,7 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
     }
 
     let commitAborted = false;
+    const plaintext = streamCommit ? sha256.create() : undefined;
     let streamedHash: StreamingFileHash | undefined;
     await plugin.lockManager.withLock(normalizedPath, async () => {
       runtime.downloadGuard.assertCommittable(plugin, session);
@@ -1794,6 +1817,7 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
           streamedHash = session.contentHash ? undefined : new StreamingFileHash(session.size);
           const first = await readDownloadChunk(plugin, session, 0);
           if (!first) throw new Error(`Missing downloaded chunk 0`);
+          plaintext?.update(new Uint8Array(first));
           streamedHash?.update(new Uint8Array(first));
           let file = plugin.app.vault.getFileByPath(normalizedPath);
           if (file) {
@@ -1837,6 +1861,7 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
               commitAborted = true;
               return;
             }
+            plaintext?.update(new Uint8Array(chunk));
             streamedHash?.update(new Uint8Array(chunk));
             await vault.appendBinary!(file, chunk, i === session.totalChunks - 1 ? timeOptions : undefined);
             if (file.path !== normalizedPath) {
@@ -1871,7 +1896,8 @@ const handleFileChunkDownloadComplete = async function (session: FileDownloadSes
       } else {
         dump(`Download complete: using server provided hash: ${session.path}`, contentHash);
       }
-      plugin.fileHashManager.setFileHash(session.path, contentHash, session.mtime, session.size);
+      plugin.fileHashManager.setFileHash(session.path, contentHash, session.mtime, session.size,
+        plaintext ? bytesToHex(plaintext.digest()) : undefined);
       plugin.lastSyncMtime.set(session.path, session.mtime);
       // Remote version committed: drop old upload snapshots and pending hashes so a late old Ack
       // cannot roll the freshly established baseline back.
@@ -1997,7 +2023,6 @@ export const receiveFileUploadAck = async function (
   plugin.recordSyncCompleted("file", pushPageIndex);
 
   if (!path || confirmedHash === undefined) return;
-  plugin.syncOutbox?.ackEdit(normalizePath(path), confirmedHash, undefined, data.revision);
   // The server only confirmed the bytes actually sent; a local edit in flight must not pair the old hash with the new stat.
   // 服务端确认的内容只是实际发送的字节；上传期间若本地又改了，不能把旧哈希配到新 stat 上。
   let file: TFile | null;
@@ -2006,6 +2031,9 @@ export const receiveFileUploadAck = async function (
   } catch {
     file = null;
   }
+  const confirmed = sent?.retryManifest && file && file.stat.mtime === sent.mtime && file.stat.size === sent.size
+    ? sent.retryManifest : undefined;
+  plugin.syncOutbox?.ackEdit(normalizePath(path), confirmedHash, confirmed, data.revision);
   let verified = false;
   let diskHash: string | null = null;
   let frozenMtime = 0;

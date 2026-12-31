@@ -540,12 +540,20 @@ export class SyncOutbox {
     return !!tombstone && job.to === path && !!job.revision && job.revision === tombstone;
   }
 
+  retryManifest(path: string) {
+    const job = this.jobs.get(path);
+    return job?.kind === "file" && job.deletedRevision && !job.remove && job.to === path
+      ? job.manifest : undefined;
+  }
+
   ackEdit(path: string, hash: string, confirmedManifest?: string, revision?: string) {
     this.load();
     const job = this.jobs.get(path);
     if (!job || (job.sent && job.sent !== hash)) return;
     if (job.deletedRevision) {
-      if (job.blocked && confirmedManifest && confirmedManifest === job.manifest) job.changed = false;
+      // A late ACK must not resolve a new conflict or erase a subsequent edit.
+      if (job.blocked) return;
+      if (!confirmedManifest || confirmedManifest !== job.manifest) job.changed = true;
       job.deletedRevision = job.manifest = undefined;
       job.blocked = false;
       this.p.statusBarManager?.updateConflictBadge?.();

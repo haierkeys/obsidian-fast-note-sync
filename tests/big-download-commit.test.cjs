@@ -57,6 +57,7 @@ const operatorFile = loadTsModule(
       },
     },
     mocks: (id) => {
+      if (id.startsWith("@noble/hashes/")) return require(id);
       if (id === "obsidian") {
         return {
           TFile,
@@ -951,6 +952,16 @@ const getPersistedMarker = (store, filePath) => {
     assert.equal(fx.cachedHashes.at(-1)[1], "h" + chunks.reduce((sum, c) => sum + c.byteLength, 0));
     assert.equal(streamedCalls.at(-1), chunks.reduce((sum, c) => sum + c.byteLength, 0), "streamed hash was used");
     assert.equal(hashFileCalls.length, hashCallsBefore, "no disk re-read for hashing");
+  });
+
+  await runGroup(21, "Cache full plaintext SHA-256 above 15 MiB", "缓存超过 15 MiB 的完整明文摘要", async () => {
+    const chunks = [1, 2, 3, 4].map(i => makeBytes(i === 4 ? 1 : 5 * MiB, i));
+    const fx = createFixture();
+    const session = await fx.createSession(chunks);
+    await operatorFile.testComplete(session, fx.plugin);
+    const hash = require("node:crypto").createHash("sha256");
+    for (const chunk of chunks) hash.update(chunk);
+    assert.equal(fx.cachedHashes.at(-1)[4], hash.digest("hex"));
   });
 
   console.log(`SUMMARY  Big download commit tests passed (${passedGroups} groups) / 大附件分片落盘测试全部通过（共 ${passedGroups} 组）`);

@@ -32,6 +32,9 @@ export interface SentFileUploadSnapshot {
    * 实际发送字节的哈希。
    */
   hash: string;
+  retryManifest?: string;
+  mtime?: number;
+  size?: number;
 }
 
 /**
