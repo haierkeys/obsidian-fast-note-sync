@@ -975,6 +975,7 @@ export default class FastSync extends Plugin {
     this.websocket = new WebSocketManager(this)
 
     await this.loadSettings()
+    this.websocket.idlePause.refresh()
 
     // Diagnostic-log redaction context, read on every redaction so mid-session setting
     // changes are honoured. The vault base path is unavailable on mobile and stays empty.
@@ -1300,6 +1301,7 @@ export default class FastSync extends Plugin {
    * 插件卸载时清理计时器、进行中的同步、监听器以及防抖累积的哈希/快照写入。
    */
   onunload() {
+    this.websocket?.idlePause.clearTimer()
     // Clear redaction context so the plugin reference is not retained after unload.
     // 清除脱敏上下文，避免卸载后继续持有插件引用。
     setDiagnosticRedactionContext(null)
