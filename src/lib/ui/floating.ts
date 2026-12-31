@@ -6,6 +6,35 @@ const POSITION_KEY = "fast-note-sync-floating-position";
 const EDGE_GAP = 8;
 const LONG_PRESS_MS = 450;
 
+// Coordinates are relative to the layout viewport, including when the
+// keyboard shrinks or pans the visual viewport.
+export function floatingBounds(x: number, y: number, width: number, height: number,
+  chrome?: { phone: boolean; headerBottom: number; navbarTop: number; safeLeft: number; safeRight: number }) {
+  const left = x + EDGE_GAP + (chrome?.safeLeft ?? 0);
+  const right = Math.max(left, x + width - EDGE_GAP - (chrome?.safeRight ?? 0));
+  let top = Math.max(y, chrome?.headerBottom ?? y) + EDGE_GAP;
+  let bottom = Math.max(top, Math.min(y + height, chrome?.navbarTop ?? y + height) - EDGE_GAP);
+  if (chrome?.phone) {
+    // Center the 9:16 operating area between the two bars on tall phones.
+    const excess = Math.max(0, bottom - top - (right - left) * 16 / 9);
+    top += excess / 2;
+    bottom -= excess / 2;
+  }
+  return { left, top, right, bottom, middle: (left + right) / 2, phone: !!chrome?.phone };
+}
+
+export function floatingPopupHeight(bounds: ReturnType<typeof floatingBounds>,
+  anchor: Pick<DOMRect, "top" | "bottom">, width: number, horizontal: boolean) {
+  const available = bounds.bottom - bounds.top;
+  if (!bounds.phone) return available;
+  const cap = Math.min(available, Math.floor(width * 16 / 9));
+  if (horizontal) return cap;
+  const room = Math.max(anchor.top - bounds.top, bounds.bottom - anchor.bottom) - EDGE_GAP;
+  // If the keyboard leaves too little space even for the toolbar, let the
+  // sheet cover the ball. A close button remains inside the scrollable sheet.
+  return room < 144 ? cap : Math.min(cap, Math.floor(room));
+}
+
 export function mountStatusControls(app: App, options: {
   activate: () => void;
   clickOpensPopup: () => boolean;
@@ -46,29 +75,56 @@ export function mountStatusControls(app: App, options: {
 
   function viewportBounds() {
     const viewport = win.visualViewport;
-    const left = (viewport?.offsetLeft ?? 0) + EDGE_GAP;
-    const top = (viewport?.offsetTop ?? 0) + EDGE_GAP;
-    const right = left + Math.max(0, (viewport?.width ?? win.innerWidth) - EDGE_GAP * 2);
-    const bottom = top + Math.max(0, (viewport?.height ?? win.innerHeight) - EDGE_GAP * 2);
-    return { left, top, right, bottom, middle: (left + right) / 2 };
+    const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
+    const width = viewport?.width ?? win.innerWidth, height = viewport?.height ?? win.innerHeight;
+    const body = document.body;
+    if (!body.classList.contains("is-mobile")) return floatingBounds(x, y, width, height);
+    const phone = body.classList.contains("is-phone");
+    const css = win.getComputedStyle(body);
+    const px = (key: string, fallback = 0) => {
+      const value = Number.parseFloat(css.getPropertyValue(key));
+      return Number.isFinite(value) ? value : fallback;
+    };
+    const topInset = Math.max(px("--safe-area-inset-top"), px("--view-top-inset"));
+    const bottomInset = px("--safe-area-inset-bottom");
+    // Native chrome can have no corresponding DOM bar. Use the host's
+    // insets then, and measure actual bars when the old web UI is visible.
+    let headerBottom = 0, navbarTop = win.innerHeight;
+    for (const el of Array.from(document.querySelectorAll(".mod-root .view-header, .mobile-navbar, .mobile-toolbar"))) {
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height || rect.right <= x || rect.left >= x + width ||
+          rect.top >= y + height || rect.bottom <= y) continue;
+      if (el.classList.contains("view-header")) headerBottom = Math.max(headerBottom, rect.bottom);
+      else navbarTop = Math.min(navbarTop, rect.top);
+    }
+    return floatingBounds(x, y, width, height, {
+      phone,
+      headerBottom: Math.max(topInset, headerBottom || topInset + px("--view-header-height", 44)),
+      navbarTop: navbarTop < win.innerHeight ? navbarTop :
+        win.innerHeight - (phone ? Math.max(bottomInset, 12) + px("--navbar-height", 52) : bottomInset),
+      safeLeft: px("--safe-area-inset-left"),
+      safeRight: px("--safe-area-inset-right"),
+    });
   }
 
-  function positionPopup() {
+  function positionPopup(bounds = viewportBounds()) {
     if (popup.hidden) return;
-    const { left, top, right, bottom } = viewportBounds();
+    const { left, top, right, bottom } = bounds;
     const anchor = ball.getBoundingClientRect();
     popup.setCssProps({
       "--fns-popup-max-width": right - left + "px",
-      "--fns-popup-max-height": bottom - top + "px",
     });
     // Layout dimensions are stable during the popup scale animation.
     const width = popup.offsetWidth;
     const preferred = side === "left" ? anchor.right + EDGE_GAP : anchor.left - width - EDGE_GAP;
     const horizontal = preferred >= left && preferred + width <= right;
+    popup.setCssProps({
+      "--fns-popup-max-height": floatingPopupHeight(bounds, anchor, width, horizontal) + "px",
+    });
     const height = popup.offsetHeight;
+    popup.toggleClass("fns-short-popup", height < 200);
     const below = anchor.bottom + EDGE_GAP;
     const above = anchor.top - height - EDGE_GAP;
-    // On narrow screens the ball floats above the panel without reserving space.
     const targetY = horizontal ? anchor.top : below + height <= bottom ? below
       : above >= top ? above : top + (bottom - top - height) / 2;
     popup.setCssProps({
@@ -86,7 +142,7 @@ export function mountStatusControls(app: App, options: {
       ball.setAttribute("aria-expanded", "true");
       ball.addClass("has-active-menu");
     }
-    positionPopup();
+    place();
     if (focus) popup.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
   }
 
@@ -101,19 +157,22 @@ export function mountStatusControls(app: App, options: {
 
   function place() {
     if (ball.hidden) return;
-    const { left, top, right, bottom } = viewportBounds();
+    const viewport = viewportBounds();
+    const { left, top, right, bottom } = viewport;
     const bounds = ball.getBoundingClientRect();
     side ??= "right";
     const edge = side === "left" ? left : right;
     const maxY = Math.max(top, bottom - bounds.height);
-    const nextY = Math.min(maxY, Math.max(top, y === undefined ? maxY - 68 : top + y - EDGE_GAP));
+    const origin = win.visualViewport?.offsetTop ?? 0;
+    const preferredY = y === undefined ? (viewport.phone ? maxY : origin + (win.visualViewport?.height ?? win.innerHeight) - bounds.height - EDGE_GAP - 68) : origin + y;
+    const nextY = Math.min(maxY, Math.max(top, preferredY));
     ball.setCssProps({ "--fns-ball-edge": edge + "px", "--fns-ball-y": nextY + "px" });
     ball.toggleClass("fns-label-on-left", side === "right");
-    positionPopup();
+    positionPopup(viewport);
   }
 
   function save() {
-    y = ball.getBoundingClientRect().top - viewportBounds().top + EDGE_GAP;
+    y = ball.getBoundingClientRect().top - (win.visualViewport?.offsetTop ?? 0);
     app.saveLocalStorage(POSITION_KEY, { y, side });
   }
   const stopHold = () => { win.clearTimeout(holdTimer); holdTimer = undefined; };
@@ -130,6 +189,16 @@ export function mountStatusControls(app: App, options: {
     event.preventDefault();
     event.stopPropagation();
   };
+  // Fold/unfold can switch phone and tablet chrome after the resize event.
+  let phoneMode = document.body.classList.contains("is-phone");
+  const modeObserver = typeof MutationObserver === "function" ? new MutationObserver(() => {
+    const next = document.body.classList.contains("is-phone");
+    if (next !== phoneMode) { phoneMode = next; place(); }
+  }) : undefined;
+  modeObserver?.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  const observer = typeof ResizeObserver === "function" ? new ResizeObserver(() => place()) : undefined;
+  observer?.observe(app.workspace.containerEl);
+  const layoutRef = typeof app.workspace.on === "function" ? app.workspace.on("layout-change", place) : undefined;
   win.addEventListener("resize", place);
   win.visualViewport?.addEventListener("resize", place);
   win.visualViewport?.addEventListener("scroll", place);
@@ -173,7 +242,7 @@ export function mountStatusControls(app: App, options: {
     }
     const viewport = viewportBounds();
     side = pointer.centerX + dx < viewport.middle ? "left" : "right";
-    y = pointer.top + dy - viewport.top + EDGE_GAP;
+    y = pointer.top + dy - (win.visualViewport?.offsetTop ?? 0);
     place();
   });
   const finish = (event: PointerEvent) => {
@@ -213,7 +282,7 @@ export function mountStatusControls(app: App, options: {
     event.preventDefault();
     closePopup();
     if (key === "ArrowLeft" || key === "ArrowRight") side = key === "ArrowLeft" ? "left" : "right";
-    else y = ball.getBoundingClientRect().top - viewportBounds().top + EDGE_GAP + (key === "ArrowUp" ? -15 : 15);
+    else y = ball.getBoundingClientRect().top - (win.visualViewport?.offsetTop ?? 0) + (key === "ArrowUp" ? -15 : 15);
     place();
     save();
     announceMoved();
@@ -255,6 +324,9 @@ export function mountStatusControls(app: App, options: {
       pointer = undefined;
       suppressClick = false;
       ball.removeClass("is-dragging");
+      modeObserver?.disconnect();
+      observer?.disconnect();
+      if (layoutRef) app.workspace.offref(layoutRef);
       win.removeEventListener("resize", place);
       win.visualViewport?.removeEventListener("resize", place);
       win.visualViewport?.removeEventListener("scroll", place);

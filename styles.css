@@ -941,6 +941,9 @@ button.fns-floating-status.has-active-menu {
 button.fns-floating-status.has-active-menu {
   z-index: calc(var(--layer-popover, 50) + 1);
 }
+.is-phone button.fns-floating-status.has-active-menu {
+  z-index: var(--layer-popover, 50);
+}
 button.fns-floating-status.has-active-menu .fns-floating-label {
   display: none;
 }

@@ -71,6 +71,10 @@ button.fns-floating-status.has-active-menu {
 button.fns-floating-status.has-active-menu {
   z-index: calc(var(--layer-popover, 50) + 1);
 
+  // The popup follows the ball in DOM order. On short phone viewports
+  // it must win hit testing if the keyboard forces them to overlap.
+  .is-phone & { z-index: var(--layer-popover, 50); }
+
   .fns-floating-label { display: none; }
 }
 
