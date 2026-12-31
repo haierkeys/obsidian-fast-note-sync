@@ -9,6 +9,8 @@ type Kind = "Note" | "File" | "Folder" | "Setting";
 type Body = Record<string, unknown>;
 type Intent = Body & { path: string; vault: string; context?: string };
 export interface ResourceHead {
+  lastTime?: number;
+  mtime?: number;
   path: string;
   exists: boolean;
   deleted: boolean;
@@ -227,8 +229,8 @@ export class CommitSession {
   }
 
   /** Expose resource heads to the persistent outbox for recovery reconciliation. */
-  async resourceHeads(kind: "note" | "file" | "folder", paths: string[], context?: string): Promise<Map<string, ResourceHead>> {
-    const title = kind === "note" ? "Note" : kind === "file" ? "File" : "Folder";
+  async resourceHeads(kind: "note" | "file" | "folder" | "setting", paths: string[], context?: string): Promise<Map<string, ResourceHead>> {
+    const title = kind === "note" ? "Note" : kind === "file" ? "File" : kind === "setting" ? "Setting" : "Folder";
     return this.heads(title, paths, context);
   }
 

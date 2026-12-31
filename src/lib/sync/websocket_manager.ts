@@ -71,7 +71,7 @@ export class WebSocketManager {
   public client: WebSocketClient;
   private commits?: CommitSession;
   public hasPendingRename(path: string) { return this.commits?.hasPendingRename(path) ?? false; }
-  public async resourceHeads(kind: "note" | "file" | "folder", paths: string[]) {
+  public async resourceHeads(kind: "note" | "file" | "folder" | "setting", paths: string[]) {
     if (!this.commits || !this.isAuth) throw Error("Resource heads unavailable");
     return this.commits.resourceHeads(kind, paths);
   }

@@ -453,3 +453,17 @@ test("an intervening remote edit still conflicts after a locally acknowledged ed
   assert.deepEqual(f.events.map(([name]) => name), ["NoteCommitConflict"]);
   assert.equal(f.dispatched.at(-1)[1].status, false);
 });
+
+test("config verification requests setting heads without issuing a write", async () => {
+  const f = fixture((action, data, ok) => {
+    assert.equal(action, "ResourceHeads");
+    assert.equal(data.kind, "setting");
+    return heads(data, ok, { lastTime: 5, mtime: 3 });
+  });
+  const path = ".obsidian/app.json";
+  const head = (await f.session.resourceHeads("setting", [path])).get(path);
+  assert.equal(head.lastTime, 5);
+  assert.equal(head.mtime, 3);
+  assert.equal(head.revision, rev);
+  assert.equal(f.calls.length, 1);
+});
