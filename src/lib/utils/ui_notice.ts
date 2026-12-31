@@ -32,6 +32,69 @@ export interface SyncNotice {
 }
 
 /**
+ * Enables left/right horizontal swipe-to-dismiss on a mobile toast element while preserving click and vertical scroll.
+ * 为移动端 toast 启用左右滑动消除手势，同时保留点击关闭与纵向滚动。
+ */
+export function enableToastSwipe(toast: HTMLElement, remove: () => void): void {
+  let drag: { id: number; x: number; y: number; horizontal: boolean } | undefined;
+  let suppressClick = false;
+  const reset = () => {
+    drag = undefined;
+    toast.classList.remove("is-swiping");
+    toast.setCssProps({ "--fns-swipe-x": "0px" });
+  };
+  toast.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "mouse") return;
+    if (!event.isPrimary) {
+      suppressClick = true;
+      reset();
+      return;
+    }
+    suppressClick = false;
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, horizontal: false };
+  });
+  toast.addEventListener("pointermove", (event) => {
+    if (!drag || drag.id !== event.pointerId) return;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (!drag.horizontal) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
+      suppressClick = true;
+      if (Math.abs(dx) < Math.abs(dy) * 1.4) {
+        reset();
+        return;
+      }
+      drag.horizontal = true;
+      toast.classList.add("is-swiping");
+    }
+    event.stopPropagation();
+    toast.setCssProps({ "--fns-swipe-x": `${dx}px` });
+  });
+  toast.addEventListener("pointercancel", reset);
+  toast.addEventListener("pointerup", (event) => {
+    if (!drag || drag.id !== event.pointerId) return;
+    const dx = event.clientX - drag.x;
+    const threshold = Math.max(32, Math.min(72, toast.offsetWidth * 0.25));
+    if (!drag.horizontal || Math.abs(dx) < threshold) {
+      reset();
+      return;
+    }
+    event.stopPropagation();
+    drag = undefined;
+    toast.classList.remove("is-swiping");
+    toast.classList.add("is-swiped");
+    toast.setCssProps({ "--fns-swipe-x": dx < 0 ? "-100vw" : "100vw" });
+    window.setTimeout(remove, 160);
+  });
+  toast.addEventListener("click", (event) => {
+    if (suppressClick && event.detail) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+}
+
+/**
  * Shows a sync status notification (desktop: standard `Notice`, mobile: compact floating toast).
  * 显示同步状态通知（桌面端用标准 `Notice`，移动端用右上角小型 toast）。
  *
@@ -70,6 +133,16 @@ export function showSyncNotice(message: string, duration: number = 2500): SyncNo
       toast.addEventListener("animationend", () => toast.remove(), { once: true })
     }
   }
+
+  const dismissImmediately = () => {
+    if (hideTimeout !== null) window.clearTimeout(hideTimeout)
+    toast.remove()
+  }
+
+  enableToastSwipe(toast, dismissImmediately)
+  toast.setAttribute("role", "button")
+  toast.tabIndex = 0
+  toast.addEventListener("click", dismissImmediately)
 
   if (duration > 0) {
     hideTimeout = window.setTimeout(startHide, duration)

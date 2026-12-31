@@ -2184,8 +2184,25 @@
   justify-content: center;
   align-items: center;
   text-align: center;
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: pan-y pinch-zoom;
   animation: fns-toast-fade-in 0.2s ease-out;
+  translate: var(--fns-swipe-x, 0) 0;
+  transition: translate 150ms ease-out, opacity 150ms ease-out;
+}
+.fns-mobile-toast.is-swiping {
+  transition: none;
+}
+.fns-mobile-toast.is-swiped {
+  pointer-events: none;
+  opacity: 0;
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fns-mobile-toast {
+    transition: none;
+  }
 }
 .fns-mobile-toast.fns-mobile-toast-hiding {
   animation: fns-toast-fade-out 0.3s ease-in forwards;
@@ -5180,5 +5197,3 @@ body .suggestion-container {
 .fns-clickable {
   cursor: pointer;
 }
-
-/*# sourceMappingURL=styles.css.map */
