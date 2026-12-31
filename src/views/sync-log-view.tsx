@@ -318,7 +318,7 @@ const SyncSummaryCard = ({ log, jump }: { log: SyncLog; jump: LogJump }) => {
         if (!counts.upload && !counts.modify && !counts.delete) return null;
         const name = $(`ui.log.category_${category}`);
         const badge = (kind: "upload" | "modify" | "delete", count: number, icon: string) => {
-            if (!count) return null;
+            if (!Number.isSafeInteger(count) || count <= 0) return null;
             const behavior = kind === "modify" ? "download" : kind;
             const action = $(`ui.log.behavior_${behavior}`);
             const label = [name, action, count].join(" · ");

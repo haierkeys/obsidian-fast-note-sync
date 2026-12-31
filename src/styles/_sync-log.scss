@@ -837,6 +837,15 @@
 
     --rail-gap: 6px;
 
+    .fns-summary-title > button.fns-summary-link {
+      min-block-size: 0;
+      block-size: auto;
+      max-inline-size: 100%;
+      line-height: inherit;
+      white-space: normal;
+      text-align: start;
+    }
+
     &.no-changes-card {
       /* 无变更时进一步压扁 / Flatten further when there are no changes */
       padding: 4px 8px;
@@ -963,7 +972,11 @@
         display: flex;
         gap: 4px;
 
-        .fns-summary-badge {
+        button.fns-summary-badge {
+          min-block-size: 0;
+          block-size: auto;
+          line-height: 1.45;
+          font-variant-numeric: tabular-nums;
           font-size: var(--font-ui-smaller);
           padding: 1px 5px;
           border-radius: 3px;
