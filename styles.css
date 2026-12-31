@@ -2668,6 +2668,14 @@
   align-items: center;
   gap: 1px;
 }
+.fns-sync-log-container .fns-sync-summary-card .fns-summary-row .fns-summary-badges button.fns-summary-badge.badge-error {
+  background-color: rgb(var(--color-red-rgb), 0.14);
+  color: var(--text-error);
+}
+.fns-sync-log-container .fns-sync-summary-card .fns-summary-row .fns-summary-badges button.fns-summary-badge.badge-warning {
+  background-color: color-mix(in srgb, var(--text-warning) 14%, transparent);
+  color: var(--text-warning);
+}
 .fns-sync-log-container .fns-sync-summary-card .fns-summary-row .fns-summary-badges button.fns-summary-badge.badge-upload {
   background-color: rgb(var(--color-orange-rgb), 0.1);
   color: var(--color-orange);
@@ -6438,5 +6446,3 @@ body .suggestion-container {
 .fns-clickable {
   cursor: pointer;
 }
-
-/*# sourceMappingURL=styles.css.map */

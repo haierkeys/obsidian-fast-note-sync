@@ -83,6 +83,9 @@ interface SyncSummaryStats {
     hasChanges?: boolean;
     stalled?: boolean;
     failed?: number;
+    warned?: number;
+    errors?: Partial<Record<SummaryCategory, number>>;
+    warnings?: Partial<Record<SummaryCategory, number>>;
     foldersDeleted?: number;
     note?: { upload: number; modify: number; delete: number };
     file?: { upload: number; modify: number; delete: number };
@@ -319,15 +322,19 @@ const SyncSummaryCard = ({ log, jump, plugin }: { log: SyncLog; jump: LogJump; p
     // 辅助渲染每一行，如果该类别没有任何变更，则不显示它（符合“只展示有变化的行”）
     // Helper to render each row. If there are no changes in the category, do not display it (matching "only show changed rows")
     const renderRow = (category: SummaryCategory, counts: { upload: number; modify: number; delete: number }) => {
-        if (!counts.upload && !counts.modify && !counts.delete) return null;
+        const failed = stats.errors?.[category] ?? 0;
+        const warned = stats.warnings?.[category] ?? 0;
+        if (!failed && !warned && !counts.upload && !counts.modify && !counts.delete) return null;
         const name = $(`ui.log.category_${category}`);
-        const badge = (kind: "upload" | "modify" | "delete", count: number, icon: string) => {
+        const badge = (kind: "error" | "warning" | "upload" | "modify" | "delete", count: number, icon: string) => {
             if (!Number.isSafeInteger(count) || count <= 0) return null;
             const behavior = kind === "modify" ? "download" : kind;
-            const action = $(`ui.log.behavior_${behavior}`);
+            const action = behavior === "error" ? $("ui.log.filter_only_failed")
+                : behavior === "warning" ? $("ui.log.filter_only_abnormal") : $(`ui.log.behavior_${behavior}`);
             const label = [name, action, count].join(" · ");
             return <button type="button" className={`fns-summary-badge badge-${kind}`} title={label} aria-label={label}
-                onClick={() => jump({category, behavior})}>
+                onClick={() => jump(behavior === "error" ? {category, onlyFailed: true}
+                    : behavior === "warning" ? {category, onlyAbnormal: true} : {category, behavior})}>
                 <LucideIcon icon={icon} size={13} />{count}
             </button>;
         };
@@ -337,6 +344,8 @@ const SyncSummaryCard = ({ log, jump, plugin }: { log: SyncLog; jump: LogJump; p
                     <SummaryLabel category={category} />
                 </button>
                 <div className="fns-summary-badges">
+                    {badge("error", failed, "circle-x")}
+                    {badge("warning", warned, "triangle-alert")}
                     {badge("upload", counts.upload, "cloud-upload")}
                     {badge("modify", counts.modify, "cloud-download")}
                     {badge("delete", counts.delete, "trash-2")}
@@ -374,7 +383,7 @@ const SyncSummaryCard = ({ log, jump, plugin }: { log: SyncLog; jump: LogJump; p
                 <div className="fns-summary-title">
                     {isFailed ? <button type="button" className="fns-summary-link" onClick={() => jump({onlyFailed: true})}>{failureText}</button> :
                     <span>{stats.direction ? oneWayLabel(stats.direction, syncType === "incremental") + " · " + $(isCancelled ? "ui.status.cancelled" : "ui.status.completed") : titleText}</span>}
-                    {!hasChanges && !isCancelled && !isFailed && (
+                    {!hasChanges && !isCancelled && !isFailed && !stats.warned && (
                         <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 'normal', marginLeft: '6px' }}>
                             ({$("ui.log.summary.no_changes") || "无内容变更"})
                         </span>
@@ -385,9 +394,9 @@ const SyncSummaryCard = ({ log, jump, plugin }: { log: SyncLog; jump: LogJump; p
                     {log.resolvedAt ? <ResolvedTag log={log} /> : <span className={`fns-summary-type-tag is-${statusTone}`}>{statusTag}</span>}
                 </div>
             </div>
-            {hasChanges && !isCancelled && (
+            {(hasChanges || !!stats.failed || !!stats.warned) && !isCancelled && (
                 <div className="fns-summary-rows">
-                    {!!stats.foldersDeleted && renderRow("folder", {upload:0, modify:0, delete:stats.foldersDeleted})}
+                    {renderRow("folder", {upload:0, modify:0, delete:stats.foldersDeleted ?? 0})}
                     {renderRow("note", note)}
                     {renderRow("attachment", file)}
                     {renderRow("config", config)}

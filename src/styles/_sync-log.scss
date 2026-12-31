@@ -1066,6 +1066,16 @@
           align-items: center;
           gap: 1px;
 
+          &.badge-error {
+            background-color: rgb(var(--color-red-rgb), 0.14);
+            color: var(--text-error);
+          }
+
+          &.badge-warning {
+            background-color: color-mix(in srgb, var(--text-warning) 14%, transparent);
+            color: var(--text-warning);
+          }
+
           &.badge-upload {
             background-color: rgb(var(--color-orange-rgb), 0.1);
             color: var(--color-orange);

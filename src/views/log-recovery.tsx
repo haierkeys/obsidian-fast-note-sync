@@ -1,3 +1,4 @@
+import {verifyOpenIssues} from "../lib/sync/verify_log_issues";
 import {Modal, setIcon} from "obsidian";
 import {$} from "../i18n/lang";
 import {startupSync, startupFullSync, startupDeepSync} from "../lib/sync/operator";
@@ -126,7 +127,14 @@ function openSolutions(plugin: RecoveryPlugin, log: SyncLog, title: string) {
             if (!current() || !recoveryChoices(log, plugin).includes(action)) return showSyncNotice($("ui.resolve.changed"));
             if (plugin.isSyncing || plugin.syncState.activeSyncContext) return showSyncNotice($("ui.retry.sync_in_progress"));
             const run = {sync:startupSync, full:startupFullSync, deep:startupDeepSync}[action];
-            void run(plugin);
+            if (action !== "sync" || !path) return void run(plugin);
+            // A skipped transfer may already be in sync. Verify before starting another scan.
+            void verifyOpenIssues(plugin, log).catch(() => false).then(resolved => {
+                if (resolved) return showSyncNotice($("ui.log.resolved"));
+                if (!current() || !recoveryChoices(log, plugin).includes(action)) return showSyncNotice($("ui.resolve.changed"));
+                if (plugin.isSyncing || plugin.syncState.activeSyncContext) return showSyncNotice($("ui.retry.sync_in_progress"));
+                void run(plugin);
+            });
         }, $(name)).open();
     }
 

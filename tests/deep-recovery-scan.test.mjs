@@ -34,7 +34,7 @@ const {scanVaultForSync} = loader.load("src/lib/sync/vault_scanner.ts");
 const {startupDeepSync} = loader.load("src/lib/sync/operator.ts");
 
 function fixture() {
-  const cache = {getValidHash: () => "cached", getPathHash: () => "acknowledged", bulkSetFromScanned: noop};
+  const cache = {scanGuard: () => () => true, getValidHash: () => "cached", getPathHash: () => "acknowledged", bulkSetFromScanned: noop};
   const pending = {clear: noop};
   return {
     app: {vault: {configDir: ".obsidian", getAllLoadedFiles: () => files, adapter: {stat: async () => files[0].stat}}},

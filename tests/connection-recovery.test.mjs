@@ -150,3 +150,80 @@ assert.deepEqual(choices(manager.getLogs()[0]), []);
   assert.ok(!closed("other"));
   batch.dispose();
 }
+
+{
+  const logs = new SyncLogManager();
+  const state = {activeSyncContext: "old", conflictedPaths: new Set(), pendingNoteRenames: new Map(),
+    pendingFileRenames: [], fileDownloadSessions: new Map()};
+  for (const key of ["pendingNoteModifies", "pendingUploadHashes", "pendingNoteDeleteAcks", "pendingFileDeleteAcks",
+    "pendingDeleteNotePaths", "pendingDeleteFilePaths", "pendingConfigModifies", "pendingConfigDeleteAcks", "pendingDeleteConfigPaths"]) {
+    state[key] = new Set();
+  }
+  const bytes = Uint8Array.of(0, 128, 255);
+  const prefix = new TextEncoder().encode("11:2:");
+  const hash = await crypto.subtle.digest("SHA-256", Uint8Array.of(...prefix, ...bytes));
+  const revision = "sha256:" + Buffer.from(hash).toString("hex");
+  let reads = 0, changed = false, mismatch = true, during = () => {};
+  const adapter = {
+    stat: async () => ({type:"file", size:3, mtime:changed && reads ? 5 : 2}),
+    readBinary: async () => {reads++; during(); return bytes.buffer;},
+  };
+  const p = {
+    app: {vault:{adapter}}, syncState:state, getClientName:() => "test",
+    localStorageManager:{syncPathPrefix:"_localStorage/"},
+    settings:{api, vault:"test", apiToken:"a", syncEnabled:true, configSyncEnabled:true},
+    websocket:{isAuth:true, ws:{}, useNoteCommit:() => true, useResourceCommit:() => true,
+      resourceHeads:async (kind, paths) => new Map(paths.map(path => [path, {
+        path, exists:true, deleted:false, lastTime:11, mtime:2, revision:mismatch ? "different" : revision,
+      }]))},
+  };
+  logs.init(p);
+  const add = (id, path, action, status="error", failureIds) =>
+    logs.addOrUpdateLog({id,path,action,status,type:"receive",failureIds}, {skipPersist:true});
+  const row = id => logs.getLogs().find(item => item.id === id);
+  add("old", "else.md", "NoteModify");
+  state.activeSyncContext = "round";
+  add("a","a.md","NoteModify");
+  add("b","b.bin","FileDownload","warning");
+  const counts = {note:1, attachment:0, config:0, folder:0};
+  assert.equal(logs.roundIssues("round", {...counts,note:0,attachment:1}), undefined);
+  const details = logs.roundIssues("round", counts);
+  assert.deepEqual([...details.ids], ["a","b"]);
+  assert.equal(details.warnings.attachment, 1);
+  add("summary", undefined, "SyncSummary", "error", details.ids);
+  state.activeSyncContext = null;
+  const {verifyOpenIssues} = loadTsModule("src/lib/sync/verify_log_issues.ts", {
+    globals:{crypto, TextEncoder}, mocks:{
+      obsidian:{normalizePath:s=>s},
+      "../utils/helpers":{isExternalDocumentPath:()=>false, isLargeBinarySyncRisk:()=>false,
+        isPathExcluded:()=>false, configIsPathExcluded:()=>false, isPathInConfigSyncDirs:path=>path.startsWith(".obsidian/")},
+      "./sync_log_manager":{SyncLogManager:{getInstance:()=>logs}},
+      "./operator_file":{hasPendingDownloadCommit:()=>false}, "./file/file_runtime":{isPluginUnloading:false},
+    },
+  });
+  assert.equal(await verifyOpenIssues(p, row("a")), false, "mismatch");
+  mismatch = false;
+  changed = true;
+  reads = 0;
+  assert.equal(await verifyOpenIssues(p, row("a")), false, "changed during read");
+  changed = false;
+  during = () => {p.settings.apiToken = "other";};
+  assert.equal(await verifyOpenIssues(p, row("a")), false, "account switch");
+  p.settings.apiToken = "a";
+  during = () => {};
+  state.pendingNoteRenames.set("x", {oldPath:"a.md", newPath:"new.md"});
+  state.fileDownloadSessions.set("y", {path:"b.bin"});
+  await verifyOpenIssues(p);
+  assert.ok(!row("a").resolvedAt && !row("b").resolvedAt && !row("summary").resolvedAt);
+  state.pendingNoteRenames.clear();
+  assert.equal(await verifyOpenIssues(p, row("a")), true);
+  assert.ok(!row("summary").resolvedAt);
+  state.fileDownloadSessions.clear();
+  during = () => add("new","b.bin","FileDownload");
+  await verifyOpenIssues(p);
+  assert.ok(row("summary").resolvedAt && row("b").resolvedAt && !row("new").resolvedAt);
+  during = () => {};
+  add("config",".obsidian/app.json","ConfigModify");
+  await verifyOpenIssues(p);
+  assert.ok(row("config").resolvedAt);
+}

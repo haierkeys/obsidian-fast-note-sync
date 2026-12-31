@@ -55,6 +55,7 @@ export interface SyncLog {
     code?: number;
     localDelete?: boolean;
     failureIds?: readonly string[];
+    issueContext?: string;
     id: string;
     timestamp: number;
     type: LogType;
@@ -434,7 +435,50 @@ export class SyncLogManager {
                 this.resolveFailures(["ConfigMtime","SettingModify","SettingModifyCheck","SettingSyncModify","ConfigAppliedScan","ConfigAppliedLive","ConfigModify","SettingCommit","SettingCommitAck","SettingCommitDelete","SettingCommitDeleteAck","ConfigModifyConflict"],event.path,event.vault,"receive");
             }
         }
+        if (log.failureIds?.length && this.settleSummaries(vault)) this.notifyFailedCountListeners();
         this.notify();
+    }
+
+    public openPathIssues() {
+        const rows: SyncLog[] = [];
+        for (const [path, ids] of this.openFailures) {
+            if (!path) continue;
+            for (const id of ids.keys()) {
+                const row = this.logs.get(id);
+                if (row && this.canRecover(row)) rows.push(row);
+            }
+        }
+        return rows;
+    }
+
+    // Task counts alone do not identify failed paths. Link only an exact per-category match.
+    public roundIssues(context: string | null, errors: Record<"note" | "attachment" | "config" | "folder", number>) {
+        if (!context) return;
+        const remaining = {...errors};
+        const warnings = {note: 0, attachment: 0, config: 0, folder: 0};
+        const ids: string[] = [];
+        for (const row of this.logs.values()) {
+            if (row.issueContext !== context || row.vault !== this.plugin?.settings.vault ||
+                (row.status !== "error" && row.status !== "warning")) continue;
+            if (!row.path || row.category === "summary" || row.category === "other") return;
+            if (row.status === "warning") warnings[row.category]++;
+            else if (--remaining[row.category] < 0) return;
+            ids.push(row.id);
+        }
+        if (ids.length && Object.values(remaining).every(n => n === 0)) return {ids, warnings};
+    }
+
+    private settleSummaries(vault?: string) {
+        let unread = false;
+        for (const [id, server] of this.openFailures.get("") ?? []) {
+            const row = this.logs.get(id);
+            if (!row?.failureIds?.length || row.vault !== vault || server !== (this.plugin?.settings.api || "")) continue;
+            if (!row.failureIds.every(child => !!this.logs.get(child)?.resolvedAt)) continue;
+            this.logs.set(id, {...row, resolvedAt: Date.now()});
+            this.untrack(row);
+            if (this.unreadFailures.delete(id)) unread = true;
+        }
+        return unread;
     }
 
     public scanFailuresFor(context: string | null, count: number) {
@@ -444,6 +488,7 @@ export class SyncLogManager {
     }
 
     private track(log: SyncLog, server = this.plugin?.settings.api || "") {
+        log.issueContext ??= this.plugin?.syncState?.activeSyncContext ?? undefined;
         const path = log.path || "";
         let rows = this.openFailures.get(path);
         if (!rows) {
@@ -480,17 +525,7 @@ export class SyncLogManager {
             if (this.unreadFailures.delete(id)) unread = true;
             changed = true;
         }
-        // A summary is recoverable only when every counted failure has direct evidence.
-        if (changed) {
-            for (const [id,server] of this.openFailures.get("") ?? []) {
-                const row = this.logs.get(id);
-                if (!row?.failureIds?.length || row.vault !== vault || server !== (this.plugin?.settings.api || "")) continue;
-                if (!row.failureIds.every(child => !!this.logs.get(child)?.resolvedAt)) continue;
-                this.logs.set(id,{...row,resolvedAt:Date.now()});
-                this.untrack(row);
-                if (this.unreadFailures.delete(id)) unread = true;
-            }
-        }
+        if (changed && this.settleSummaries(vault)) unread = true;
         if (unread) this.notifyFailedCountListeners();
         if (changed) this.notify();
     }
@@ -522,15 +557,7 @@ export class SyncLogManager {
         }
 
         if (resolvedCount > 0) {
-            for (const [id, server] of Array.from((this.openFailures.get("") ?? new Map<string, string>()).entries())) {
-                const row = this.logs.get(id);
-                if (!row?.failureIds?.length || row.vault !== vault || server !== currentServer) continue;
-                if (!row.failureIds.every(child => !!this.logs.get(child)?.resolvedAt)) continue;
-                this.logs.set(id, { ...row, resolvedAt: now });
-                this.untrack(row);
-                if (this.unreadFailures.delete(id)) unread = true;
-            }
-            if (unread) this.notifyFailedCountListeners();
+            if (this.settleSummaries(vault) || unread) this.notifyFailedCountListeners();
             this.notify();
         }
         return resolvedCount;

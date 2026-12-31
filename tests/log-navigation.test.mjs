@@ -98,3 +98,13 @@ test("a pending failed-only jump respects category and can return to all logs", 
     back.onClick();
     assert.equal(render().nodes.filter(node => node["data-log-id"]).length, 3);
 });
+
+test("issue-only summaries show compact category buttons and omit zero counts", () => {
+    const render = mount([{...summary,status:"error",message:JSON.stringify({
+        hasChanges:false, failed:1, errors:{config:1}, warnings:{attachment:1}, warned:1,
+    })}]);
+    const badges = render().nodes.filter(n => n.className?.startsWith("fns-summary-badge "));
+    assert.deepEqual(badges.map(b => b.className), ["fns-summary-badge badge-warning", "fns-summary-badge badge-error"]);
+    badges[1].onClick();
+    assert.ok(render().back);
+});
