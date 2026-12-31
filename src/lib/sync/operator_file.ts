@@ -342,31 +342,37 @@ export const fileModify = async function (
   plugin: FastSync,
   eventEnter: boolean = false,
   forceCheck = false,
-) {
-  if (plugin.settings.syncEnabled == false || plugin.settings.readonlySyncEnabled) return;
-  if (!(file instanceof TFile)) return;
-  if (file.path.endsWith(".md")) return;
-  if (eventEnter && plugin.isIgnoredFile(file.path)) return;
-  if (isPathExcluded(file.path, plugin)) return;
-  if (!forceCheck && plugin.syncOutbox?.protected(normalizePath(file.path))) return;
+  options?: { baseHash?: string; current?: () => boolean },
+): Promise<boolean> {
+  if (plugin.settings.syncEnabled == false || plugin.settings.readonlySyncEnabled) return false;
+  if (!(file instanceof TFile)) return false;
+  if (file.path.endsWith(".md")) return false;
+  if (eventEnter && plugin.isIgnoredFile(file.path)) return false;
+  if (isPathExcluded(file.path, plugin)) return false;
+  if (options?.current && !options.current()) return false;
+  if (!forceCheck && plugin.syncOutbox?.protected(normalizePath(file.path))) return false;
   const runtime = getSyncRuntime(plugin);
   // The last download write was interrupted and the local file may be truncated: don't upload it
   // 上次下载写盘被打断，本地文件可能残缺：不上传，等重新下载覆盖
   if (runtime.downloadCommits.hasPending(plugin, file.path)) {
     dump(`Skip file modify: previous download write was interrupted: ${file.path}`);
-    return;
+    return false;
   }
 
   if (isLargeBinarySyncRisk(file.stat.size, plugin)) {
     dump(`Skip file modify for large attachment (${describeBinarySyncLimit(plugin)} limit): ${file.path}`, file.stat.size);
     runtime.downloadStorage.notifyLargeFileSkipped(plugin, file.path, file.stat.size, `Fast Note Sync skipped large file: ${file.path}`);
-    return;
+    return false;
   }
 
+  let sent = false;
   await plugin.lockManager.withLock(file.path, async () => {
+    if (options?.current && !options.current()) return;
     plugin.addIgnoredFile(file.path);
     try {
-      const baseHash = plugin.fileHashManager.getPathHash(file.path);
+      // A conflict resolution pins the exact tombstone revision it was shown for.
+      // 冲突解决会固定使用用户看到的那一个墓碑版本号。
+      const baseHash = options?.baseHash ?? plugin.fileHashManager.getPathHash(file.path);
       const lastSyncMtime = plugin.lastSyncMtime.get(file.path);
 
       // Optimization: try reading a valid hash from cache first
@@ -392,6 +398,7 @@ export const fileModify = async function (
           return;
         }
       }
+      if (options?.current && !options.current()) return;
 
       const data = {
         vault: plugin.settings.vault,
@@ -413,14 +420,16 @@ export const fileModify = async function (
       plugin.localStorageManager.savePending("pendingUploadHashes", plugin.pendingUploadHashes);
       if (!await plugin.concurrencyLimiter.waitForSlot(file.path)) return;
       runtime.uploadTracker.setContext(file.path, plugin.syncState.activeSyncContext);
-      runtime.uploadTracker.armAckTimeout(file.path, plugin, (target, p) => fileModify(target, p, false, true));
+      runtime.uploadTracker.armAckTimeout(file.path, plugin, async (target, p) => { await fileModify(target, p, false, true); });
       if (plugin.websocket?.useResourceCommit?.()) plugin.syncOutbox?.edit(normalizePath(file.path), contentHash);
       void plugin.websocket.SendMessage("FileUploadCheck", data);
+      sent = true;
       dump(`File modify check sent`, data.path, data.contentHash);
     } finally {
       plugin.removeIgnoredFile(file.path);
     }
   }, { maxRetries: 5, retryInterval: 50 });
+  return sent;
 };
 
 /**
@@ -890,7 +899,7 @@ export const receiveFileUpload = async function (data: FileUploadMessage, plugin
 
       content = null;
       if (!uploadState.cancelled && runtime.uploadTracker.hasSession(data.sessionId)) {
-        runtime.uploadTracker.armAckTimeout(data.path, plugin, (target, p) => fileModify(target, p, false, true));
+        runtime.uploadTracker.armAckTimeout(data.path, plugin, async (target, p) => { await fileModify(target, p, false, true); });
       }
 
       if (plugin.settings.cloudPreviewEnabled && plugin.settings.cloudPreviewAutoDeleteLocal) {
@@ -2045,6 +2054,6 @@ export const receiveFileUploadSessionNotFound = function (sessionId: string, plu
   const runtime = getSyncRuntime(plugin);
   const path = runtime.uploadTracker.getPathBySession(sessionId);
   if (path) {
-    runtime.uploadTracker.recoverUpload(path, plugin, (target, p) => fileModify(target, p, false, true));
+    runtime.uploadTracker.recoverUpload(path, plugin, async (target, p) => { await fileModify(target, p, false, true); });
   }
 };

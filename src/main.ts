@@ -978,6 +978,7 @@ export default class FastSync extends Plugin {
     this.websocket = new WebSocketManager(this)
 
     await this.loadSettings()
+    await this.syncOutbox.prepareMobile()
 
     // Diagnostic-log redaction context, read on every redaction so mid-session setting
     // changes are honoured. The vault base path is unavailable on mobile and stays empty.
@@ -1310,6 +1311,7 @@ export default class FastSync extends Plugin {
     // 取消当前正在进行的同步，重置运行时状态。
     cancelSync(this)
     this.syncOutbox.stop()
+    this.syncOutbox.closeMobile()
     abortAllFileOperations(this)
     this.localStorageManager?.stopWatch()
     this.shareIndicatorManager?.unload()
@@ -1540,6 +1542,7 @@ export default class FastSync extends Plugin {
         this.externalSettingsDirty = false
         const before = JSON.stringify(this.settings)
         await this.loadSettings()
+        await this.syncOutbox?.prepareMobile?.()
         if (JSON.stringify(this.settings) !== before) {
           await this.saveSettings()
         }
@@ -1632,6 +1635,7 @@ export default class FastSync extends Plugin {
    */
   async saveAndReloadServices(setItem: string = "") {
     await this.saveSettings()
+    await this.syncOutbox?.prepareMobile?.()
     this.reloadServices(true, setItem)
   }
 

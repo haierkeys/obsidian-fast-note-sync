@@ -1,4 +1,9 @@
 import assert from "node:assert/strict";
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { webcrypto } from "node:crypto";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { createTsLoader } from "./helpers/load_ts.mjs";
 
@@ -24,7 +29,7 @@ const textBytes = text => new TextEncoder().encode(text).buffer;
 
 function fixture(options = {}) {
   const calls = [];
-  const saved = new Map();
+  const saved = options.saved ?? new Map();
   const baseline = new Map(options.baseline ?? []);
   const invalidHashes = new Map();
   const files = new Map();
@@ -36,6 +41,7 @@ function fixture(options = {}) {
   const heads = new Map();
   const notices = [];
   const errors = [];
+  const badge = { updates: 0 };
   let ops = {};
   const helpers = {
     dumpError: (message, error) => errors.push([message, error instanceof Error ? error.stack : error]),
@@ -45,11 +51,26 @@ function fixture(options = {}) {
     isPathExcluded: () => false,
     isFolderSyncPathExcluded: () => false,
     isLargeBinarySyncRisk: () => false,
+    vaultDelete: async (_vault, file) => { files.delete(file.path); },
     showSyncNotice: (message, duration) => notices.push([message, duration]),
   };
+  const windowObj = { setTimeout: () => 1, clearTimeout: noop };
+  if (options.mobileDB) {
+    windowObj.Capacitor = { isNativePlatform: () => true };
+    windowObj.indexedDB = options.mobileDB;
+  }
+  if (options.profile) {
+    const require = createRequire(import.meta.url);
+    windowObj.require = id => id === "electron"
+      ? { remote: { app: { getPath: () => options.profile } } } : require(id);
+  }
   const loader = createTsLoader({
     fallbackEmpty: true,
-    globals: { window: { setTimeout: () => 1, clearTimeout: noop } },
+    globals: {
+      window: windowObj,
+      crypto: globalThis.crypto ?? webcrypto,
+      structuredClone: globalThis.structuredClone,
+    },
     mocks: id => {
       if (id === "obsidian") {
         return { TFile, TFolder, normalizePath: p => String(p).replace(/\\/g, "/") };
@@ -74,9 +95,12 @@ function fixture(options = {}) {
       }
       if (id.endsWith("operator_file")) {
         return {
-          fileModify: async (file, _plugin, _eventEnter, force) => {
-            calls.push(["fileModify", file.path, !!force]);
-            await ops.fileModify?.(file);
+          fileModify: async (file, _plugin, _eventEnter, force, options) => {
+            const entry = ["fileModify", file.path, !!force];
+            if (options?.baseHash) entry.push(options.baseHash);
+            calls.push(entry);
+            await ops.fileModify?.(file, options);
+            return true;
           },
           fileRename: async (file, from, _plugin, _eventEnter) => {
             calls.push(["fileRename", from, file.path]);
@@ -155,7 +179,15 @@ function fixture(options = {}) {
       },
       removeFileHash: path => { baseline.delete(path); invalidHashes.delete(path + ":cache"); },
     },
+    lockManager: { withLock: async (_path, fn) => await fn() },
+    addIgnoredFile: noop,
+    removeIgnoredFile: noop,
+    lastSyncMtime: new Map(),
+    pendingNoteSendSnapshots: new Map(),
+    statusBarManager: { updateConflictBadge: () => { badge.updates++; } },
     app: {
+      ...(options.appId ? { appId: options.appId } : {}),
+      fileManager: { trashFile: async file => { files.delete(file.path); } },
       loadLocalStorage: key => saved.get(key) ?? null,
       saveLocalStorage: (key, value) => value === null ? saved.delete(key) : saved.set(key, value),
       vault: {
@@ -194,7 +226,7 @@ function fixture(options = {}) {
   };
   return {
     plugin, outbox, calls, saved, baseline, files, folders, partial, review, inflightNotes, inflightFiles,
-    heads, notices, errors, rows, setFile, setFolder, setHead,
+    heads, notices, errors, badge, rows, setFile, setFolder, setHead,
     setOps: value => { ops = value; },
     load: () => {
       const instance = new SyncOutbox(plugin);
@@ -398,4 +430,227 @@ test("outbox edit records sent bytes for in-flight uploads and file moves track 
   f.outbox.move("old.dat", "new.dat");
   assert.equal(f.outbox.movingFile("old.dat", "new.dat"), true);
   assert.equal(f.rows()[0].base, "partial-base");
+});
+
+async function manifestOf(text) {
+  const bytes = new TextEncoder().encode(text);
+  const digest = await webcrypto.subtle.digest("SHA-256", bytes);
+  return `${bytes.byteLength}:${Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+test("outbox cleans stale intermediate-path drafts only after verifying heads and disk state", async () => {
+  const f = fixture();
+  f.outbox.edit("seed.md");
+  const key = [...f.saved.keys()].find(k => k.startsWith("fns-note-outbox-v1-"));
+  const absent = { exists: false, deleted: false, revision: "absent" };
+  f.saved.set(key, JSON.stringify([
+    { from: "mid/a.md", to: "end/a.md", blocked: true },
+    { from: "mid2/a.md", to: "end/a.md", blocked: true },
+    { from: "end/a.md", to: "end/a.md", changed: true },
+    { from: "mid/gone.md", to: "end/gone.md" },
+    { from: "mid/b.md", to: "end/b.md", blocked: true },
+    { from: "mid/local.md", to: "end/local.md" },
+    { from: "mid/src.md", to: "end/src.md" },
+    { from: "mid/mismatch.md", to: "end/mismatch.md", blocked: true },
+    { from: "prior.md", to: "gone.md", sent: "in-flight" },
+    { from: "real.md", to: "missing.md", base: "real" },
+    { from: "from.md", to: "to.md", changed: true },
+    { from: "deleted.md", to: "lost.md" },
+  ]));
+  const outbox = f.load();
+  for (const path of ["mid/a.md", "mid2/a.md", "mid/gone.md", "mid/b.md", "mid/local.md",
+    "mid/mismatch.md", "prior.md", "real.md", "from.md", "end/gone.md", "end/local.md", "lost.md"]) {
+    f.setHead(path, absent);
+  }
+  f.setHead("end/a.md", { contentHash: hashText("body") });
+  f.setHead("end/b.md", { contentHash: hashText("body") });
+  f.setHead("mid/src.md", { contentHash: hashText("remote") });
+  f.setHead("end/src.md", { contentHash: hashText("remote") });
+  f.setHead("end/mismatch.md", { contentHash: hashText("other") });
+  f.setHead("gone.md", { contentHash: hashText("other") });
+  f.setHead("missing.md", { contentHash: hashText("other") });
+  f.setHead("to.md", { contentHash: hashText("other") });
+  f.setHead("deleted.md", { exists: false, deleted: true, revision: "deleted:3011" });
+  f.setFile("end/a.md", "body");
+  f.setFile("end/b.md", "body");
+  f.setFile("end/mismatch.md", "body");
+  f.setFile("mid/local.md", "draft");
+  await outbox.recover();
+  assert.deepEqual([...outbox.jobs.keys()].sort(), [
+    "deleted.md", "from.md", "mid/local.md", "mid/mismatch.md", "mid/src.md", "prior.md", "real.md",
+  ].sort());
+  assert.equal(f.calls.some(([name]) => name === "noteModify" || name === "fileModify"), false);
+});
+
+test("attachment conflict binds keep-local and confirmed-delete to the displayed deletion", async () => {
+  const deleted = { exists: false, deleted: true, revision: "deleted:3010" };
+  const f = fixture();
+  f.setFile("x.dat", "ab");
+  f.setHead("x.dat", { ...deleted });
+  f.outbox.edit("x.dat");
+  await f.outbox.recover();
+  const items = f.outbox.attachmentConflicts();
+  assert.equal(items.length, 1);
+  const item = items[0];
+  assert.deepEqual({ path: item.path, revision: item.revision }, { path: "x.dat", revision: "deleted:3010" });
+  assert.equal(item.manifest, await manifestOf("ab"));
+  assert.equal(f.rows()[0].blocked, true);
+  assert.ok(f.badge.updates > 0);
+
+  const r = f.load();
+  assert.equal(r.attachmentConflicts().length, 1, "conflict survives restart");
+  f.setHead("x.dat", { exists: false, deleted: true, revision: "deleted:3011" });
+  assert.equal(await r.resolveAttachment(item, "delete"), false, "stale revision rejected");
+  f.setHead("x.dat", { ...deleted });
+  const file = f.files.get("x.dat");
+  file.content = "ac";
+  assert.equal(await r.resolveAttachment(item, "delete"), false, "changed bytes rejected");
+  assert.equal(f.files.has("x.dat"), true);
+  file.content = "ab";
+  f.plugin.settings.readonlySyncEnabled = true;
+  assert.equal(await r.resolveAttachment(item, "delete"), false);
+  f.plugin.settings.readonlySyncEnabled = false;
+  assert.equal(await r.resolveAttachment(item, "delete"), true);
+  assert.equal(f.files.has("x.dat"), false);
+  assert.equal(r.jobs.size, 0);
+  assert.deepEqual(f.rows(), []);
+  assert.equal(f.calls.some(([name]) => name === "fileDeleteByPath"), false);
+
+  const g = fixture();
+  g.setFile("y.dat", "ab");
+  g.setHead("y.dat", { ...deleted });
+  g.outbox.edit("y.dat");
+  await g.outbox.recover();
+  const keep = g.outbox.attachmentConflicts()[0];
+  assert.equal(await g.outbox.resolveAttachment(keep, "local"), true);
+  assert.deepEqual(g.calls[0], ["fileModify", "y.dat", true, "deleted:3010"]);
+  g.outbox.edit("y.dat", hashBytes(textBytes("ab")));
+  g.outbox.ackEdit("y.dat", hashBytes(textBytes("ab")), keep.manifest);
+  assert.deepEqual(g.rows(), []);
+});
+
+test("mobile outbox commits deltas to IndexedDB before browser storage flush and ignores stale copies", async () => {
+  const databases = new Map();
+  function request(result) {
+    const req = { result };
+    queueMicrotask(() => req.onsuccess());
+    return req;
+  }
+  const mobileDB = { open(name) {
+    if (!databases.has(name)) databases.set(name, new Map());
+    const rows = databases.get(name);
+    return request({ close: noop, transaction: (table, mode, options) => {
+      assert.equal(table, "operations");
+      if (mode === "readwrite") assert.equal(options.durability, "strict");
+      return { objectStore: () => ({
+        getAll: () => request(structuredClone([...rows.values()])),
+        put: (row, key) => rows.set(key, structuredClone(row)),
+        clear: () => rows.clear(), delete: key => rows.delete(key),
+      }) };
+    } });
+  } };
+  const boot = async (stale = new Map()) => {
+    const f = fixture({ mobileDB, appId: "mobile-test", saved: new Map() });
+    for (const [key, value] of stale) f.saved.set(key, value);
+    await f.outbox.prepareMobile();
+    return f;
+  };
+  const h = await boot(), q = h.outbox;
+  for (let i = 0; i < 60; i++) q.edit("item" + i + ".md");
+  q.move("item0.md", "moved.md");
+  q.move("x.bin", "y.bin");
+  q.move("folder", "dir", "folder");
+  assert.equal(q.jobs.size, 62);
+  const r = (await boot()).outbox;
+  assert.equal(r.jobs.size, 62);
+  assert.equal(r.jobs.get("item0.md").to, "moved.md");
+  assert.equal(r.jobs.get("x.bin").to, "y.bin");
+  assert.equal(r.jobs.get("folder").to, "dir");
+  q.closeMobile();
+  const stale = new Map(h.saved);
+  assert.equal(JSON.parse(stale.get(q.key)).length, 62);
+  for (const intent of [...r.jobs.values()]) r.conflict(intent.to);
+  assert.equal(r.jobs.size, 0);
+  const t = (await boot(stale)).outbox;
+  assert.equal(t.jobs.size, 0);
+});
+
+test("outbox: switching account, server or vault during a heads request cancels replay before commit", async () => {
+  for (const key of ["apiToken", "api", "vault"]) {
+    const f = fixture();
+    f.setFile("pending.md", "original");
+    f.setHead("pending.md", { contentHash: hashText("remote") });
+    f.outbox.edit("pending.md");
+    const previous = f.plugin.settings[key];
+    const heads = f.plugin.websocket.resourceHeads;
+    let interrupted = false;
+    f.plugin.websocket.resourceHeads = async (kind, paths) => {
+      const result = await heads(kind, paths);
+      interrupted = true;
+      f.plugin.settings[key] = "changed";
+      return result;
+    };
+    await f.outbox.recover();
+    assert.ok(interrupted);
+    assert.deepEqual(f.calls, []);
+    f.outbox.protected("pending.md");
+    assert.equal(f.outbox.jobs.size, 0);
+    f.plugin.settings[key] = previous;
+    f.plugin.websocket.resourceHeads = heads;
+    f.outbox.protected("pending.md");
+    assert.equal(f.outbox.jobs.size, 1);
+    await f.outbox.recover();
+    assert.deepEqual(f.calls, [["noteModify", "pending.md", false]]);
+  }
+});
+
+test("desktop queue survives lost browser writes and an empty snapshot supersedes stale intents", t => {
+  const profile = mkdtempSync(join(tmpdir(), "fns-outbox-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const boot = (appId = "a") => fixture({ profile, appId });
+  const h = boot();
+  h.outbox.move("draft.md", "mid.md");
+  const stale = new Map(h.saved);
+  h.outbox.move("mid.md", "final.md");
+  const next = boot();
+  next.setFile("final.md", "saved");
+  assert.equal(next.outbox.destination("draft.md"), "final.md");
+  assert.equal(boot("b").outbox.protected("draft.md"), false);
+  next.outbox.conflict("final.md");
+  const settled = boot();
+  for (const [k, v] of stale) settled.saved.set(k, v);
+  assert.equal(settled.outbox.protected("draft.md"), false);
+});
+
+test("desktop delta writes stay bounded and recover from a torn final operation", t => {
+  const profile = mkdtempSync(join(tmpdir(), "fns-outbox-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const boot = () => fixture({ profile, appId: "test" }).outbox;
+  const q = boot();
+  for (let i = 0; i < 500; i++) q.edit("path" + i + ".md");
+  const dir = join(profile, "fast-note-sync-outbox");
+  const file = join(dir, readdirSync(dir)[0]);
+  assert.ok(readFileSync(file).length < 100000);
+  appendFileSync(file, '["path0.md",{"from":');
+  const next = boot();
+  next.conflict("path1.md");
+  const last = boot();
+  last.protected("path1.md");
+  assert.equal(last.jobs.size, 499);
+  assert.equal(last.jobs.has("path0.md"), true);
+  assert.equal(last.jobs.has("path1.md"), false);
+});
+
+test("segmented browser snapshots restore and retire every entry after a restart", () => {
+  const f = fixture();
+  let writes = 0;
+  const save = f.plugin.app.saveLocalStorage;
+  f.plugin.app.saveLocalStorage = (key, data) => { writes += data?.length ?? 0; save(key, data); };
+  for (let i = 0; i < 500; i++) f.outbox.edit("p" + i + ".md");
+  assert.ok(writes < 1500000);
+  const r = f.load();
+  r.edit("p0.md");
+  assert.equal(r.jobs.size, 500);
+  for (let i = 0; i < 500; i++) r.conflict("p" + i + ".md");
+  assert.equal([...f.saved.keys()].some(k => k.startsWith("fns-note-outbox-v1-")), false);
 });
