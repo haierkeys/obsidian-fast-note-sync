@@ -62,12 +62,12 @@ export class SyncLogView extends ItemView {
     }
 }
 
-function filterMenuTitle(doc: Document, label: string, count: number) {
+function filterMenuTitle(label: string, count: number) {
     if (!count) return label;
-    const title = doc.createDocumentFragment();
-    title.append(label);
-    title.createSpan({ cls: "fns-sync-log-filter-count", text: String(count) });
-    return title;
+    return createFragment((title) => {
+        title.append(label);
+        title.createSpan({ cls: "fns-sync-log-filter-count", text: String(count) });
+    });
 }
 
 function FilterGroupLabel({ label, count }: { label: string; count: number }) {
@@ -322,7 +322,7 @@ const SyncSummaryCard = ({ log, jump, plugin }: { log: SyncLog; jump: LogJump; p
         if (!counts.upload && !counts.modify && !counts.delete) return null;
         const name = $(`ui.log.category_${category}`);
         const badge = (kind: "upload" | "modify" | "delete", count: number, icon: string) => {
-            if (!count) return null;
+            if (!Number.isSafeInteger(count) || count <= 0) return null;
             const behavior = kind === "modify" ? "download" : kind;
             const action = $(`ui.log.behavior_${behavior}`);
             const label = [name, action, count].join(" · ");
@@ -1112,7 +1112,7 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
         // 类别筛选子菜单
         menu.addItem((item: MenuItem) => {
             const internalItem = item as MenuItemWithInternal;
-            internalItem.setTitle(filterMenuTitle(trigger.ownerDocument, $("ui.log.filter_category"), counts.category))
+            internalItem.setTitle(filterMenuTitle($("ui.log.filter_category"), counts.category))
                 .setIcon("layers")
                 .setSection("category");
             
@@ -1135,7 +1135,7 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
         // 行为筛选子菜单（上传 / 下载 / 删除 / 重命名 / 冲突）
         menu.addItem((item: MenuItem) => {
             const internalItem = item as MenuItemWithInternal;
-            internalItem.setTitle(filterMenuTitle(trigger.ownerDocument, $("ui.log.filter_behavior"), counts.behavior))
+            internalItem.setTitle(filterMenuTitle($("ui.log.filter_behavior"), counts.behavior))
                 .setIcon("activity")
                 .setSection("behavior");
 
@@ -1156,7 +1156,7 @@ export const SyncLogComponent = ({ plugin, viewLeaf }: { plugin: FastSync; viewL
             .setChecked(!!plugin.settings.syncLogUnlimited).onClick(() => { void toggleUnlimitedLogs(); }));
         if (developer) menu.addItem((item: MenuItem) => {
             const internalItem = item as MenuItemWithInternal;
-            internalItem.setTitle(filterMenuTitle(trigger.ownerDocument, $("ui.log.filter_type"), counts.type))
+            internalItem.setTitle(filterMenuTitle($("ui.log.filter_type"), counts.type))
                 .setIcon("arrow-up-down")
                 .setSection("type");
             

@@ -2537,6 +2537,14 @@
   box-shadow: inset 0 0 0 1px var(--background-modifier-border);
   --rail-gap: 6px;
 }
+.fns-sync-log-container .fns-sync-summary-card .fns-summary-title > button.fns-summary-link {
+  min-block-size: 0;
+  block-size: auto;
+  max-inline-size: 100%;
+  line-height: inherit;
+  white-space: normal;
+  text-align: start;
+}
 .fns-sync-log-container .fns-sync-summary-card.no-changes-card {
   /* 无变更时进一步压扁 / Flatten further when there are no changes */
   padding: 4px 8px;
@@ -2647,7 +2655,11 @@
   display: flex;
   gap: 4px;
 }
-.fns-sync-log-container .fns-sync-summary-card .fns-summary-row .fns-summary-badges .fns-summary-badge {
+.fns-sync-log-container .fns-sync-summary-card .fns-summary-row .fns-summary-badges button.fns-summary-badge {
+  min-block-size: 0;
+  block-size: auto;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
   font-size: var(--font-ui-smaller);
   padding: 1px 5px;
   border-radius: 3px;
@@ -2656,15 +2668,15 @@
   align-items: center;
   gap: 1px;
 }
-.fns-sync-log-container .fns-sync-summary-card .fns-summary-row .fns-summary-badges .fns-summary-badge.badge-upload {
+.fns-sync-log-container .fns-sync-summary-card .fns-summary-row .fns-summary-badges button.fns-summary-badge.badge-upload {
   background-color: rgb(var(--color-orange-rgb), 0.1);
   color: var(--color-orange);
 }
-.fns-sync-log-container .fns-sync-summary-card .fns-summary-row .fns-summary-badges .fns-summary-badge.badge-modify {
+.fns-sync-log-container .fns-sync-summary-card .fns-summary-row .fns-summary-badges button.fns-summary-badge.badge-modify {
   background-color: rgb(var(--color-blue-rgb), 0.1);
   color: var(--color-blue);
 }
-.fns-sync-log-container .fns-sync-summary-card .fns-summary-row .fns-summary-badges .fns-summary-badge.badge-delete {
+.fns-sync-log-container .fns-sync-summary-card .fns-summary-row .fns-summary-badges button.fns-summary-badge.badge-delete {
   background-color: rgb(var(--color-red-rgb), 0.1);
   color: var(--color-red);
 }
