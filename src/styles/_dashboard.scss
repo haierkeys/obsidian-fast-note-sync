@@ -314,7 +314,9 @@ button.fns-floating-status[data-tone="warning"] { --fns-ball-tone: var(--color-o
       gap: var(--size-4-2);
       white-space: normal;
       padding: var(--size-4-2);
-
+      min-inline-size: 0;
+      span:first-child { flex: none; }
+      span:last-child { min-inline-size: 0; overflow-wrap: anywhere; }
       svg { vertical-align: middle; }
     }
   }

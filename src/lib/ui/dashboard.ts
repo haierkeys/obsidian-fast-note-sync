@@ -5,6 +5,12 @@ import { startupSync } from "../sync/operator";
 import { ConflictListModal } from "../../views/conflict-list-modal";
 import { mountStatusControls, type SyncDisplay } from "./floating";
 
+// The attachment outbox is optional on clients without commit support.
+function conflictCount(plugin: FastSync) {
+  const { syncOutbox } = plugin as FastSync & { syncOutbox?: { attachmentConflicts(): readonly unknown[] } };
+  return plugin.syncState.conflictedPaths.size + (syncOutbox?.attachmentConflicts?.().length ?? 0);
+}
+
 const LOCAL_KEY = "fast-note-sync-dashboard";
 const sections = [
   ["metrics", "activity"], ["cumulative", "cloud-sync"], ["stats", "hard-drive"], ["summary", "list-checks"]
@@ -42,7 +48,7 @@ function getDisplay(plugin: FastSync, progress: number): SyncDisplay {
   if (plugin.isSyncing) {
     return { icon: "refresh-cw", label: $("ui.status.syncing") + " " + progress + "%", tone: "active", progress };
   }
-  const conflicts = plugin.syncState.conflictedPaths.size;
+  const conflicts = conflictCount(plugin);
   if (conflicts) return { icon: "git-merge", label: $("ui.menu.conflicts") + " · " + conflicts, tone: "warning" };
   return plugin.websocket.isAuth
     ? { icon: "wifi", label: $("setting.remote.connected"), tone: "idle" }
@@ -251,7 +257,7 @@ export class SyncDashboard {
       detail.setText(plugin.isSyncing ? this.detail :
         [$("ui.tools.device"), ...vaultNames].filter(Boolean).join(" · "));
       sync.disabled = !canStartSync(plugin);
-      conflicts.disabled = !plugin.syncState.conflictedPaths.size;
+      conflicts.disabled = !conflictCount(plugin);
       if (guide) {
         const check = (value: boolean, title: string) => (value ? "✓ " : "○ ") + title;
         remote?.setText([check(!!s.api, $("setting.remote.api_url")), check(!!s.apiToken, $("setting.remote.api_token")),

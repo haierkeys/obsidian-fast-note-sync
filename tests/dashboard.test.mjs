@@ -219,6 +219,18 @@ function createMockElement(tag = "div") {
   const updateView = dashboard.render(root, () => { closedCount++; }, false);
   updateView();
   const body = root.children[0];
+  const conflictButton = body.children[5].children[3];
+  assert.equal(conflictButton.disabled, true);
+  plugin.syncOutbox = { attachmentConflicts: () => [{ path: "a.png" }] };
+  updateView();
+  assert.equal(conflictButton.disabled, false);
+  plugin.syncState.conflictedPaths.add("b.md");
+  updateView();
+  assert.equal(body.children[0].text, "ui.menu.conflicts · 2");
+  plugin.syncState.conflictedPaths.clear();
+  delete plugin.syncOutbox;
+  updateView();
+  assert.equal(conflictButton.disabled, true);
   const detail = body.children[2];
   assert.equal(detail.text, "ui.tools.device · SharedVault", "identical local and remote vault names should be deduplicated");
   localVaultName = "LocalVault";

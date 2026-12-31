@@ -1182,6 +1182,14 @@ button.fns-floating-status[data-tone=warning] {
   gap: var(--size-4-2);
   white-space: normal;
   padding: var(--size-4-2);
+  min-inline-size: 0;
+}
+.fns-dashboard .fns-dashboard-actions button span:first-child {
+  flex: none;
+}
+.fns-dashboard .fns-dashboard-actions button span:last-child {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 .fns-dashboard .fns-dashboard-actions button svg {
   vertical-align: middle;
