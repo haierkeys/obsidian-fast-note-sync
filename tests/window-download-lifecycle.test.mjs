@@ -22,6 +22,7 @@ function createLoader() {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText;
     const req = (id) => {
+      if (id.endsWith("i18n/lang")) return { $: key => key };
       if (id === "obsidian") {
         return { Platform: { isMobile: false }, TFile: class {}, TAbstractFile: class {}, normalizePath: (p) => p };
       }

@@ -151,6 +151,7 @@ test("#359-3: targeted single-domain sync must NOT advance vault-wide cursor or 
 
 test("#359-3: checkSyncCompletion refuses to advance cursor when replayCursorEligibleThisRound is false", () => {
   const completionMod = loadTs("src/lib/sync/sync_completion.ts", (id) => {
+    if (id === "./verify_log_issues") return { verifyOpenIssues: async () => false };
     if (id === "../utils/helpers") return { dump: () => {}, dumpError: () => {}, showSyncNotice: () => {} };
     if (id === "./sync_log_manager") return { SyncLogManager: { getInstance: () => ({ addOrUpdateLog: () => {} }) } };
     if (id === "./operator_file") {
