@@ -22,6 +22,10 @@ export class ConcurrencyLimiter {
     // 针对 FIFO 类型的 ACK（如重命名消息），记录其对应的 Key 顺序。
     private fifoKeys: string[] = [];
 
+    get busy() {
+        return this.activeKeys.size > 0 || this.queue.length > 0;
+    }
+
     /**
      * Create a concurrency limiter bound to the plugin instance.
      * 创建绑定到插件实例的并发管理器。

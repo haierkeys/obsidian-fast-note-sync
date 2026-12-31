@@ -99,7 +99,7 @@ export function checkSyncCompletion(
   ownerContext?: string,
 ): void {
   runCheckSyncCompletion(plugin, intervalId, syncStartTime, ownerContext, () => {
-    void handleSync(plugin, plugin.localStorageManager.getMetadata("isInitSync") as boolean);
+    startupSync(plugin);
   });
 }
 
@@ -152,6 +152,7 @@ export const handleRequestSend = async function (
  * @param plugin FastSync plugin instance / FastSync 插件实例
  */
 export const startupSync = (plugin: FastSync): void => {
+  if (!plugin.isSyncing && plugin.websocket?.deferForMove?.()) return;
   void handleSync(plugin, plugin.localStorageManager.getMetadata("isInitSync") as boolean);
 };
 
@@ -504,6 +505,7 @@ export const handleSync = async function (
   try {
     context = generateUUID();
     plugin.syncState.activeSyncContext = context;
+    plugin.websocket?.beginInventory?.(syncMode === "auto");
     dump(`Sync context generated: ${context}`);
     if (!plugin.menuManager.ribbonIconStatus) {
       plugin.syncState.pendingSyncType = isLoadLastTime ? "incremental" : "full";
@@ -645,6 +647,7 @@ export const handleSync = async function (
       plugin.isSyncRequesting = false;
     }
 
+    if (plugin.syncState.activeSyncContext !== context) return;
     const syncStartTime = Date.now();
     const progressCheckInterval = window.setInterval(() => {
       checkSyncCompletion(plugin, progressCheckInterval, syncStartTime, context);

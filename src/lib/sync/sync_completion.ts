@@ -122,11 +122,11 @@ export function checkSyncCompletion(
     const offlineGuardSkippedThisRound = plugin.syncState.offlineGuardSkippedThisRound;
     const replayCursorEligible = plugin.syncState.replayCursorEligibleThisRound === true;
     plugin.syncState.replayCursorEligibleThisRound = false;
-    plugin.websocket?.finishReplay?.(replayCursorEligible && totalFailed === 0 && !offlineGuardSkippedThisRound);
 
     // The round's downloads have all finished: now its lastTime may be recorded
     // 本轮的下载已全部完成，此时才记录本轮的 lastTime
     applyDeferredFileSyncTime(plugin, plugin.syncState.activeSyncContext);
+    plugin.websocket?.finishReplay?.(replayCursorEligible && totalFailed === 0 && !offlineGuardSkippedThisRound);
     plugin.syncState.activeSyncContext = null;
     plugin.isSyncing = false;
     plugin.syncOutbox?.wake();
@@ -204,7 +204,7 @@ export function checkSyncCompletion(
  * 取消当前正在进行的同步，并重置所有运行时状态。
  * @param plugin Plugin instance / 插件实例
  */
-export function cancelSync(plugin: FastSync): void {
+export function cancelSync(plugin: FastSync, reason: "user" | "incomplete" = "user"): void {
   if (plugin.syncState.progressCheckIntervalId !== null) {
     window.clearInterval(plugin.syncState.progressCheckIntervalId);
     plugin.syncState.progressCheckIntervalId = null;
@@ -265,7 +265,7 @@ export function cancelSync(plugin: FastSync): void {
   plugin.concurrencyLimiter?.clear();
 
   plugin.progressTracker.forceComplete();
-  plugin.updateStatusBar($("ui.status.cancelled") || "Sync Cancelled");
+  plugin.updateStatusBar(reason === "incomplete" ? $("ui.status.failed") : $("ui.status.cancelled") || "Sync Cancelled");
   window.setTimeout(() => plugin.updateStatusBar(""), 10000);
 
   const syncType = plugin.syncState.currentSyncType;
@@ -278,11 +278,11 @@ export function cancelSync(plugin: FastSync): void {
     id: `summary-${Date.now()}`,
     type: "info",
     action: "SyncSummary",
-    status: "cancelled",
+    status: reason === "incomplete" ? "error" : "cancelled",
     message: summaryMessage,
     timestamp: Date.now(),
   });
 
   plugin.isSyncing = false;
-  dump("Sync cancelled by user");
+  dump(reason === "incomplete" ? "Incomplete inventory (439)" : "Sync cancelled by user");
 }

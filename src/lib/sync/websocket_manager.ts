@@ -3,7 +3,9 @@ import type { ConfigSyncData, FileSyncData, FolderSyncData, NoteSyncData } from 
 import { fileModify, handleFileChunkDownload, receiveSyncChunkError, BINARY_PREFIX_FILE_SYNC } from "./operator_file";
 import { dump, showSyncNotice } from "../utils/helpers";
 import { enSendDTOToProtobuf, deReceivePacket } from "../../pb/protobuf_mapper";
-import { receiveOperators } from "./operator";
+import { normalizePath } from "obsidian";
+import { isPluginUnloading } from "./file/file_runtime";
+import { cancelSync, receiveOperators, startupSync } from "./operator";
 import { getSyncRuntime } from "./sync_runtime";
 import { cleanupNoteUploadGuards, clearNoteUploadPathGuard, noteModify } from "./operator_note";
 import { cleanupConfigUploadSnapshots, takeSentConfigUpload } from "./operator_config";
@@ -18,6 +20,15 @@ import { WebSocketHandshakeCoordinator } from "./websocket_handshake";
 
 export type { StructuredMessageData } from "./websocket_types";
 export { formatAuthorizationError } from "./websocket_error_handler";
+
+type ResourceClock = "lastNoteSyncTime" | "lastFileSyncTime" | "lastFolderSyncTime";
+interface InventoryRound {
+  context: string;
+  scope: string;
+  live: Map<string, number>;
+  floors: Map<ResourceClock, number>;
+  pending: Map<ResourceClock, number>;
+}
 
 interface ReplayHeadState {
   scope: string;
@@ -220,6 +231,61 @@ export class WebSocketManager {
     }
   }
 
+  private inventory?: InventoryRound;
+  private catchUpTimer?: number;
+  private pageFailures = 0;
+
+  private inventoryScope() {
+    return JSON.stringify([this.cursorKey(), this.enabledDomainsMask(), this.plugin.settings.apiToken]);
+  }
+
+  // Hold resource clocks until completion, including SyncEnd arriving before the final page.
+  // 末页可能晚于 SyncEnd 到达，仅在整轮完成后提交各资源的时间戳。
+  public deferCheckpoint(field: ResourceClock, value: unknown) {
+    const round = this.inventory;
+    if (!round || round.context !== this.plugin.syncState.activeSyncContext ||
+        typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) return false;
+    round.pending.set(field, Math.max(round.pending.get(field) ?? 0, value));
+    return true;
+  }
+
+  // Legacy scans reset outstanding rename receipts. Let the ACK settle first.
+  public deferForMove() {
+    const p = this.plugin;
+    if (!this.isAuth || !this.ws || p.settings.manualSyncEnabled || !p.settings.syncEnabled ||
+        (!p.pendingNoteRenames?.size && !p.pendingFileRenames?.length)) return false;
+    this.scheduleCatchUp();
+    return true;
+  }
+
+  private scheduleCatchUp(delay = 750) {
+    const p = this.plugin, socket = this.ws, scope = this.inventoryScope();
+    if (!socket || p.settings.manualSyncEnabled || !p.settings.syncEnabled || this.catchUpTimer !== undefined) return;
+    const check = () => {
+      this.catchUpTimer = undefined;
+      if (isPluginUnloading || this.ws !== socket || !this.isAuth || scope !== this.inventoryScope() ||
+          p.settings.manualSyncEnabled || !p.settings.syncEnabled) return;
+      if (p.isSyncing || p.pendingFileRenames?.length || p.pendingNoteRenames?.size ||
+          p.fileDownloadSessions?.size || p.concurrencyLimiter?.busy) {
+        this.catchUpTimer = window.setTimeout(check, 1000);
+        return;
+      }
+      startupSync(p);
+    };
+    this.catchUpTimer = window.setTimeout(check, delay);
+  }
+
+  public beginInventory(eligibleForAdvance: boolean) {
+    if (eligibleForAdvance && this.catchUpTimer !== undefined) {
+      window.clearTimeout(this.catchUpTimer);
+      this.catchUpTimer = undefined;
+    }
+    const context = this.plugin.syncState?.activeSyncContext;
+    this.inventory = eligibleForAdvance && context && this.plugin.settings.syncEnabled
+      ? { context, scope: this.inventoryScope(), live: new Map(), floors: new Map(), pending: new Map() }
+      : undefined;
+  }
+
   // Only rewind an existing watermark. Never advance it on a server hint.
   // 服务端提示只允许回退时间水位，不能替代已落盘的确认。
   public prepareReplay(eligibleForAdvance = true) {
@@ -240,6 +306,21 @@ export class WebSocketManager {
   }
 
   public finishReplay(success: boolean) {
+    const round = this.inventory;
+    this.inventory = undefined;
+    if (round && success) {
+      success = round.scope === this.inventoryScope() && round.context === this.plugin.syncState.activeSyncContext;
+      if (success) {
+        this.pageFailures = 0;
+        for (const [field, end] of round.pending) {
+          this.plugin.localStorageManager.setMetadata(field, Math.min(end, round.floors.get(field) ?? Infinity));
+        }
+        if (round.floors.size) {
+          this.scheduleCatchUp();
+          success = false; // retain the earlier replay cursor until catch-up succeeds
+        }
+      }
+    }
     const head = this.roundHead;
     this.roundHead = undefined;
     if (!head || !success || head.scope !== this.cursorKey()) return;
@@ -345,6 +426,10 @@ export class WebSocketManager {
       onClose: (_client, code, reason) => {
         this.commits?.close();
         this.commits = undefined;
+        this.inventory = undefined;
+        this.pageFailures = 0;
+        if (this.catchUpTimer !== undefined) window.clearTimeout(this.catchUpTimer);
+        this.catchUpTimer = undefined;
         this.head = this.roundHead = undefined;
         this.resolveHeadWaiters();
         if (this.plugin.fileDownloadSessions) {
@@ -699,6 +784,16 @@ export class WebSocketManager {
     }
 
     if (data.code <= 0 || data.code >= 300) {
+      if (data.code === 439 && msgAction === "NoteSync" && data.context && this.isAuth &&
+          data.context === this.plugin.syncState.activeSyncContext && data.context === this.inventory?.context &&
+          this.inventory.scope === this.inventoryScope() && (!data.vault || data.vault === this.plugin.settings.vault)) {
+        // Incomplete inventory: no SyncEnd will follow. Retry from the last committed cursor.
+        if (this.pageFailures < 3 && !this.plugin.settings.manualSyncEnabled) {
+          this.scheduleCatchUp(750 * 2 ** this.pageFailures++);
+        }
+        cancelSync(this.plugin, "incomplete");
+        return;
+      }
       handleWebSocketErrorResponse(data, this.plugin, msgAction);
       return;
     }
@@ -728,6 +823,26 @@ export class WebSocketManager {
       }
       return;
     }
+    const round = this.inventory;
+    const match = round && /^(Note|File|Folder)Sync(Modify|Delete|Rename|Update)$/.exec(msgAction);
+    const kind = match?.[1]?.toLowerCase() as "note" | "file" | "folder" | undefined;
+    const item = data.data;
+    const stamp = item?.lastTime;
+    const time = typeof stamp === "number" && Number.isSafeInteger(stamp) && stamp > 0 ? stamp : 0;
+    const tracked = round && kind && this.isAuth && round.context === this.plugin.syncState.activeSyncContext &&
+      (!data.vault || data.vault === this.plugin.settings.vault) && typeof item?.path === "string" &&
+      round.scope === this.inventoryScope();
+    // The existing context filter defers unsolicited changes. Fence both names before
+    // it drops a live rename, so an older page cannot resurrect the source.
+    if (tracked && !data.context && !data.pageIndex) {
+      const field = `last${match![1]}SyncTime` as ResourceClock;
+      round.floors.set(field, Math.min(round.floors.get(field) ?? Infinity, Math.max(0, time - 1)));
+      for (const path of [item.path, item.oldPath]) {
+        if (!time || typeof path !== "string" || !path) continue;
+        const key = kind + ":" + normalizePath(path);
+        if (round.live.size < 10000 || round.live.has(key)) round.live.set(key, Math.max(time, round.live.get(key) ?? 0));
+      }
+    }
     const filter = this.getMessageFilter();
     if (!filter.shouldAcceptMessage(msgAction, data, this.plugin)) {
       return;
@@ -743,6 +858,12 @@ export class WebSocketManager {
       return;
     }
 
+    if (tracked && data.context === round.context && time &&
+        (round.live.get(kind + ":" + normalizePath(item.path as string)) ?? 0) > time) {
+      this.plugin.recordSyncCompleted(kind, (prepared.payload as { pageIndex?: number }).pageIndex);
+      this.client.notifyActivity();
+      return;
+    }
     void Promise.resolve(handler(prepared.payload, this.plugin)).catch(error => {
       filter.releaseDetailKey(prepared.detailKey);
       dump("Sync handler failed", msgAction, error);
