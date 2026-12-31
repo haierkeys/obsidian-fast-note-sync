@@ -1,4 +1,4 @@
-import { Notice, normalizePath, Platform } from "obsidian";
+import { Notice, normalizePath, Platform, setIcon } from "obsidian";
 import { $ } from "../../i18n/lang";
 import type FastSync from "../../main";
 import { SyncLogManager } from "../sync/sync_log_manager";
@@ -19,7 +19,7 @@ import { SyncLogManager } from "../sync/sync_log_manager";
  * ```
  */
 export const showErrorDialog = function (message: string): void {
-  showSyncNotice(message)
+  showSyncNotice(message, 2500, { tone: "error" })
 }
 
 /**
@@ -31,56 +31,106 @@ export interface SyncNotice {
   hide(): void
 }
 
+export type NoticeTone = "info" | "success" | "error" | "warning"
+
+const NOTICE_TONE_ICONS: Record<NoticeTone, string> = {
+  info: "info",
+  success: "circle-check",
+  error: "circle-x",
+  warning: "alert-triangle",
+}
+
+export interface SyncNoticeOptions {
+  /** Semantic tone: controls the default icon and color. // 语义类型：决定默认图标与颜色 */
+  tone?: NoticeTone
+  /** Leading icon name; pass null to hide. Defaults to the tone icon when tone is set, or no icon when untoned. // 左侧图标名；传 null 可隐藏，指定语义类型时默认取对应图标，未指定则不显示图标 */
+  icon?: string | null
+}
+
+function createNoticeContent(message: string | DocumentFragment, icon: string | null, tone?: NoticeTone): { root: HTMLElement; text: HTMLElement } {
+  const root = activeDocument.createElement("div")
+  root.className = tone ? `fns-notice-content is-${tone}` : "fns-notice-content"
+  if (icon) {
+    const iconEl = root.createSpan({ cls: "fns-notice-icon", attr: { "aria-hidden": "true" } })
+    setIcon(iconEl, icon)
+  }
+  const text = root.createSpan({ cls: "fns-notice-text" })
+  if (typeof message === "string") text.textContent = message
+  else text.appendChild(message)
+  return { root, text }
+}
+
 /**
- * Shows a sync status notification (desktop: standard `Notice`, mobile: compact floating toast).
- * 显示同步状态通知（桌面端用标准 `Notice`，移动端用右上角小型 toast）。
- *
- * @param message Notification text / 通知文本内容
- * @param duration Display duration in milliseconds (default 2500) / 显示时长（毫秒，默认 2500）
- * @returns Handle to update or hide the notice / 用于更新或隐藏通知的句柄
- * @example
- * ```ts
- * const notice = showSyncNotice("Syncing...", 0)
- * notice.setMessage("Done")
- * notice.hide()
- * ```
+ * 显示同步状态通知（桌面端用标准 Notice，移动端用右上角小型 toast）
+ * Show sync status notification (desktop: standard Notice, mobile: compact floating toast)
  */
-export function showSyncNotice(message: string, duration: number = 2500): SyncNotice {
+export function showSyncNotice(
+  message: string | DocumentFragment,
+  duration: number = 2500,
+  options?: SyncNoticeOptions
+): SyncNotice {
+  const tone = options?.tone
+  const icon = options?.icon === null ? null : (options?.icon ?? (tone ? NOTICE_TONE_ICONS[tone] : null))
   if (!Platform.isMobile) {
-    const notice = new Notice(message, duration)
+    if (typeof activeDocument === "undefined" || !activeDocument) {
+      const notice = new Notice(message, duration)
+      return {
+        setMessage: (msg: string) => notice.setMessage(msg),
+        hide: () => notice.hide(),
+      }
+    }
+    const { root, text } = createNoticeContent(message, icon, tone)
+    const fragment = activeDocument.createDocumentFragment()
+    fragment.appendChild(root)
+    const notice = new Notice(fragment, duration)
     return {
-      setMessage: (msg: string) => notice.setMessage(msg),
+      setMessage: (msg: string) => { text.textContent = msg },
       hide: () => notice.hide(),
     }
   }
-  // Remove existing toast to avoid stacking.
-  // 移除已有 toast 避免堆叠。
+  const { root, text } = createNoticeContent(message, icon, tone)
+  // 移除已有 toast 避免堆叠 / Remove existing toast to avoid stacking
   const existing = activeDocument.querySelector(".fns-mobile-toast")
   if (existing) existing.remove()
 
   const toast = activeDocument.body.createDiv()
   toast.className = "fns-mobile-toast"
-  toast.textContent = message
+  toast.setAttribute("role", tone === "error" || tone === "warning" ? "alert" : "status")
+  toast.appendChild(root)
 
-  let hideTimeout: number | null = null;
+  let hideTimeout: number | null = null
+  let isHiding = false
 
   const startHide = () => {
+    if (isHiding) return
+    isHiding = true
+    if (hideTimeout !== null) {
+      toast.win.clearTimeout(hideTimeout)
+      hideTimeout = null
+    }
     if (toast.parentElement) {
+      let removed = false
+      const removeToast = () => {
+        if (removed) return
+        removed = true
+        toast.win.clearTimeout(fallbackTimer)
+        toast.remove()
+      }
+      const fallbackTimer = toast.win.setTimeout(removeToast, 400)
       toast.classList.add("fns-mobile-toast-hiding")
-      toast.addEventListener("animationend", () => toast.remove(), { once: true })
+      toast.addEventListener("animationend", removeToast, { once: true })
     }
   }
 
   if (duration > 0) {
-    hideTimeout = window.setTimeout(startHide, duration)
+    hideTimeout = toast.win.setTimeout(startHide, duration)
   }
 
   return {
     setMessage: (msg: string) => {
-      toast.textContent = msg
+      text.textContent = msg
     },
     hide: () => {
-      if (hideTimeout) window.clearTimeout(hideTimeout)
       startHide()
     },
   }
@@ -119,7 +169,7 @@ export const checkAndNotifyCaseConflict = function (
       const noticeMsg = $('ui.status.case_conflict.title', { type: typeLabel, expectedPath: normalizedPath, actualPath: matchedFile.path });
       // Keep the conflict notice visible for 15 seconds.
       // 提示持续 15 秒。
-      showSyncNotice(noticeMsg, 15000);
+      showSyncNotice(noticeMsg, 15000, { tone: "warning" });
       SyncLogManager.getInstance().addLog('receive', typeSync, $('ui.status.case_conflict.log', { actualPath: matchedFile.path }), 'error', relativePath);
       return true;
     }
@@ -152,6 +202,6 @@ export const notifySyncFailureOnce = function (plugin: FastSync, path: string, e
   }
   if (!notifiedPaths.has(path)) {
     notifiedPaths.add(path);
-    showSyncNotice(`${$('ui.status.failed')}: ${path}\n${message}`, 15000);
+    showSyncNotice(`${$('ui.status.failed')}: ${path}\n${message}`, 15000, { tone: "error" });
   }
 }

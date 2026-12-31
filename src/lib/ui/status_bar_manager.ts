@@ -105,6 +105,7 @@ export class StatusBarManager {
    * 更新状态栏上的未解决冲突数量角标，排重且未解决前绝对不会消失。
    */
   updateConflictBadge(): void {
+    this.plugin.dashboard?.refresh();
     if (!this.statusBarFailedBadge) return;
     const count = this.plugin.syncState.conflictedPaths?.size || 0;
     if (count > 0) {

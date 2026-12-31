@@ -372,3 +372,44 @@ function createMockPlugin(overrides = {}) {
   assert.equal(refreshDomStateCalls, 1, "declarative refreshState() should invoke refreshDomState()");
   assert.equal(displayCalls, 2, "declarative mode should not invoke legacy display()");
 }
+
+// The narrow picker and the wide tab bar share selection, including after a search.
+{
+  const { SettingTab } = loadSettingsUnderLocale("en");
+  const tab = new SettingTab({}, createMockPlugin());
+  const buttons = [];
+  const picker = { createEl() {} };
+  const list = {
+    createEl() {
+      const button = { ...createMockEl(), createSpan() {}, setAttribute() {}, focus() { this.focused = true; } };
+      buttons.push(button);
+      return button;
+    },
+    addEventListener(k, fn) { this[k] = fn; },
+    querySelector(selector) { return buttons.find(b => selector.includes(b.dataset.tabId)); },
+  };
+  const header = {
+    createEl: () => picker,
+    createDiv: () => list,
+    querySelectorAll: () => buttons,
+    querySelector: () => picker,
+    win: { requestAnimationFrame: cb => cb() },
+  };
+  tab.activeTab = "GENERAL";
+  tab.searchQuery = "server";
+  tab.syncDeclarativeView = () => tab.updateHeaderSelection(header);
+  tab.renderHeader({ createDiv: () => header }, true);
+  assert.equal(picker.value, "");
+  assert.equal(buttons[0].tabIndex, 0);
+  picker.value = "SYNC";
+  picker.onchange();
+  assert.equal(tab.searchQuery, "");
+  assert.equal(tab.activeTab, "SYNC");
+  assert.equal(buttons[3].tabIndex, 0);
+  for (const [key, expected] of [["End", "DEBUG"], ["ArrowRight", "GENERAL"], ["ArrowLeft", "DEBUG"], ["Home", "GENERAL"]]) {
+    list.keydown({ key, preventDefault() {} });
+    assert.equal(picker.value, expected);
+    assert.equal(buttons.filter(b => b.tabIndex === 0).length, 1);
+    assert.ok(buttons.find(b => b.dataset.tabId === expected).focused);
+  }
+}

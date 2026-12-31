@@ -1,3 +1,4 @@
+import { SyncDashboard } from "./lib/ui/dashboard";
 import { Plugin, Platform, addIcon, normalizePath } from "obsidian";
 
 import { dump, dumpError, checkAndNotifyCaseConflict, setLogEnabled, isPathMatch, parseRules, stringifyRules, getPluginDir, showSyncNotice, loadApiToken, saveApiToken, loadApiUrl, saveApiUrl, loadVault, saveVault, loadAutoRedirect, saveAutoRedirect, loadWsPreProbe, saveWsPreProbe, obfuscateToken } from "./lib/utils/helpers";
@@ -60,6 +61,7 @@ export default class FastSync extends Plugin {
   // Settings tab.
   // 设置面板。
   settingTab: SettingTab
+  dashboard?: SyncDashboard;
   // Plugin settings.
   // 插件设置。
   settings: PluginSettings
@@ -153,6 +155,7 @@ export default class FastSync extends Plugin {
     };
     this.progressTracker.onChange = (pct, detail, phase) => {
       this.statusBarManager?.render(pct, detail, phase);
+      this.dashboard?.setProgress(pct, detail);
     };
     this.progressTracker.onProgressChange = (pct, detail, phase) => {
       // Broadcast progress via workspace event bus to decouple plugin from view reference.
@@ -290,7 +293,10 @@ export default class FastSync extends Plugin {
    * 设置是否正在同步。
    * @param v Syncing flag / 同步中标记
    */
-  set isSyncing(v: boolean) { this.syncState.isSyncing = v }
+  set isSyncing(v: boolean) {
+    this.syncState.isSyncing = v;
+    this.dashboard?.setProgress(0, "");
+  }
   /**
    * Gets whether a sync request is in flight.
    * 获取是否正在请求同步。
@@ -919,6 +925,7 @@ export default class FastSync extends Plugin {
    * @param total Optional total item count / 可选的总数量
    */
   updateStatusBar(text: string, current?: number, total?: number) {
+    this.dashboard?.refresh();
     if (this.statusBarManager) {
       this.statusBarManager.update(text, current, total);
     }
@@ -1092,6 +1099,8 @@ export default class FastSync extends Plugin {
     this.menuManager = new MenuManager(this)
     this.menuManager.statusBarManager = this.statusBarManager
     this.menuManager.initRibbon()
+    this.dashboard = new SyncDashboard(this)
+    this.register(() => { this.dashboard?.dispose(); this.dashboard = undefined; })
 
     // Defer most initialization work until after onLayoutReady to avoid blocking Obsidian startup.
     // 大部分初始化逻辑移动到 onLayoutReady 之后，避免阻塞 Obsidian 启动。
@@ -1288,6 +1297,7 @@ export default class FastSync extends Plugin {
         this.localStorageManager.setConflictedPaths(storedConflictedPaths)
         console.warn("[FastNoteSync] pruned stale conflict records:", staleConflictedPaths)
       }
+      this.dashboard?.refresh()
 
       // Diagnostics: record the startup state after restoring/pruning conflicts (independent of the debug log toggle, existing fields only).
       // 诊断缓冲：在恢复并清理失效冲突记录之后记录本次启动状态（不依赖调试日志开关，仅上游现有字段）。
@@ -1619,6 +1629,7 @@ export default class FastSync extends Plugin {
     };
 
     await this.saveData(settingsToSave)
+    this.dashboard?.refresh()
   }
 
   /**
@@ -1701,6 +1712,7 @@ export default class FastSync extends Plugin {
     }
 
     setLogEnabled(this.settings.logEnabled || "off")
+    this.dashboard?.refresh()
   }
 
   /**
@@ -1787,13 +1799,13 @@ export default class FastSync extends Plugin {
       // 检查当前日志面板是否处于完全可见状态：1. 右侧边栏未折叠 2. 日志视图的容器元素在 DOM 中是显示状态。
       const isVisible = !rightSplit.collapsed && leaf.view.containerEl.isShown();
 
-      if (isVisible) {
+      if (isVisible && !onlyFailed) {
         // If already visible and active, collapse the right sidebar to "hide" it, keeping React state without destroying the view.
         // 如果已经显示且处于活动状态，则折叠右侧栏以“隐藏”它，避免销毁视图保留 React 状态。
         rightSplit.collapse();
       } else {
-        // If hidden by other tabs or the right sidebar is collapsed, reveal it and expand right sidebar.
-        // 如果被遮挡或右侧栏已折叠，则重新激活并展开右侧栏。
+        // If hidden by other tabs, collapsed, or explicitly viewing failures, reveal it and expand right sidebar.
+        // 如果被遮挡、右侧栏已折叠，或明确跳转查看失败记录，则重新激活并展开右侧栏。
         void workspace.revealLeaf(leaf);
         rightSplit.expand();
       }
