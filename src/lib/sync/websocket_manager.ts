@@ -1,5 +1,7 @@
 import { handleFileChunkDownload, BINARY_PREFIX_FILE_SYNC } from "./operator_file";
-import { dump } from "../utils/helpers";
+import { IdlePause } from "./idle_pause";
+import { $ } from "../../i18n/lang";
+import { dump, showSyncNotice } from "../utils/helpers";
 import { enSendDTOToProtobuf, deReceivePacket } from "../../pb/protobuf_mapper";
 import { receiveOperators } from "./operator";
 import { getSyncRuntime } from "./sync_runtime";
@@ -24,6 +26,7 @@ export { formatAuthorizationError } from "./websocket_error_handler";
  */
 export class WebSocketManager {
   public client: WebSocketClient;
+  public readonly idlePause: IdlePause;
   private plugin: FastSync;
   // Lazily initialized to stay compatible with prototype-based test doubles.
   // 懒初始化以兼容无构造调用（如 Object.create(WebSocketManager.prototype)）。
@@ -103,7 +106,12 @@ export class WebSocketManager {
    */
   constructor(plugin: FastSync) {
     this.plugin = plugin;
+    this.idlePause = new IdlePause(plugin, (notify) => {
+      if (this.isRegister) this.unRegister(true);
+      if (notify) showSyncNotice($("ui.menu.idle_paused"));
+    });
     this.client = new WebSocketClient(this.plugin, {
+      blocked: () => this.idlePause.blocked(),
       getWsUrl: (count) => this.getHandshakeCoordinator().buildWsUrl(this.plugin, count),
       preConnectProbe: async () => {
         const needProbe = this.plugin.settings.autoRedirectEnabled || this.plugin.settings.wsPreProbeEnabled;

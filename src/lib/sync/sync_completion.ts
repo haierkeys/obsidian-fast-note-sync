@@ -163,6 +163,7 @@ export function checkSyncCompletion(
 
     if (!offlineGuardSkippedThisRound && totalFailed === 0) {
       plugin.localStorageManager.setMetadata("lastSyncSuccessTime", Date.now());
+      plugin.websocket?.idlePause?.refresh();
     }
 
     // Run interrupted download recovery before cloud preview upload, skipping preview if a new sync round started.

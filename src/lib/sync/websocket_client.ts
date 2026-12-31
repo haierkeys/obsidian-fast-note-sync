@@ -43,6 +43,7 @@ function getWsCountStorageKey(plugin: AppStoragePlugin): string {
 
 export interface WebSocketClientOptions {
   getWsUrl: (count: number) => string;
+  blocked?: () => boolean;
   preConnectProbe?: () => Promise<boolean>;
   
   onOpen?: (client: WebSocketClient) => void;
@@ -203,6 +204,7 @@ export class WebSocketClient {
    * 在未处于连接中或已连接状态时发起 WebSocket 连接（并发去重）。
    */
   public async register() {
+    if (this.options.blocked?.()) return;
     if (this.ws && (this.ws.readyState === WebSocket.CONNECTING || this.ws.readyState === WebSocket.OPEN)) {
       dump("WebSocket already connecting or open, skipping register");
       return;
@@ -234,6 +236,7 @@ export class WebSocketClient {
 
     if (this.options.preConnectProbe) {
       const isHealthy = await this.options.preConnectProbe();
+      if (this.options.blocked?.()) return;
       if (!isHealthy) {
         dump("Health check failed before ws connect, scheduling reconnect...");
         this.isOpen = false;
@@ -261,6 +264,7 @@ export class WebSocketClient {
       };
 
       this.ws.onopen = (e: Event): void => {
+        if (this.options.blocked?.()) return;
         this.timeConnect = 0;
         this.hasNotifiedReconnectFailure = false;
         this.isAuth = false;
@@ -301,6 +305,7 @@ export class WebSocketClient {
       };
 
       this.ws.onmessage = (event: MessageEvent) => {
+        if (this.options.blocked?.()) return;
         if (event.data instanceof ArrayBuffer || event.data instanceof Blob) {
           void (async () => {
             let buf: ArrayBuffer;
@@ -502,6 +507,7 @@ export class WebSocketClient {
    * @param after Optional callback invoked after sending / 可选的发送后回调
    */
   public Send(action: string, data: unknown, after?: () => void) {
+    if (this.options.blocked?.()) return;
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       dump(`Service not connected, message dropped (will rely on next sync cycle): ${action}`);
       return;
@@ -567,7 +573,7 @@ export class WebSocketClient {
    * @returns Delivery status ('sent' | 'cancelled' | 'closed') / 发送结果三态值
    */
   public async SendBinary(data: ArrayBuffer | Uint8Array, prefix: string, before?: () => boolean, after?: () => void): Promise<'sent' | 'cancelled' | 'closed'> {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+    if (this.options.blocked?.() || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
       return 'closed';
     }
 
@@ -583,7 +589,7 @@ export class WebSocketClient {
 
     // Connection may have dropped while waiting for the buffer to drain; re-check before sending.
     // 等待缓冲区排空期间连接可能已断开，发送前再次确认，避免对已关闭的 socket 调用 send()。
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+    if (this.options.blocked?.() || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
       return 'closed';
     }
 

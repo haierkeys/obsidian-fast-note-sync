@@ -490,6 +490,7 @@ export const handleSync = async function (
   isLoadLastTime: boolean = true,
   syncMode: SyncMode = "auto",
 ) {
+  if (plugin.websocket?.idlePause?.blocked()) return;
   if (plugin.isSyncing) {
     dump("Sync already in progress, skipping");
     return;

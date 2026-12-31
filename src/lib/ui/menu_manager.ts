@@ -638,6 +638,7 @@ export class MenuManager {
           .setIcon("play")
           .setTitle($("ui.menu.enable_sync"))
           .onClick(async () => {
+            this.plugin.websocket.idlePause.resume();
             void this.plugin.websocket.register();
             showSyncNotice($("ui.menu.enable_sync_desc"));
           });
