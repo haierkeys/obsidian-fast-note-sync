@@ -153,6 +153,56 @@ export interface ApiResponse<T = unknown> {
  * 统一的 HTTP API 服务类。
  */
 export class HttpApiService {
+    async renameRemote(kind: "note" | "attachment", oldPath: string, newPath: string): Promise<string | null> {
+        const endpoint = kind === "note" ? "/api/note/rename" : "/api/file/rename";
+        try {
+            const { status, json } = await this.request(endpoint, {
+                method: "POST",
+                body: JSON.stringify({
+                    vault: this.plugin.settings.vault,
+                    oldPath,
+                    oldPathHash: hashContent(oldPath),
+                    path: newPath,
+                    pathHash: hashContent(newPath)
+                })
+            });
+            if (status !== 200 || !this.isSuccess(json)) {
+                const res = json as ApiResponse<unknown>;
+                return typeof res?.message === "string" && res.message ? res.message : `HTTP ${status}: Failed to rename`;
+            }
+            return null;
+        } catch (e) {
+            dumpError("renameRemote error:", e);
+            return e instanceof Error ? e.message : String(e);
+        }
+    }
+
+    // Older servers may not offer device hints. Avoid probing them on every sync.
+    private missingOrigins?: { server: string; until: number };
+
+    async changeOrigins(kind: "note" | "file" | "setting" | "folder", paths: string[]) {
+        const server = this.plugin.runApi || this.plugin.settings.api;
+        if (this.missingOrigins?.server === server && this.missingOrigins.until > Date.now()) return null;
+        const vault = this.plugin.settings.vault;
+        const hashes = [...new Set(paths.map(path => hashContent(path)))].join(",");
+        const params = new URLSearchParams({ vault, hashes });
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 10000);
+        try {
+            const { status, json } = await this.request(`/api/${kind}/origins?${params.toString()}`, {
+                method: "GET", signal: controller.signal
+            });
+            if (status === 404) this.missingOrigins = { server, until: Date.now() + 300000 };
+            const items = (json as ApiResponse<{ items: unknown }> | null)?.data?.items;
+            if (status !== 200 || !this.isSuccess(json) || !Array.isArray(items)) return null;
+            type Origin = { path: string; clientName: string; action: string };
+            return { items: items.filter((item: Partial<Origin> | null): item is Origin =>
+                typeof item?.path === "string" && typeof item.clientName === "string" && typeof item.action === "string") };
+        } finally {
+            window.clearTimeout(timer);
+        }
+    }
+
     /**
      * Creates an HttpApiService instance.
      * 创建 HttpApiService 实例。
@@ -360,11 +410,20 @@ export class HttpApiService {
                 headers: headers,
                 body: options.body,
                 throw: false
-            }).then(response => ({
-                status: response.status,
-                json: response.json as unknown,
-                finalUrl: (response as unknown as { url?: string }).url || url
-            }));
+            }).then(response => {
+                let json: unknown = null;
+                try {
+                    json = response.json as unknown;
+                } catch {
+                    // Ignore JSON parse errors for non-JSON responses (e.g. HTML 404 from reverse proxies)
+                    // 忽略非 JSON 响应体的解析错误（如反向代理返回的 HTML 404）
+                }
+                return {
+                    status: response.status,
+                    json,
+                    finalUrl: (response as unknown as { url?: string }).url || url
+                };
+            });
 
             if (options.signal) {
                 const timeoutPromise = new Promise<{ status: number, json: unknown, finalUrl: string }>((_, reject) => {
@@ -653,7 +712,8 @@ export class HttpApiService {
             throw new Error(res?.message || "Failed to fetch file list");
         }
 
-        return res.data || { list: [], pager: { page, pageSize, totalRows: 0, totalPages: 0 } };
+        if (!res.data) throw new Error("Missing attachment list");
+        return res.data;
     }
 
     /**

@@ -51,13 +51,13 @@ export function skipNotePathAttachmentMessage(
  * @param plugin Plugin instance / 插件实例
  * @param rawPath Raw path received from the server / 服务端下发的原始路径
  * @param normalizedPath Normalized NFC local path / 规范化后的本地 NFC 路径
- * @returns True if the local file should be kept / 如果应保留本地文件则返回 true
+ * @returns True to keep, false for verified absence or ordinary deletion, unknown on lookup failure
  */
 export async function keepFileForVariantDelete(
   plugin: FastSync,
   rawPath: string,
   normalizedPath: string,
-): Promise<boolean> {
+): Promise<boolean | "unknown"> {
   if (rawPath === normalizedPath || rawPath.normalize("NFC") === rawPath) return false;
   const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined;
   const timeoutId = controller
@@ -68,7 +68,12 @@ export async function keepFileForVariantDelete(
     // deletion flag. The list endpoint leaves deleted records out.
     // 不能用 getFileInfo：服务端对已删除的文件也会返回同样的记录，且不带删除标志；列表接口会排除已删除的记录
     const files = await new HttpApiService(plugin).getFileList(1, 50, false, normalizedPath, controller?.signal);
-    if (!files?.list?.some(file => file.path === normalizedPath)) return false;
+    if (!Array.isArray(files?.list) || controller?.signal.aborted) return "unknown";
+    if (!files.list.some(file => file.path === normalizedPath)) {
+      // Absence on an incomplete page cannot authorize a local deletion.
+      if (files.pager?.page !== 1 || files.pager.totalRows !== files.list.length || files.pager.totalPages > 1) return "unknown";
+      return false;
+    }
     SyncLogManager.getInstance().addLog(
       "receive",
       "FileDeleteVariantSkipped",
@@ -78,10 +83,8 @@ export async function keepFileForVariantDelete(
     );
     return true;
   } catch (e) {
-    // If the lookup fails, delete as before; otherwise files deleted elsewhere would be re-uploaded
-    // 查不到（记录不存在或请求失败）就按原来的方式删除，否则别处删掉的文件会被重新上传
-    dump(`Canonical record not found before variant delete, deleting as before: ${normalizedPath}`, e);
-    return false;
+    dump(`Canonical record could not be verified, keeping local attachment: ${normalizedPath}`, e);
+    return "unknown";
   } finally {
     if (timeoutId !== undefined) window.clearTimeout(timeoutId);
   }

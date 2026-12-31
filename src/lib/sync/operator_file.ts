@@ -1032,13 +1032,24 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
   const hasLocalOrPending =
     plugin.app.vault.getFileByPath(normalizedPath) instanceof TFile ||
     runtime.downloadCommits.hasPending(plugin, normalizedPath);
-  if (hasLocalOrPending && await keepFileForVariantDelete(plugin, data.path, normalizedPath)) {
+  const {vault, api, apiToken} = plugin.settings;
+  const variant = hasLocalOrPending && await keepFileForVariantDelete(plugin, data.path, normalizedPath);
+  if (plugin.settings.api !== api || plugin.settings.apiToken !== apiToken || plugin.settings.vault !== vault) return;
+  if (variant === "unknown") {
+    plugin.fileSyncTasks.failed++;
+    SyncLogManager.getInstance().addLog("receive", "FileDeleteVariantCheckFailed",
+      "ui.log.action.FileDeleteVariantCheckFailed", "error", normalizedPath, vault);
+    plugin.recordSyncCompleted("file", data.pageIndex);
+    return;
+  }
+  if (variant) {
     advanceFileSyncTime(plugin, data.lastTime);
     plugin.recordSyncCompleted("file", data.pageIndex);
     return;
   }
 
   let keptLocal: TFile | null = null;
+  let trashFailed = false;
   await plugin.lockManager.withLock(normalizedPath, async () => {
     const file = plugin.app.vault.getFileByPath(normalizedPath);
     if (file instanceof TFile) {
@@ -1056,11 +1067,11 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
         },
       });
       if (decision === "keep-only") {
-        SyncLogManager.getInstance().addLog("receive", "FileDeleteConflict", `本地文件尚未同步且已重新上传，等待服务端确认，保留本地: ${normalizedPath}`, "cancelled", data.path);
+        SyncLogManager.getInstance().addLog("receive", "FileDeleteConflict", `本地文件尚未同步且已重新上传，等待服务端确认，保留本地: ${normalizedPath}`, 'warning', data.path);
         return;
       }
       if (decision === "keep-and-reupload") {
-        SyncLogManager.getInstance().addLog("receive", "FileDeleteConflict", `本地存在未同步的改动，保留本地并重新上传: ${normalizedPath}`, "cancelled", data.path);
+        SyncLogManager.getInstance().addLog("receive", "FileDeleteConflict", `本地存在未同步的改动，保留本地并重新上传: ${normalizedPath}`, 'warning', data.path);
         keptLocal = file;
         return;
       }
@@ -1068,7 +1079,9 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
       plugin.addIgnoredFile(normalizedPath);
       plugin.lastSyncPathDeleted.add(normalizedPath);
       try {
+        trashFailed = true;
         await plugin.app.fileManager.trashFile(file);
+        trashFailed = false;
         plugin.fileHashManager.removeFileHash(normalizedPath);
         plugin.lastSyncMtime.delete(normalizedPath);
         // Server deleted the path: drop old upload snapshots and pending hashes so a late old Ack
@@ -1088,8 +1101,12 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
     }
   }, { maxRetries: 5, retryInterval: 100 }).catch((e) => {
     dumpError(`[FastSync] Failed to receiveFileSyncDelete: ${normalizedPath}`, e);
-    const message = e instanceof Error ? e.message : String(e);
-    SyncLogManager.getInstance().addLog("receive", "FileDelete", message, "error", data.path);
+    const code = (e as {code?: unknown})?.code;
+    const reason = e instanceof Error ? e.message : String(e);
+    const message = typeof code === "string" && !reason.includes(code) ? code + " · " + reason : reason;
+    const localDelete = trashFailed && plugin.settings.api === api && plugin.settings.apiToken === apiToken &&
+      plugin.settings.vault === vault && normalizedPath === data.path;
+    SyncLogManager.getInstance().addLog("receive", "FileDelete", message, "error", data.path, vault, {localDelete});
     notifySyncFailureOnce(plugin, data.path, message);
     plugin.fileSyncTasks.failed++;
   });

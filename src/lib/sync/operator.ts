@@ -163,6 +163,10 @@ export const startupFullSync = async (plugin: FastSync) => {
   void handleSync(plugin, false);
 };
 
+// Force fresh reads for this round only. Clearing the hash managers would
+// also discard the acknowledged baselines used to detect concurrent edits.
+export const startupDeepSync = (plugin: FastSync) => handleSync(plugin, false, "auto", true);
+
 /**
  * Clears stored sync timestamps and resets interrupted download attempt counters.
  * 清空已记录的同步时间戳并重置中断下载重试计数。
@@ -484,11 +488,13 @@ async function receiveSyncEndWrapper(
  * @param plugin FastSync plugin instance / FastSync 插件实例
  * @param isLoadLastTime True for incremental sync, false for full sync / 为 true 时执行增量同步，否则执行全量同步
  * @param syncMode Sync scope ("auto" | "note" | "config") / 同步范围模式
+ * @param deepScan Recompute local hashes for this full scan / 本轮全量同步重新计算本地哈希
  */
 export const handleSync = async function (
   plugin: FastSync,
   isLoadLastTime: boolean = true,
   syncMode: SyncMode = "auto",
+  deepScan = false,
 ) {
   if (plugin.isSyncing) {
     dump("Sync already in progress, skipping");
@@ -500,10 +506,17 @@ export const handleSync = async function (
   plugin.syncState.newConflictedPathsThisRound.clear();
 
   let context = "";
+  let pendingScan: string | undefined;
   try {
     context = generateUUID();
     plugin.syncState.activeSyncContext = context;
     dump(`Sync context generated: ${context}`);
+    // The reconnect queue only represents normal incremental/full rounds.
+    if (deepScan && (!plugin.menuManager.ribbonIconStatus || !plugin.websocket.isAuth || !plugin.websocket.isConnected())) {
+      plugin.syncState.activeSyncContext = null;
+      showSyncNotice($("ui.status.no_connection"));
+      return;
+    }
     if (!plugin.menuManager.ribbonIconStatus) {
       plugin.syncState.pendingSyncType = isLoadLastTime ? "incremental" : "full";
       plugin.websocket.triggerReconnect();
@@ -597,14 +610,17 @@ export const handleSync = async function (
       plugin.configSyncEnd = true;
     }
 
+    pendingScan = hashingLogId;
     const scanResult = await scanVaultForSync(plugin, {
       context,
       isLoadLastTime,
+      deepScan,
       shouldSyncNotes,
       shouldSyncConfigs,
       hashingLogId,
     });
-    if (scanResult.aborted) return;
+    if (scanResult.aborted || plugin.syncState.activeSyncContext !== context) return;
+    pendingScan = undefined;
 
     const { noteData, fileData, configData, folderData } = scanResult;
 
@@ -638,6 +654,12 @@ export const handleSync = async function (
     dump("Sync failed with error: " + (error instanceof Error ? error.message : String(error)));
     if (plugin.syncState.activeSyncContext === context) {
       plugin.syncState.activeSyncContext = null;
+      const message = error instanceof Error && error.message === "DEEP_SCAN_LIMIT"
+        ? $("ui.status.failed") + " · " + $("setting.sync.hash_limit") : $("ui.status.failed");
+      // Replace an unfinished progress row. Never copy raw request errors into the log.
+      SyncLogManager.getInstance().addOrUpdateLog({
+        id: pendingScan ?? "failed-" + context, type: "info", action: "SyncFailed", status: "error", message,
+      });
       plugin.updateStatusBar($("ui.status.failed") || "Sync Failed");
       window.setTimeout(() => plugin.updateStatusBar(""), 10000);
     } else {

@@ -496,6 +496,21 @@
   }
 }
 
+.fast-note-sync-progress-alert {
+  display: flex;
+  align-items: center;
+  color: var(--text-warning);
+
+  svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  &[data-tone="error"] {
+    color: var(--text-error);
+  }
+}
+
 // Mobile sync progress banner at the bottom of sync log view
 // 移动端同步日志底部进度横幅
 .fns-mobile-progress-banner {

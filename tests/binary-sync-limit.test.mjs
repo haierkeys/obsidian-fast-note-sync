@@ -67,7 +67,7 @@ test("vault scan queues a 96 MB attachment only when the limit permits it", asyn
   }
   const { scan } = loadModule(`
     export async function scan(plugin) {
-      const isLoadLastTime = false;
+      const isLoadLastTime = false, deepScan = false;
       const files = [];
       ${operator.slice(start, end)}
       return files;

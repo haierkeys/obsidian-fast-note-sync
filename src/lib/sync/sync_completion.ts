@@ -1,3 +1,4 @@
+import { verifyOpenIssues } from "./verify_log_issues";
 import { dump, dumpError, showSyncNotice } from "../utils/helpers";
 import { SyncLogManager } from "./sync_log_manager";
 import {
@@ -101,7 +102,13 @@ export function checkSyncCompletion(
       plugin.configSyncTasks.failed +
       plugin.folderSyncTasks.failed;
 
+    const errors = {note: plugin.noteSyncTasks.failed, attachment: plugin.fileSyncTasks.failed,
+      config: plugin.configSyncTasks.failed, folder: plugin.folderSyncTasks.failed};
+    const details = SyncLogManager.getInstance().roundIssues?.(plugin.syncState.activeSyncContext, errors);
+    const warnings = details?.warnings;
+    const warned = warnings ? Object.values(warnings).reduce((sum, n) => sum + n, 0) : 0;
     const summaryMessage = JSON.stringify({
+      errors, warnings, warned,
       syncType,
       hasChanges,
       note: noteStats,
@@ -114,7 +121,8 @@ export function checkSyncCompletion(
       id: `summary-${Date.now()}`,
       type: "info",
       action: "SyncSummary",
-      status: "success",
+      status: totalFailed ? "error" : warned ? "warning" : "success",
+      failureIds: details?.ids,
       message: summaryMessage,
       timestamp: Date.now(),
     });
@@ -163,6 +171,7 @@ export function checkSyncCompletion(
 
     if (!offlineGuardSkippedThisRound && totalFailed === 0) {
       plugin.localStorageManager.setMetadata("lastSyncSuccessTime", Date.now());
+      void verifyOpenIssues(plugin).catch(() => { /* Keep unresolved on unsupported servers. */ });
     }
 
     // Run interrupted download recovery before cloud preview upload, skipping preview if a new sync round started.

@@ -71,6 +71,21 @@ export function showSyncNotice(message: string, duration: number = 2500): SyncNo
     }
   }
 
+  const dismiss = (event: Event) => {
+    const target = event.target
+    if (target instanceof Element && target.closest("a, button, input, [role=button]") !== toast) return
+    event.stopPropagation()
+    event.preventDefault()
+    if (hideTimeout !== null) window.clearTimeout(hideTimeout)
+    toast.remove()
+  }
+  toast.setAttribute("role", "button")
+  toast.tabIndex = 0
+  toast.addEventListener("click", dismiss)
+  toast.addEventListener("keydown", event => {
+    if (event.key === "Enter" || event.key === " ") dismiss(event)
+  })
+
   if (duration > 0) {
     hideTimeout = window.setTimeout(startHide, duration)
   }
