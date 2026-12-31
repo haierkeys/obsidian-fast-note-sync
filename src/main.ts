@@ -1,3 +1,4 @@
+import { UiProfile } from "./lib/settings/ui_profile";
 import { Plugin, Platform, addIcon, normalizePath } from "obsidian";
 
 import { dump, dumpError, checkAndNotifyCaseConflict, setLogEnabled, isPathMatch, parseRules, stringifyRules, getPluginDir, showSyncNotice, loadApiToken, saveApiToken, loadApiUrl, saveApiUrl, loadVault, saveVault, loadAutoRedirect, saveAutoRedirect, loadWsPreProbe, saveWsPreProbe, obfuscateToken } from "./lib/utils/helpers";
@@ -1324,6 +1325,38 @@ export default class FastSync extends Plugin {
     this.updateStatusBar("")
   }
 
+  readonly uiProfile = new UiProfile()
+  get uiProfilePath() { return this.app.vault.configDir + "/fns-display.json" }
+
+  refreshProfileUi() {
+    this.applyMobileToastTop()
+    this.menuManager?.refreshConcurrencyIndicator()
+    this.menuManager?.refreshUpgradeBadge()
+    this.menuManager?.updateRibbonIcon(this.websocket?.isAuth ?? false)
+    this.shareIndicatorManager?.regenerateCss()
+    this.app.workspace.trigger("fns:settings-change")
+    this.settingTab?.refresh()
+  }
+
+  async reloadUiProfile(initial = false, force = false) {
+    try {
+      await this.uiProfile.load(this.app.vault.adapter, this.uiProfilePath, this.settings, initial, force)
+      if (!initial) this.refreshProfileUi()
+    } catch (error) {
+      dumpError("Cannot load fns-display.json", error)
+      showSyncNotice($("setting.display.profile_error"), 5000)
+    }
+  }
+
+  async saveUiProfile(enabled?: boolean) {
+    await this.uiProfile.save(this.app.vault.adapter, this.uiProfilePath, this.settings, () => {
+      if (this.settings.configSyncEnabled) {
+        void this.configManager?.handleRawEvent(this.uiProfilePath, true).catch(error => dumpError("UI sync failed", error))
+      }
+    }, enabled)
+    if (enabled !== undefined) this.refreshProfileUi()
+  }
+
   /**
    * Loads plugin settings from storage and migrates legacy fields and rule formats.
    * 从存储加载插件设置，并迁移旧版字段与规则格式。
@@ -1504,6 +1537,7 @@ export default class FastSync extends Plugin {
       hasMigration = true
     }
 
+    await this.reloadUiProfile(true)
     if (hasMigration) {
       await this.saveSettings()
     }
@@ -1612,6 +1646,7 @@ export default class FastSync extends Plugin {
 
     const settingsToSave = {
       ...restSettings,
+      ...this.uiProfile.localSettings,
       syncExcludeFolders: stringifyRules(externalRules),
       apiToken: persistTokenEnc,
       api: persistApi,
@@ -1619,6 +1654,15 @@ export default class FastSync extends Plugin {
     };
 
     await this.saveData(settingsToSave)
+    if (this.uiProfile.enabled) {
+      try {
+        await this.saveUiProfile()
+      } catch (error) {
+        dumpError("Display profile write failed", error)
+        showSyncNotice($("setting.display.profile_error"), 5000)
+        await this.reloadUiProfile(false, true)
+      }
+    }
   }
 
   /**

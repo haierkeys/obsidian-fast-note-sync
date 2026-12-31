@@ -340,6 +340,7 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
         }
 
         await plugin.app.vault.adapter.write(filePath, data.content, { ...(data.ctime > 0 && { ctime: data.ctime }), ...(data.mtime > 0 && { mtime: data.mtime }) })
+        if (filePath === plugin.uiProfilePath) await plugin.reloadUiProfile()
         remoteOverwroteLocal = true
     } catch (e) {
         dumpError("[writeConfigFile] error:", e)
@@ -612,6 +613,7 @@ export const receiveConfigSyncDelete = async function (data: { path: string, las
     // 更新 ConfigManager 的文件状态
     if (plugin.configManager) {
         plugin.configManager.removeFileState(normalizePath(data.path))
+        if (normalizePath(data.path) === plugin.uiProfilePath) await plugin.reloadUiProfile()
     }
 
     // Remove from the config hash table

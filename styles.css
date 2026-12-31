@@ -2272,6 +2272,34 @@
     transform: translateX(20px);
   }
 }
+.fns-desktop-status-icon {
+  position: fixed;
+  pointer-events: none;
+  color: var(--text-muted);
+  display: flex;
+  z-index: var(--layer-status-bar, 15);
+}
+.fns-desktop-status-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.fns-desktop-status-icon.pos-top-right {
+  top: calc(var(--header-height, 40px) + 6px);
+  right: 12px;
+}
+.fns-desktop-status-icon.pos-top-left {
+  top: calc(var(--header-height, 40px) + 6px);
+  left: 12px;
+}
+.fns-desktop-status-icon.pos-bottom-right {
+  bottom: 32px;
+  right: 12px;
+}
+.fns-desktop-status-icon.pos-bottom-left {
+  bottom: 32px;
+  left: 12px;
+}
+
 /* Rule editor, markdown table & tooltip styles / 规则编辑器、Markdown 表格与提示气泡样式 */
 /* Markdown Description Table Styles */
 .fns-rule-editor-desc,

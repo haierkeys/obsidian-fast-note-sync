@@ -1,3 +1,5 @@
+import { configIsPathExcluded, showSyncNotice } from "../utils/helpers";
+import { decodeUi, encodeUi, uiSnapshot } from "./ui_profile";
 import { Platform, setIcon, type SettingDefinitionRender, type TextComponent } from "obsidian";
 import { ShareManageModal } from "../../views/share-manage-modal";
 import { $ } from "../../i18n/lang";
@@ -15,7 +17,85 @@ export function getDisplaySettingDefinitions(ctx: SettingTabRenderContext): Sett
     posDesc += "\n\n" + $("setting.remote.mobile_status_dot_pos_hint");
   }
 
+  const plugin = ctx.plugin;
   return [
+    createSettingDef(ctx, "DISPLAY", {
+      id: "display-share-profile",
+      name: $("setting.display.profile_share"),
+      rawDesc: $("setting.display.profile_desc"),
+      configure: (setting) => {
+        setting.addToggle(toggle => toggle.setValue(plugin.uiProfile.enabled).onChange(async enabled => {
+          toggle.setDisabled(true);
+          try {
+            if (enabled && (!plugin.settings.configSyncEnabled || plugin.settings.readonlySyncEnabled ||
+              configIsPathExcluded(plugin.uiProfilePath, plugin))) {
+              toggle.setValue(false);
+              showSyncNotice($("setting.display.profile_error"));
+              return;
+            }
+            await plugin.saveUiProfile(enabled);
+          } catch {
+            toggle.setValue(plugin.uiProfile.enabled);
+            showSyncNotice($("setting.display.profile_error"));
+            await plugin.reloadUiProfile();
+          } finally {
+            toggle.setDisabled(false);
+          }
+        }));
+      },
+    }),
+    createSettingDef(ctx, "DISPLAY", {
+      id: "display-transfer-profile",
+      name: $("setting.display.transfer"),
+      rawDesc: $("setting.display.transfer_desc"),
+      configure: (setting) => {
+        setting.addButton(btn => btn.setButtonText($("ui.history.copy")).onClick(async () => {
+          try {
+            await navigator.clipboard.writeText(encodeUi(plugin.settings));
+            showSyncNotice($("ui.history.copied"));
+          } catch {
+            showSyncNotice($("setting.display.profile_error"));
+          }
+        }));
+        setting.addButton(btn => btn.setButtonText($("setting.display.import")).setDisabled(plugin.uiProfile.enabled).onClick(async () => {
+          try {
+            const profile = decodeUi(await navigator.clipboard.readText());
+            if (!profile || plugin.uiProfile.enabled) throw new Error("Cannot import profile");
+            const previous = uiSnapshot(plugin.settings);
+            Object.assign(plugin.settings, profile);
+            try {
+              await plugin.saveSettings();
+            } catch (error) {
+              Object.assign(plugin.settings, previous);
+              throw error;
+            }
+            plugin.refreshProfileUi();
+            showSyncNotice($("setting.display.imported"));
+          } catch {
+            showSyncNotice($("setting.display.profile_error"));
+          }
+        }));
+      },
+    }),
+    createSettingDef(ctx, "DISPLAY", {
+      id: "display-desktop-status-icon",
+      visible: () => !Platform.isMobile,
+      name: $("setting.display.desktop_icon"),
+      configure: (setting) => {
+        setting.addDropdown(dropdown => dropdown
+          .addOption("hidden", $("setting.remote.mobile_status_dot_pos_hidden"))
+          .addOption("top-left", $("setting.display.tl"))
+          .addOption("top-right", $("setting.display.tr"))
+          .addOption("bottom-left", $("setting.display.bl"))
+          .addOption("bottom-right", $("setting.display.br"))
+          .setValue(plugin.settings.desktopStatusIconPosition)
+          .onChange(async value => {
+            plugin.settings.desktopStatusIconPosition = value as typeof plugin.settings.desktopStatusIconPosition;
+            await plugin.saveSettings();
+            plugin.menuManager?.updateRibbonIcon(plugin.websocket.isAuth);
+          }));
+      },
+    }),
     createSettingDef(ctx, "DISPLAY", {
       id: "display-show-notice",
       name: $("setting.general.show_notice"),
@@ -180,11 +260,10 @@ export function getDisplaySettingDefinitions(ctx: SettingTabRenderContext): Sett
             .addOption("bottom-left", $("setting.remote.mobile_status_dot_pos_bl"))
             .addOption("menu-bar", $("setting.remote.mobile_status_dot_pos_menu"))
             .setValue(ctx.plugin.settings.mobileStatusDotPosition || "top-right")
-            .setDisabled(!Platform.isMobile)
             .onChange(async (value: string) => {
               ctx.plugin.settings.mobileStatusDotPosition = value as "hidden" | "top-right" | "top-left" | "bottom-right" | "bottom-left" | "menu-bar";
-              await ctx.plugin.saveAndReloadServices();
-              ctx.plugin.menuManager?.updateRibbonIcon(ctx.plugin.websocket.isAuth);
+              await ctx.plugin.saveSettings();
+              if (Platform.isMobile) ctx.plugin.menuManager?.updateRibbonIcon(ctx.plugin.websocket.isAuth);
             }),
         );
       },
