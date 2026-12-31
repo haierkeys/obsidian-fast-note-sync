@@ -156,9 +156,10 @@ export interface PluginSettings {
    */
   updateSource: "github" | "cnb"
   /**
-   * Mobile status dot position.
-   * 手机端状态点位置。
+   * Independent desktop and mobile connection indicators.
+   * 桌面与移动端各自的连接状态指示器位置。
    */
+  desktopStatusIconPosition: "hidden" | "top-right" | "top-left" | "bottom-right" | "bottom-left"
   mobileStatusDotPosition: "hidden" | "top-right" | "top-left" | "bottom-right" | "bottom-left" | "menu-bar"
   /**
    * Show upgrade badge on sidebar and icon.
@@ -286,6 +287,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   sharedPaths: [],
   showShareIcon: true,
   updateSource: "github",
+  desktopStatusIconPosition: "hidden",
   mobileStatusDotPosition: "menu-bar",
   showUpgradeBadge: true,
   concurrencyControlEnabled: true,

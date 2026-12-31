@@ -252,12 +252,29 @@ export class MenuManager {
   }
 
 
+  private desktopStatusIcon: HTMLElement | null = null;
+
+  private updateDesktopStatusIcon(status: boolean) {
+    const pos = this.plugin.settings.desktopStatusIconPosition;
+    if (!pos || pos === "hidden") {
+      this.desktopStatusIcon?.remove();
+      this.desktopStatusIcon = null;
+      return;
+    }
+    const icon = this.desktopStatusIcon ??= this.plugin.app.workspace.containerEl.ownerDocument.body.createDiv();
+    icon.className = `fns-desktop-status-icon pos-${pos}`;
+    icon.setAttribute("role", "img");
+    icon.setAttribute("aria-label", status ? $("setting.remote.connected") : $("setting.remote.disconnected"));
+    setIcon(icon, status ? "wifi" : "wifi-off");
+  }
+
   /**
    * Updates the ribbon icon state, tooltip, and mobile status indicator.
    * 更新 Ribbon 图标状态、提示文案及移动端状态指示器。
    * @param status Whether the remote service is connected / 远端服务是否已连接
    */
   updateRibbonIcon(status: boolean) {
+    if (!Platform.isMobile) this.updateDesktopStatusIcon(status);
     this.ribbonIconStatus = status;
     if (!this.ribbonIcon) return;
 
@@ -467,6 +484,8 @@ export class MenuManager {
     this.logStatusBarItem?.remove();
     this.recycleBinStatusBarItem?.remove();
 
+    this.desktopStatusIcon?.remove();
+    this.desktopStatusIcon = null;
     if (this.mobileStatusDot) {
       this.mobileStatusDot.remove();
       this.mobileStatusDot = null;

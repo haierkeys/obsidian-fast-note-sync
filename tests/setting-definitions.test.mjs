@@ -149,6 +149,7 @@ function createMockEl(initialClass = "") {
 
 function createMockPlugin(overrides = {}) {
   return {
+    uiProfile: { enabled: false },
     settings: {
       syncEnabled: true,
       configSyncEnabled: false,
