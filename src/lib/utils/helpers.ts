@@ -61,6 +61,7 @@ export {
 export {
   showErrorDialog,
   showSyncNotice,
+  enableToastSwipe,
   checkAndNotifyCaseConflict,
   notifySyncFailureOnce,
 } from "./ui_notice";

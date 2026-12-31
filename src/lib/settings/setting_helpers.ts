@@ -1,6 +1,6 @@
 import { App, Component, MarkdownRenderer, Platform, Setting, type SettingDefinitionRender, type SettingGroup } from "obsidian";
 import type { Root } from "react-dom/client";
-import type { SyncRule } from "../utils/helpers";
+import { enableToastSwipe, type SyncRule } from "../utils/helpers";
 import { RuleEditorModal } from "../../views/rule-editor-modal";
 import type { PathSuggestOptions } from "../../views/path-suggest";
 import { RuleEditor } from "../../views/rule-editor";
@@ -267,12 +267,21 @@ export function showTestToast(top: number): void {
   toast.className = "fns-mobile-toast fns-preview-toast"
   toast.style.setProperty("--fns-toast-top-preview", `${top}px`)
   toast.textContent = "Toast"
-  window.setTimeout(() => {
+  const timeout = window.setTimeout(() => {
     if (toast.parentElement) {
       toast.classList.add("fns-mobile-toast-hiding")
       toast.addEventListener("animationend", () => toast.remove(), { once: true })
     }
   }, 2500)
+  const dismiss = () => {
+    window.clearTimeout(timeout)
+    toast.remove()
+  }
+  enableToastSwipe(toast, dismiss)
+  toast.addEventListener("click", (event) => {
+    event.stopPropagation()
+    dismiss()
+  })
 }
 
 /**
