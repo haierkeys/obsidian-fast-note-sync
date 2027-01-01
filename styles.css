@@ -229,34 +229,80 @@
 }
 
 .fns-setting-tab-header {
+  margin-bottom: var(--size-4-3);
+  container: fns-nav/inline-size;
+}
+.fns-setting-tab-header .fns-setting-tab-list {
   display: flex;
   overflow-x: auto;
-  gap: 8px;
-  border-bottom: 1px solid var(--background-modifier-border);
-  margin-bottom: 20px;
-  padding-bottom: 0;
+  gap: var(--size-2-1);
+  padding: var(--size-2-2);
+  background: var(--background-secondary);
+  border-radius: var(--radius-m);
   scrollbar-width: none;
 }
-.fns-setting-tab-header::-webkit-scrollbar {
+.fns-setting-tab-header .fns-setting-tab-list::-webkit-scrollbar {
   display: none;
 }
-
-.fns-setting-tab-item {
-  padding: 8px 12px;
-  cursor: pointer;
-  white-space: nowrap;
+.fns-setting-tab-header .fns-setting-tab-picker {
+  display: none;
+  width: 100%;
+  min-height: 40px;
+  text-overflow: ellipsis;
+}
+.fns-setting-tab-header button.fns-setting-tab-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--size-2-2);
+  flex: 1 0 auto;
+  background: transparent;
+  box-shadow: none;
+  padding: 0 var(--size-4-2);
+  font-size: var(--font-ui-smaller);
   color: var(--text-muted);
-  border-bottom: 2px solid transparent;
-  transition: all 0.2s ease;
-  font-weight: 500;
+  white-space: nowrap;
 }
-.fns-setting-tab-item:hover {
+.fns-setting-tab-header button.fns-setting-tab-item .fns-setting-tab-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.fns-setting-tab-header button.fns-setting-tab-item .fns-setting-tab-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.fns-setting-tab-header button.fns-setting-tab-item:hover {
+  background: var(--background-modifier-hover);
   color: var(--text-normal);
-  background-color: var(--background-modifier-hover);
 }
-.fns-setting-tab-item.is-active {
-  color: var(--interactive-accent);
-  border-bottom-color: var(--interactive-accent);
+.fns-setting-tab-header button.fns-setting-tab-item.is-active {
+  background: var(--background-primary);
+  box-shadow: var(--input-shadow);
+  color: var(--text-normal);
+  font-weight: var(--font-semibold);
+}
+.fns-setting-tab-header button.fns-setting-tab-item:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+
+@container fns-nav (width <= 600px) {
+  .fns-setting-tab-header .fns-setting-tab-list {
+    display: none;
+  }
+  .fns-setting-tab-header .fns-setting-tab-picker {
+    display: block;
+  }
+}
+.fns-setting-tab-content .setting-item-info,
+.fns-setting-tab-content .setting-item-control,
+.fns-declarative-tab-group .setting-item-info,
+.fns-declarative-tab-group .setting-item-control {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .fns-setting-tab-content {
@@ -281,6 +327,7 @@
 .is-mobile .fns-declarative-tab-group .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block) .setting-item-control {
   width: 100%;
   justify-content: flex-start;
+  flex-wrap: wrap;
   padding: 0;
 }
 .is-mobile .fns-setting-tab-content .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block) .setting-item-control button,
@@ -294,6 +341,9 @@
 .is-mobile .fns-declarative-tab-group .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block) .setting-item-control textarea,
 .is-mobile .fns-declarative-tab-group .setting-item:not(.setting-item-heading, .fns-setting-item-checkbox, .fns-setting-custom-block) .setting-item-control select {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 40px;
 }
 
 .fast-note-sync-support-info {
@@ -659,6 +709,7 @@
 .fns-setting-item-vertical .setting-item-control {
   width: 100%;
   justify-content: flex-start;
+  flex-wrap: wrap;
   padding: 0;
 }
 .fns-setting-item-vertical .setting-item-control button,
@@ -667,6 +718,9 @@
 .fns-setting-item-vertical .setting-item-control textarea,
 .fns-setting-item-vertical .setting-item-control select {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 40px;
 }
 
 .fns-setting-warning {
@@ -2172,8 +2226,10 @@
   right: 12px;
   z-index: 9999;
   min-width: 90px;
-  padding: 12px 10px;
-  border-radius: 999px;
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
+  padding: 10px 14px;
+  border-radius: 18px;
   background-color: var(--background-primary);
   opacity: 0.8;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
@@ -2183,7 +2239,7 @@
   display: flex;
   justify-content: center;
   align-items: center;
-  text-align: center;
+  text-align: left;
   pointer-events: none;
   animation: fns-toast-fade-in 0.2s ease-out;
 }
@@ -2270,6 +2326,93 @@
   to {
     opacity: 0;
     transform: translateX(20px);
+  }
+}
+/* ===== 通知左侧图标 / Leading icon in notices ===== */
+.fns-notice-content {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.fns-notice-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1px;
+  color: var(--text-muted);
+}
+
+.fns-notice-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.fns-notice-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.fns-mobile-toast .fns-notice-content {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Keep the icon centered on the first line, including wrapped messages. */
+.fns-mobile-toast .fns-notice-icon {
+  margin-top: 0;
+  block-size: 1.45em;
+  block-size: 1lh;
+}
+
+.fns-mobile-toast .fns-notice-icon svg {
+  display: block;
+  margin: 0;
+}
+
+.fns-mobile-toast .fns-notice-text {
+  text-align: left;
+}
+
+.fns-notice-content.is-success .fns-notice-icon {
+  color: var(--text-success, var(--color-green));
+}
+
+.fns-notice-content.is-error .fns-notice-icon {
+  color: var(--text-error, var(--color-red));
+}
+
+.fns-notice-content.is-warning .fns-notice-icon {
+  color: var(--text-warning, var(--color-orange));
+}
+
+.fns-notice-content.is-info .fns-notice-icon {
+  color: var(--color-blue, var(--text-accent));
+}
+
+/* 手机横屏 / 矮视口：压缩弹窗高度与列表最小高度，避免内容被裁切 */
+/* Phone landscape / short viewport: compact modal & list heights so content is never clipped */
+@media (height <= 500px) {
+  .fns-mobile-toast {
+    top: min(var(--fns-toast-top, 110px), 56px);
+    padding: 8px 12px;
+  }
+  body.is-mobile .fns-modal-wide .modal {
+    max-height: 94dvh;
+  }
+  body.is-mobile .fns-modal-wide .modal .modal-content {
+    padding: 8px 12px 12px;
+  }
+  body.is-mobile .fns-list-container {
+    min-height: min(180px, 42dvh);
+    max-height: calc(94dvh - 96px);
+    margin-top: 6px;
+  }
+  body.is-mobile .fns-empty-state-center {
+    min-height: 140px;
   }
 }
 /* Rule editor, markdown table & tooltip styles / 规则编辑器、Markdown 表格与提示气泡样式 */
@@ -3089,6 +3232,131 @@ body .suggestion-container {
   border-bottom: 1px dashed var(--background-modifier-border-faint);
 }
 
+@media (width <= 640px) {
+  body.is-mobile .fns-about-modal-container .modal {
+    width: calc(100vw - 12px);
+    max-width: calc(100vw - 12px);
+  }
+  body.is-mobile .fns-about-modal-container .modal .modal-content {
+    padding: 8px 10px 12px;
+  }
+  .fns-about-modal-container .fns-about-view {
+    padding: 0;
+  }
+  .fns-about-modal-container .fns-version-section {
+    gap: 12px;
+  }
+  .fns-about-modal-container .fns-version-item {
+    padding: 14px 12px;
+    border-radius: 16px;
+  }
+  .fns-about-modal-container .fns-version-header {
+    margin-bottom: 10px;
+  }
+  .fns-about-modal-container .fns-version-header h3 {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.35;
+  }
+  .fns-about-modal-container .fns-version-info {
+    gap: 8px 12px;
+    margin-bottom: 12px;
+  }
+  .fns-about-modal-container .fns-version-uptodate {
+    align-items: flex-start;
+    font-size: 0.85em;
+    line-height: 1.45;
+  }
+  .fns-about-modal-container .fns-changelog-scroll-area {
+    margin-top: 10px;
+    padding-right: 2px;
+    max-height: 42vh;
+  }
+  .fns-about-modal-container .fns-changelog-container {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 12px;
+  }
+  .fns-about-modal-container .modal-content .fns-changelog-content {
+    font-size: 0.86em;
+    overflow-wrap: anywhere;
+  }
+  .fns-about-modal-container .modal-content .fns-changelog-content p,
+  .fns-about-modal-container .modal-content .fns-changelog-content li {
+    line-height: 1.45;
+  }
+  .fns-about-modal-container .fns-changelog-history-list {
+    gap: 10px;
+  }
+  .fns-about-modal-container .fns-changelog-history-header {
+    padding: 9px 12px;
+  }
+  .fns-about-modal-container .fns-changelog-history-body {
+    padding: 10px 12px;
+  }
+  .fns-about-modal-container .fns-changelog-intermediate-title {
+    margin-top: 14px;
+    margin-bottom: 8px;
+  }
+  .fns-about-modal-container .fns-changelog-scroll-hint {
+    padding: 8px 10px;
+  }
+  .fns-about-modal-container .fns-upgrade-actions {
+    margin-top: 12px;
+    padding-top: 12px;
+  }
+  .fns-about-modal-container .fns-upgrade-btn {
+    width: 100%;
+    height: 38px;
+    border-radius: 12px;
+    font-size: 1em;
+  }
+}
+@media (height <= 500px) {
+  body.is-mobile .fns-about-modal-container .modal {
+    max-height: 94dvh;
+  }
+  body.is-mobile .fns-about-modal-container .modal .modal-content {
+    padding: 8px 12px 10px;
+  }
+  body.is-mobile .fns-about-modal-container .fns-about-view {
+    padding: 0;
+  }
+  body.is-mobile .fns-about-modal-container .fns-version-section {
+    gap: 10px;
+  }
+  body.is-mobile .fns-about-modal-container .fns-version-item {
+    padding: 12px;
+  }
+  body.is-mobile .fns-about-modal-container .fns-version-header {
+    margin-bottom: 8px;
+  }
+  body.is-mobile .fns-about-modal-container .fns-version-info {
+    gap: 8px 14px;
+    margin-bottom: 10px;
+  }
+  body.is-mobile .fns-about-modal-container .fns-changelog-container {
+    margin-top: 8px;
+    padding: 10px 12px;
+  }
+  body.is-mobile .fns-about-modal-container .fns-changelog-scroll-area {
+    margin-top: 8px;
+    max-height: 36dvh;
+  }
+  body.is-mobile .fns-about-modal-container .modal-content .fns-changelog-content {
+    max-height: 36dvh;
+  }
+  body.is-mobile .fns-about-modal-container .modal-content .fns-changelog-scroll-area .fns-changelog-content {
+    max-height: none;
+  }
+  body.is-mobile .fns-about-modal-container .fns-upgrade-actions {
+    margin-top: 10px;
+    padding-top: 10px;
+  }
+  body.is-mobile .fns-about-modal-container .fns-upgrade-btn {
+    height: 36px;
+  }
+}
 /* Remote config cards & status pill styles / 远端配置卡片与呼吸状态胶囊样式 */
 /* ===== 极致美化远端配置 / Premium Remote Config ===== */
 .fns-remote-config-container {
@@ -4359,6 +4627,115 @@ body .suggestion-container {
   100% {
     opacity: 0.4;
     transform: scale(0.95);
+  }
+}
+/* 移动端分享管理：条目卡片化，路径与元信息整行展示，操作按钮独立成排 */
+/* Mobile share manager: card-style rows with full-width path/meta and dedicated action row */
+body.is-mobile .fns-share-manage-modal .fns-list-container {
+  min-height: min(300px, 36dvh);
+  max-height: min(500px, 68dvh);
+  padding: 8px;
+  border-radius: 12px;
+}
+body.is-mobile .fns-share-manage-modal .fns-share-manage-item {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 16px;
+  background: var(--background-secondary);
+}
+body.is-mobile .fns-share-manage-modal .fns-share-manage-item:last-child {
+  margin-bottom: 0;
+}
+body.is-mobile .fns-share-manage-modal .fns-share-manage-left {
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  overflow: visible;
+}
+body.is-mobile .fns-share-manage-modal .fns-share-manage-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+}
+body.is-mobile .fns-share-manage-modal .fns-share-manage-icon svg {
+  width: 18px;
+  height: 18px;
+  color: var(--text-muted);
+}
+body.is-mobile .fns-share-manage-modal .fns-share-manage-info {
+  flex: 1;
+  min-width: 0;
+  overflow: visible;
+  gap: 4px;
+}
+body.is-mobile .fns-share-manage-modal .fns-share-manage-name {
+  overflow: visible;
+  white-space: normal;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.35;
+}
+body.is-mobile .fns-share-manage-modal .fns-share-manage-meta {
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+body.is-mobile .fns-share-manage-modal .fns-share-manage-actions {
+  display: grid;
+  grid-template-columns: auto repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+}
+body.is-mobile .fns-share-manage-modal .fns-share-manage-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  min-height: 36px;
+  min-width: 36px;
+  padding: 0 10px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  white-space: nowrap;
+  box-shadow: none;
+}
+
+/* 手机横屏 / 矮视口：压缩分享弹窗与分享管理列表间距，防止内容裁切 */
+/* Phone landscape / short viewport: compact share modal and share manager list spacing */
+@media (height <= 500px) {
+  body.is-mobile .modal:has(> .fns-share-modal) {
+    max-height: 94dvh;
+  }
+  body.is-mobile .modal-content.fns-share-modal {
+    padding: 8px 12px 12px;
+  }
+  body.is-mobile .fns-share-modal .fns-share-container {
+    gap: 10px;
+  }
+  body.is-mobile .fns-share-modal .fns-share-card {
+    padding: 12px;
+    gap: 14px;
+  }
+  body.is-mobile .fns-share-manage-modal .fns-list-container {
+    min-height: min(180px, 42dvh);
+    max-height: calc(94dvh - 96px);
+    padding: 6px;
+  }
+  body.is-mobile .fns-share-manage-modal .fns-share-manage-item {
+    gap: 8px;
+    padding: 10px;
   }
 }
 /* Sponsorship, supporters list & detail modal styles / 赞助、已支持名单与详情弹窗样式 */

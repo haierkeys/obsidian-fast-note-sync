@@ -73,7 +73,7 @@ export class WebSocketHandshakeCoordinator {
     onAfterAuth: () => void
   ): void {
     if (data.code <= 0 || data.code >= 300) {
-      showSyncNotice(formatAuthorizationError(data), 6000);
+      showSyncNotice(formatAuthorizationError(data), 6000, { tone: "error" });
       return;
     }
 
@@ -231,7 +231,7 @@ export class WebSocketHandshakeCoordinator {
       while (!plugin.fileHashManager || !plugin.fileHashManager.isReady()) {
         if (Date.now() - startTime > maxWaitTime) {
           dump(`FileHashManager initialization timeout after ${maxWaitTime}ms`);
-          showSyncNotice($("ui.notice.file_hash_manager_timeout"));
+          showSyncNotice($("ui.notice.file_hash_manager_timeout"), 2500, { tone: "warning" });
           break;
         }
         await new Promise((resolve) => window.setTimeout(resolve, 100));

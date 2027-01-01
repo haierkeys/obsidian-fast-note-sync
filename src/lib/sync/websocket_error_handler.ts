@@ -136,7 +136,7 @@ export async function handleConflictError(data: StructuredMessageData, plugin: F
   } else {
     if (typeof path === "string") {
       dump("Conflict detected:", { code: data.code, Path: path, message: data.message });
-      showSyncNotice($("ui.status.conflict", { path: path }), 10000);
+      showSyncNotice($("ui.status.conflict", { path: path }), 10000, { tone: "warning" });
     }
   }
 }
@@ -202,7 +202,7 @@ export function handleWebSocketErrorResponse(
   } else {
     const errorMsg = data.message || "";
     const errorDetails = data.details ? " Details=" + data.details : "";
-    showSyncNotice("Service Error: Code=" + data.code + " Message=" + errorMsg + errorDetails);
+    showSyncNotice("Service Error: Code=" + data.code + " Message=" + errorMsg + errorDetails, 2500, { tone: "error" });
 
     // If error payload contains sessionID or path, release slot and increment completed to prevent deadlock.
     // 如果错误数据里含有 sessionID 或 path，也进行释放和清理，防止同步卡死。
