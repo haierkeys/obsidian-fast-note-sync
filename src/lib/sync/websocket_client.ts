@@ -288,7 +288,7 @@ export class WebSocketClient {
           isRegister: this.isRegister
         });
 
-        if (NON_RECONNECT_REASONS.has(e.reason)) {
+        if (e.code === 4426 || e.reason === "ClientVersionTooOld" || NON_RECONNECT_REASONS.has(e.reason)) {
           this.isRegister = false;
         }
 
@@ -301,6 +301,7 @@ export class WebSocketClient {
       };
 
       this.ws.onmessage = (event: MessageEvent) => {
+        const socket = this.ws;
         if (event.data instanceof ArrayBuffer || event.data instanceof Blob) {
           void (async () => {
             let buf: ArrayBuffer;
@@ -309,7 +310,7 @@ export class WebSocketClient {
             } else {
               buf = event.data as ArrayBuffer;
             }
-            if (buf.byteLength < 2) return;
+            if (socket !== this.ws || buf.byteLength < 2) return;
 
             const prefixBytes = new Uint8Array(buf.slice(0, 2));
             const prefixStr = new TextDecoder().decode(prefixBytes);
@@ -486,7 +487,9 @@ export class WebSocketClient {
       return true;
     }
 
+    const socket = this.ws;
     await this.waitForBufferDrain();
+    if (!socket || this.ws !== socket || socket.readyState !== WebSocket.OPEN || before?.()) return true;
 
     this.Send(action, data, () => {
       after?.();
@@ -507,7 +510,7 @@ export class WebSocketClient {
       return;
     }
 
-    if (this.useProtobuf && this.options.serializeMessage) {
+    if (this.useProtobuf && this.options.serializeMessage && !["SyncWatch", "SyncApplied", "SyncChunk"].includes(action)) {
       try {
         let payloadObj: unknown = data;
         if (typeof data === "string") {

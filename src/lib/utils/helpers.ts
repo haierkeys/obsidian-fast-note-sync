@@ -30,6 +30,7 @@ export {
   hashContentAsync,
   hashArrayBuffer,
   hashFileAsync,
+  StreamingFileHash,
   MAX_IN_MEMORY_FILE_SYNC_BYTES,
   isLargeBinarySyncRisk,
   describeBinarySyncLimit,

@@ -587,6 +587,8 @@ export default {
   "ui.conflict.diff_too_large": "ファイルが大きすぎるため、差分を生成できません。「並べて表示」を使用して手動で比較してください",
   "ui.conflict.diff_skipped": "ファイルが大きいため、行ごとの差分比較をスキップしました。上のボタンをクリックしてローカル/リモートバージョンを選択するか、右側のエディタで直接編集してください",
   "ui.conflict.action_failed": "競合の処理に失敗しました。再試行してください",
+  "ui.conflict.attachment_session": "今回のセッションでのみ選択を保持します。Obsidian を閉じずに、できるだけ早くサーバーに再接続してください。",
+  "ui.conflict.attachment_withdraw": "選択を取り消す",
   "ui.conflict.resolved_notice": "競合は解決済みです",
   "ui.conflict.non_empty_unreadable": "読み取り不可",
   "ui.conflict.read_warning": "読み取れない版があります。上書き前に権限と履歴を確認してください。空の内容を送信するには先に下書きを編集してください。",

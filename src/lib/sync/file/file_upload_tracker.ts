@@ -32,6 +32,9 @@ export interface SentFileUploadSnapshot {
    * 实际发送字节的哈希。
    */
   hash: string;
+  retryManifest?: string;
+  mtime?: number;
+  size?: number;
 }
 
 /**
@@ -120,6 +123,11 @@ export class FileUploadTracker implements SyncLifecycleParticipant {
    * @param path File path / 文件路径
    * @returns True if an active upload exists / 若存在活跃上传任务则返回 true
    */
+  /** Whether bytes for this path are still awaiting FileUploadAck. */
+  hasSentUpload(path: string): boolean {
+    return (this.sentUploads.get(path)?.length ?? 0) > 0;
+  }
+
   hasActiveUpload(path: string): boolean {
     return this.activeUploads.has(path);
   }

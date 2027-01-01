@@ -30,6 +30,7 @@ const { receiveFolderSyncEnd } = load(read("src/lib/sync/operator_folder.ts"));
 const cut = (file, from, to) => { const src = read(file); const a = src.indexOf(from); const b = src.indexOf(to, a); assert.ok(a > 0 && b > a, from); return src.slice(a, b); };
 const { scan, sent } = load(`
   export function scan(plugin, all, isLoadLastTime) {
+    const folderTime = Number(plugin.localStorageManager.getMetadata("lastFolderSyncTime"));
     const folders = [];
     for (const file of all) {
       ${cut("src/lib/sync/vault_scanner.ts", "const mtime = plugin.folderSnapshotManager.getMtime(file.path)", "folders.push({")}

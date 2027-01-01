@@ -1,13 +1,16 @@
 import { TAbstractFile, Platform, TFile, TFolder, Menu, MenuItem, normalizePath } from "obsidian";
 
 import { noteModify, noteDelete, noteRename, noteDeleteByPath } from "../sync/operator_note";
-import { fileModify, fileDelete, fileRename, fileDeleteByPath } from "../sync/operator_file";
+import { fileModify, fileDelete, fileRename, fileDeleteByPath, hasPendingDownloadCommit } from "../sync/operator_file";
 import { folderModify, folderDelete, folderRename } from "../sync/operator_folder";
+import { isWatchableConfigPath } from "../sync/operator_config";
 import { NoteHistoryModal } from "../../views/note-history/history-modal";
-import { isExternalDocumentPath, dump, isPathInConfigSyncDirs } from "./helpers";
+import { isExternalDocumentPath, dump, configIsPathExcluded, isPathInConfigSyncDirs, isLargeBinarySyncRisk } from "./helpers";
 import { ShareModal } from "../../views/share-modal";
 import type FastSync from "../../main";
 import { $ } from "../../i18n/lang";
+
+const normalizeVaultPath = (path: string) => (typeof normalizePath === "function" ? normalizePath(path) : path)
 
 const isExternalPath = (path: string) =>
   typeof isExternalDocumentPath === "function" && isExternalDocumentPath(path);
@@ -22,7 +25,15 @@ export class EventManager {
   private rawEventTimers: Map<string, number> = new Map()
   // Paths with pending rename events, used to skip concurrently fired modify events.
   // 保存待处理的重命名文件的路径，用于跳过同时触发的 modify 事件。
-  private pendingRenamePaths: Set<string> = new Set()
+  private pendingRenamePaths = new Map<string, string>()
+
+  public hasPendingRename(path: string): boolean {
+    if (this.pendingRenamePaths.has(path)) return true
+    for (const source of this.pendingRenamePaths.values()) {
+      if (source === path) return true
+    }
+    return false
+  }
   private blurTimer: number | null = null
   private resumeTimer: number | null = null
 
@@ -58,6 +69,30 @@ export class EventManager {
     this.plugin.registerEvent(app.vault.on("rename", this.watchRename))
     //@ts-ignore Internal RAW API
     this.plugin.registerEvent(app.vault.on("raw", this.watchRaw))
+
+    this.plugin.fileHashManager.scanIndex.listen(true)
+    this.plugin.configHashManager.resetInventory(true)
+
+    // Give startup and editing priority over idle audits. / 后台巡检让路给启动和编辑。
+    let resume = Date.now() + 30_000
+    let expected = Date.now() + 2000
+    this.plugin.registerEvent(app.workspace.on("editor-change", () => {
+      resume = Math.max(resume, Date.now() + 3000)
+    }))
+    this.plugin.registerInterval(window.setInterval(() => {
+      const now = Date.now()
+      const delay = now - expected
+      expected = now + 2000
+      if (
+        now >= resume &&
+        delay <= 36 &&
+        activeDocument.visibilityState === "visible" &&
+        !this.plugin.isSyncing &&
+        !this.plugin.syncState?.activeSyncContext
+      ) {
+        this.plugin.fileHashManager.auditSlice()
+      }
+    }, 2000))
 
     // Workspace events
     // 工作区事件
@@ -96,6 +131,8 @@ export class EventManager {
    * ```
    */
   public stop() {
+    this.plugin.fileHashManager?.scanIndex?.listen(false)
+    this.plugin.configHashManager?.resetInventory(false)
     this.rawEventTimers.forEach((timer) => window.clearTimeout(timer))
     this.rawEventTimers.clear()
     this.pendingRenamePaths.clear()
@@ -175,6 +212,8 @@ export class EventManager {
 
   private onVisibilityChange = () => {
     if (activeDocument.visibilityState === "hidden") {
+      this.plugin.configHashManager.resetInventory()
+      this.plugin.fileHashManager.scanIndex.reset()
       if (this.plugin.settings.autoPauseMinimized) {
         dump("Obsidian minimized, auto-pausing sync")
         this.plugin.websocket?.unRegister()
@@ -191,6 +230,17 @@ export class EventManager {
 
   private watchModify = (file: TAbstractFile, ctx?: unknown) => {
     if (isExternalPath(file.path)) return
+    if (file instanceof TFolder) this.plugin.fileHashManager.scanIndex.reset()
+    if (file instanceof TFile && !this.plugin.isIgnoredFile(file.path)) this.plugin.fileHashManager.markDirty(file)
+    if (this.plugin.settings.manualSyncEnabled || this.plugin.settings.readonlySyncEnabled) return
+    if (!this.plugin.isIgnoredFile(file.path)) {
+      if (this.plugin.syncOutbox && file instanceof TFile &&
+          (file.path.endsWith(".md") || !isLargeBinarySyncRisk(file.stat?.size ?? 0, this.plugin))) {
+        this.plugin.syncOutbox.edit(normalizeVaultPath(file.path))
+      } else if (file instanceof TFolder) {
+        this.plugin.syncOutbox?.edit(normalizeVaultPath(file.path), undefined, "folder")
+      }
+    }
     // Verify WebSocket authentication status.
     // 检查 WebSocket 认证状态。
     if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
@@ -220,6 +270,12 @@ export class EventManager {
 
   private watchDelete = (file: TAbstractFile, ctx?: unknown) => {
     if (isExternalPath(file.path)) return
+    this.plugin.fileHashManager.scanIndex.reset()
+    const deletedPath = normalizeVaultPath(file.path)
+    if (this.plugin.isIgnoredFile?.(file.path) || this.plugin.lastSyncPathDeleted?.has(deletedPath)) return
+    if (this.plugin.settings.manualSyncEnabled || this.plugin.settings.readonlySyncEnabled) return
+    if (file instanceof TFile) this.plugin.syncOutbox?.remove(deletedPath)
+    else if (file instanceof TFolder) this.plugin.syncOutbox?.remove(deletedPath, "folder")
     // Verify WebSocket authentication status.
     // 检查 WebSocket 认证状态。
     if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
@@ -227,6 +283,9 @@ export class EventManager {
     }
     if (this.plugin.settings.manualSyncEnabled || this.plugin.settings.readonlySyncEnabled) return
 
+    // Give burst file/note deletes a short head start over parent folder deletes
+    // so nested folder trees retire bottom-up without transient folder_not_empty errors.
+    const deleteDelay = file instanceof TFolder ? 120 : 0
     this.runWithDelay(file.path, () => {
       if (file instanceof TFile) {
         if (file.path.endsWith(".md")) {
@@ -237,12 +296,29 @@ export class EventManager {
       } else if (file instanceof TFolder) {
         void folderDelete(file, this.plugin, true)
       }
-    })
+    }, deleteDelay)
   }
 
   private watchRename = (file: TAbstractFile, oldFile: string, ctx?: unknown) => {
     if (isExternalPath(file.path)) return
     if (isExternalPath(oldFile)) return this.watchModify(file, ctx)
+    this.plugin.fileHashManager.scanIndex.reset()
+    if (file instanceof TFile && !this.plugin.isIgnoredFile(file.path)) this.plugin.fileHashManager.markDirty(file)
+    if (this.plugin.settings.manualSyncEnabled || this.plugin.settings.readonlySyncEnabled) return
+    const normalizedNewPath = normalizeVaultPath(file.path)
+    const normalizedOldPath = normalizeVaultPath(oldFile)
+    const movingDownload = this.plugin.syncOutbox && file instanceof TFile &&
+      !file.path.endsWith(".md") && hasPendingDownloadCommit(this.plugin, normalizedOldPath)
+    if (this.plugin.isIgnoredFile?.(file.path) || this.plugin.lastSyncPathRenamed?.has(normalizedNewPath) ||
+        (!movingDownload && this.plugin.isIgnoredFile?.(oldFile)) ||
+        this.plugin.lastSyncPathDeleted?.has(normalizedOldPath)) {
+      return
+    }
+    if (file instanceof TFolder && this.plugin.syncOutbox?.moveFolder(file, normalizedOldPath)) return
+    if (file instanceof TFile && (normalizedOldPath.endsWith(".md") === normalizedNewPath.endsWith(".md"))) {
+      this.plugin.syncOutbox?.move(normalizedOldPath, normalizedNewPath)
+      if (movingDownload && this.plugin.syncOutbox?.protected(normalizedNewPath)) return
+    }
     // Verify WebSocket authentication status.
     // 检查 WebSocket 认证状态。
     if (!this.plugin.websocket || !this.plugin.websocket.isAuth) {
@@ -252,11 +328,19 @@ export class EventManager {
 
     // Clear any pending modify/delete timer on the old path since it has already been renamed.
     // 清除旧路径上可能存在的 modify/delete 定时器，因为旧路径已经被重命名，这些操作已无意义。
+    const target = file.path
+    const origin = this.rawEventTimers.has(oldFile) ? this.pendingRenamePaths.get(oldFile) : undefined
     this.clearTimer(oldFile)
+    if (origin) oldFile = origin
+    this.clearTimer(target)
+    if (target === oldFile) {
+      this.watchModify(file, ctx)
+      return
+    }
 
     // Track the new path as pending rename to suppress concurrently fired modify events.
     // 将新路径加入待处理的重命名任务，用于跳过同时触发的 modify 事件。
-    this.pendingRenamePaths.add(file.path)
+    this.pendingRenamePaths.set(target, oldFile)
 
     // Delay directly without runWithDelay's lock wrapper because noteRename/fileRename manage locks internally.
     // 直接使用延迟执行，不走 runWithDelay 的加锁逻辑，因为 noteRename/fileRename 内部已经有锁机制，避免嵌套锁导致死锁。
@@ -304,7 +388,7 @@ export class EventManager {
       } finally {
         // Remove the pending rename flag once processing finishes.
         // 重命名任务完成后，移除待处理标志。
-        this.pendingRenamePaths.delete(file.path)
+        if (this.pendingRenamePaths.get(target) === oldFile) this.pendingRenamePaths.delete(target)
       }
     }
 
@@ -312,16 +396,25 @@ export class EventManager {
       void executeRename()
     } else {
       const timer = window.setTimeout(() => {
-        this.rawEventTimers.delete(file.path)
+        this.rawEventTimers.delete(target)
         void executeRename()
       }, delay)
-      this.rawEventTimers.set(file.path, timer)
+      this.rawEventTimers.set(target, timer)
     }
   }
 
   private watchRaw = (path: string, ctx?: unknown) => {
     if (isExternalPath(path)) return
     if (!path) return
+    const normalizedPath = normalizePath(path)
+    if (
+      this.plugin.settings.configSyncEnabled &&
+      !this.plugin.ignoredConfigFiles.has(normalizedPath) &&
+      isWatchableConfigPath(normalizedPath, this.plugin) &&
+      !configIsPathExcluded(normalizedPath, this.plugin)
+    ) {
+      this.plugin.configHashManager.observeConfig(normalizedPath)
+    }
 
     // Verify WebSocket authentication status.
     // 检查 WebSocket 认证状态。
@@ -354,6 +447,7 @@ export class EventManager {
     if (this.rawEventTimers.has(key)) {
       window.clearTimeout(this.rawEventTimers.get(key))
       this.rawEventTimers.delete(key)
+      this.pendingRenamePaths.delete(key)
     }
   }
 
@@ -366,12 +460,7 @@ export class EventManager {
    * @param delayset Extra delay in milliseconds / 额外延迟时间（毫秒）
    */
   private runWithDelay(key: string, task: () => void | Promise<void>, delayset: number = 0) {
-    // Cancel any existing timer for the same key before scheduling a new one.
-    // 如果已有相同 key 的定时器，先清除。
-    if (this.rawEventTimers.has(key)) {
-      window.clearTimeout(this.rawEventTimers.get(key))
-      this.rawEventTimers.delete(key)
-    }
+    this.clearTimer(key)
 
     let delay = this.plugin.settings.syncUpdateDelay || 0
     delay = delay + delayset

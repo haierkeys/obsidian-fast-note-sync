@@ -28,8 +28,10 @@ export const folderModify = async function (folder: TFolder, plugin: FastSync, e
                 path: folder.path,
                 pathHash: hashContent(folder.path),
             }
+            if (plugin.websocket?.useResourceCommit?.()) plugin.syncOutbox?.folderSent(normalizePath(folder.path))
             void plugin.websocket.SendMessage("FolderModify", data, undefined, () => {
                 plugin.folderSnapshotManager.setFolderMtime(folder.path, now)
+                plugin.syncOutbox?.folderCreated(normalizePath(folder.path))
             })
             dump(`Folder modify send`, data.path, data.pathHash)
         } finally {
@@ -65,7 +67,9 @@ export const folderDelete = async function (folder: TFolder, plugin: FastSync, e
                 path: folder.path,
                 pathHash: hashContent(folder.path),
             }
+            if (plugin.websocket?.useResourceCommit?.()) plugin.syncOutbox?.folderSent(normalizePath(folder.path))
             void plugin.websocket.SendMessage("FolderDelete", data, undefined, () => {
+                plugin.syncOutbox?.ackDelete(normalizePath(folder.path))
                 plugin.folderSnapshotManager.removeFolder(folder.path)
             })
             dump(`Folder delete send`, folder.path)
@@ -94,7 +98,9 @@ export const folderDeleteByPath = async function (folderPath: string, plugin: Fa
                 path: folderPath,
                 pathHash: hashContent(folderPath),
             }
+            if (plugin.websocket?.useResourceCommit?.()) plugin.syncOutbox?.folderSent(normalizePath(folderPath))
             void plugin.websocket.SendMessage("FolderDelete", data, undefined, () => {
+                plugin.syncOutbox?.ackDelete(normalizePath(folderPath))
                 plugin.folderSnapshotManager.removeFolder(folderPath)
             })
             dump('Folder delete by path send', folderPath)
@@ -145,7 +151,7 @@ export const folderRename = async function (folder: TFolder, oldPath: string, pl
         return
     }
 
-    await plugin.lockManager.withLock(folder.path, async () => {
+    await plugin.lockManager.withLock([oldPath, folder.path], async () => {
         plugin.addIgnoredFile(folder.path)
         try {
             const now = Date.now();
@@ -156,7 +162,12 @@ export const folderRename = async function (folder: TFolder, oldPath: string, pl
                 oldPath: oldPath,
                 oldPathHash: hashContent(oldPath),
             }
+            if (plugin.websocket?.useResourceCommit?.()) {
+                plugin.syncOutbox?.sending(normalizePath(oldPath), normalizePath(folder.path))
+                plugin.syncOutbox?.folderSent(normalizePath(folder.path))
+            }
             void plugin.websocket.SendMessage("FolderRename", data, undefined, () => {
+                plugin.syncOutbox?.ackMove(normalizePath(oldPath), normalizePath(folder.path))
                 plugin.folderSnapshotManager.removeFolder(oldPath)
                 plugin.folderSnapshotManager.setFolderMtime(folder.path, now)
             })
@@ -182,6 +193,10 @@ export const receiveFolderSyncModify = async function (data: { path: string, mti
     dump(`Receive folder modify:`, data.path, data.pathHash)
 
     const normalizedPath = normalizePath(data.path)
+    if (!plugin.app.vault.getAbstractFileByPath(normalizedPath) && plugin.syncOutbox?.deferPush(normalizedPath)) {
+        plugin.recordSyncCompleted('folder', data.pageIndex)
+        return
+    }
 
     try {
         await plugin.lockManager.withLock(normalizedPath, async () => {
@@ -323,7 +338,7 @@ export const receiveFolderSyncRename = async function (data: FolderSyncRenameMes
     const normalizedNewPath = normalizePath(data.path)
 
     try {
-        await plugin.lockManager.withLock(normalizedNewPath, async () => {
+        await plugin.lockManager.withLock([normalizedOldPath, normalizedNewPath], async () => {
             const folder = plugin.app.vault.getAbstractFileByPath(normalizedOldPath)
             if (folder instanceof TFolder) {
                 if (blockAliasedRemoteMutation(plugin, folder, data.oldPath, "FolderRename")) return

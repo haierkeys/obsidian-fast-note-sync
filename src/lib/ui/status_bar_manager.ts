@@ -75,7 +75,8 @@ export class StatusBarManager {
     // Clicking the status bar triggers the Conflict List Modal to resolve conflicts quickly.
     // 点击状态栏图标直接一键弹出未解决的冲突文件列表窗口。
     this.statusBarItem.addEventListener("click", () => {
-      const count = this.plugin.syncState.conflictedPaths.size;
+      const count = this.plugin.syncState.conflictedPaths.size +
+        (this.plugin.syncOutbox?.attachmentConflicts?.().length ?? 0);
       if (count > 0) {
         void (async () => {
           const { ConflictListModal } = await import("../../views/conflict-list-modal");
@@ -106,14 +107,16 @@ export class StatusBarManager {
    */
   updateConflictBadge(): void {
     if (!this.statusBarFailedBadge) return;
-    const count = this.plugin.syncState.conflictedPaths?.size || 0;
+    const notes = this.plugin.syncState.conflictedPaths?.size || 0;
+    const files = this.plugin.syncOutbox?.attachmentConflicts?.().length ?? 0;
+    const count = notes + files;
     if (count > 0) {
       this.statusBarFailedBadge.removeClass("fns-hidden");
       this.statusBarFailedBadge.setText(count > 99 ? "99+" : String(count));
-      
+
       // Use native HTML title attribute on the badge span itself so it triggers a lightweight hover popup and never covers other icons
       // 在角标 span 自身上使用标准 title 属性，提供轻量级的原生提示，彻底防范 Obsidian 黑色气泡过大覆盖其它邻近按钮
-      const tooltip = $("ui.conflict.tooltip", { count });
+      const tooltip = $("ui.conflict.tooltip", { count, notes: String(notes), files: String(files) });
       this.statusBarFailedBadge.setAttribute("title", tooltip);
 
       if (this.statusBarItem) {
@@ -255,7 +258,8 @@ export class StatusBarManager {
     this.lastPct = 0;
     if (!this.statusBarItem) return;
 
-    const conflictCount = this.plugin.syncState.conflictedPaths?.size || 0;
+    const conflictCount = (this.plugin.syncState.conflictedPaths?.size || 0) +
+      (this.plugin.syncOutbox?.attachmentConflicts?.().length ?? 0);
     if (conflictCount > 0) {
       // Keep status bar container visible for the conflict badge, but clear texts and progress metrics
       // 若仍有冲突，仅清除前置文本（如“同步完成”）和进度指示，保证状态栏容器始终可见，使红点角标常驻

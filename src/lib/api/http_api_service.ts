@@ -153,12 +153,94 @@ export interface ApiResponse<T = unknown> {
  * 统一的 HTTP API 服务类。
  */
 export class HttpApiService {
+    private static readonly MIRROR_TIMEOUT_MS = 15_000;
+    private readonly mirrorUnsupportedEndpoints = new Set<string>();
+
     /**
      * Creates an HttpApiService instance.
      * 创建 HttpApiService 实例。
      * @param plugin FastSync plugin instance providing settings and runtime state / 提供配置与运行时状态的 FastSync 插件实例
      */
     constructor(private plugin: FastSync) { }
+
+    private mirrorEndpointKey(): string {
+        const trimmed = (this.plugin.runApi || this.plugin.settings.api || "").trim().replace(/\/+$/, "");
+        if (!trimmed) return "";
+        try {
+            const parsed = new URL(trimmed);
+            if (parsed.origin === "null") return trimmed;
+            return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
+        } catch {
+            return trimmed;
+        }
+    }
+
+    /** Only accept explicit mirror replies for this vault and domain.
+     * 仅接受当前库、当前资源类型的明确镜像响应。
+     */
+    async mirrorBuckets(kind: "note" | "file", buckets: number[], timeoutMs: number = HttpApiService.MIRROR_TIMEOUT_MS) {
+        if (!buckets.length || buckets.some(id => !Number.isInteger(id) || id < 0 || id >= 64)) {
+            throw Error("Invalid mirror bucket");
+        }
+        const endpointKey = this.mirrorEndpointKey();
+        if (this.mirrorUnsupportedEndpoints.has(endpointKey)) {
+            throw Error("Mirror unavailable");
+        }
+        const vault = this.plugin.settings.vault;
+        const query = new URLSearchParams({ vault, mirror: "1", buckets: buckets.join(",") });
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+        let status: number;
+        let json: unknown;
+        try {
+            const res = await this.request(`/api/${kind}s?${query.toString()}`, {
+                method: "GET",
+                signal: controller.signal,
+            });
+            if (controller.signal.aborted) {
+                throw Error("Mirror request timeout");
+            }
+            status = res.status;
+            json = res.json;
+        } finally {
+            window.clearTimeout(timeoutId);
+        }
+        type Item = { path: string; contentHash: string; revision: number; size: number };
+        const data = (json as ApiResponse<{ mirror?: number; vault?: string; kind?: string; items?: unknown }> | null)?.data;
+        // Back off for the rest of this session when talking to a legacy server that ignores
+        // mirror=1 (HTTP 200 without mirror: 1) or explicitly does not support the endpoint.
+        // 当服务端为旧版本（忽略 mirror=1 返回普通 HTTP 200）或返回不支持的状态码时，本次会话退避不再重复请求。
+        const unsupportedStatus = status === 404 || status === 405 || status === 501;
+        const legacyOk = status === 200 && this.isSuccess(json) && data?.mirror !== 1;
+        if (unsupportedStatus || legacyOk) {
+            this.mirrorUnsupportedEndpoints.add(endpointKey);
+            throw Error("Mirror unavailable");
+        }
+        if (status !== 200 || !this.isSuccess(json) || data?.mirror !== 1 || data.vault !== vault ||
+            data.kind !== kind || !Array.isArray(data.items)) {
+            throw Error("Mirror unavailable");
+        }
+        const items: Item[] = [];
+        const seen = new Set<string>();
+        for (const rawRow of data.items as unknown[]) {
+            if (!rawRow || typeof rawRow !== "object") continue;
+            const row = rawRow as Partial<Item>;
+            if (typeof row.path !== "string" || !row.path || seen.has(row.path) ||
+                typeof row.contentHash !== "string" || !row.contentHash ||
+                typeof row.revision !== "number" || !Number.isSafeInteger(row.revision) || row.revision < 0 ||
+                typeof row.size !== "number" || !Number.isSafeInteger(row.size) || row.size < 0) {
+                continue;
+            }
+            seen.add(row.path);
+            items.push({
+                path: row.path,
+                contentHash: row.contentHash,
+                revision: row.revision,
+                size: row.size,
+            });
+        }
+        return items;
+    }
 
     /**
      * Checks whether the API response indicates success (`code > 0 && code < 300`).
@@ -268,7 +350,9 @@ export class HttpApiService {
             const { status, json } = await this.request(endpoint, {
                 method: "GET"
             });
-            return status === 200 && this.isSuccess(json);
+            const ok = status === 200 && this.isSuccess(json);
+            if (ok) this.mirrorUnsupportedEndpoints.clear();
+            return ok;
         } catch (e) {
             dumpError("adminUpgrade error:", e);
             return false;

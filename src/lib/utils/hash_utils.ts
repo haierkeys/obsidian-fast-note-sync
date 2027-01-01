@@ -120,6 +120,96 @@ export const hashArrayBuffer = async function (buffer: ArrayBuffer): Promise<str
 }
 
 /**
+ * Feeds one byte slice into a rolling hash state shared with computeRollingHash.
+ * 把一段字节喂入与 computeRollingHash 相同的滚动哈希状态。
+ */
+function feedRollingHash(hash: number, bytes: Uint8Array): number {
+  let value = hash
+  for (let i = 0; i < bytes.length; i++) {
+    value = (value << 5) - value + bytes[i]
+    value &= value
+  }
+  return value
+}
+
+/**
+ * Computes 31^exp modulo 2^32 for combining segment hashes.
+ * 计算 31^exp mod 2^32，用于拼接各段哈希。
+ */
+function pow31(exp: number): number {
+  let result = 1
+  let base = 31
+  let n = exp
+  while (n > 0) {
+    if (n & 1) result = Math.imul(result, base) >>> 0
+    base = Math.imul(base, base) >>> 0
+    n = Math.floor(n / 2)
+  }
+  return result >>> 0
+}
+
+/**
+ * Incrementally computes the same rolling hash as hashArrayBuffer/hashFileAsync while chunks
+ * arrive, without re-reading a possibly edited file from disk after writing it.
+ * 边接收分片边计算与 hashArrayBuffer/hashFileAsync 一致的滚动哈希，
+ * 避免写盘后重读被用户编辑过的本地文件得到错误哈希。
+ */
+export class StreamingFileHash {
+  private readonly whole: boolean
+  private readonly ranges: Array<{ start: number; end: number; hash: number; length: number }> = []
+  private position = 0
+  private fullHash = 0
+
+  constructor(private readonly size: number) {
+    this.whole = size <= FILE_HASH_THRESHOLD
+    if (!this.whole) {
+      const midStart = computeMidSliceStart(size)
+      const headLen = Math.min(size, FILE_HASH_SLICE_SIZE)
+      const midLen = Math.min(FILE_HASH_SLICE_SIZE, Math.max(0, size - midStart))
+      const tailStart = Math.max(0, size - FILE_HASH_SLICE_SIZE)
+      this.ranges = [
+        { start: 0, end: headLen, hash: 0, length: 0 },
+        { start: midStart, end: midStart + midLen, hash: 0, length: 0 },
+        { start: tailStart, end: size, hash: 0, length: 0 },
+      ]
+    }
+  }
+
+  /**
+   * Adds the next contiguous chunk of received bytes.
+   * 追加接收到的下一段连续分片字节。
+   */
+  update(bytes: Uint8Array): void {
+    const start = this.position
+    this.position += bytes.byteLength
+    if (this.whole) {
+      this.fullHash = feedRollingHash(this.fullHash, bytes)
+      return
+    }
+    for (const range of this.ranges) {
+      const from = Math.max(start, range.start)
+      const to = Math.min(this.position, range.end)
+      if (to <= from) continue
+      range.hash = feedRollingHash(range.hash, bytes.subarray(from - start, to - start))
+      range.length += to - from
+    }
+  }
+
+  /**
+   * Returns the decimal rolling hash string matching hashFileAsync for the same bytes.
+   * 返回与同内容 hashFileAsync 一致的十进制滚动哈希字符串。
+   */
+  digest(): string {
+    if (this.whole) return String(this.fullHash | 0)
+    let combined = 0
+    for (const range of this.ranges) {
+      combined = (Math.imul(combined >>> 0, pow31(range.length)) + (range.hash >>> 0)) >>> 0
+    }
+    return String(combined | 0)
+  }
+}
+
+/**
  * Give up a range read after this long without receiving any data.
  * 连续这么久没有收到数据即放弃范围读取。
  */

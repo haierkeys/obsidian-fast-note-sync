@@ -587,6 +587,8 @@ export default {
   "ui.conflict.diff_too_large": "파일이 너무 커서 차이를 생성할 수 없습니다. '나란히 보기'를 사용하여 수동으로 비교하세요",
   "ui.conflict.diff_skipped": "파일이 커서 줄별 차이 비교를 건너뛰었습니다. 위 버튼을 클릭하여 로컬/원격 버전을 선택하거나 오른쪽 편집기에서 직접 편집하세요",
   "ui.conflict.action_failed": "충돌 해결 실패, 다시 시도하세요",
+  "ui.conflict.attachment_session": "현재 세션에서만 선택을 기억합니다. Obsidian을 닫지 말고 가능한 한 빨리 서버에 다시 연결하세요.",
+  "ui.conflict.attachment_withdraw": "선택 취소",
   "ui.conflict.resolved_notice": "충돌이 해결되었습니다",
   "ui.conflict.non_empty_unreadable": "읽을 수 없음",
   "ui.conflict.read_warning": "읽을 수 없는 버전이 있습니다. 덮어쓰기 전에 권한과 기록을 확인하세요. 빈 내용을 제출하려면 먼저 초안을 편집하세요.",

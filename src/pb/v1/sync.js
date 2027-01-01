@@ -3,7 +3,7 @@ import $protobuf from "protobufjs/minimal.js";
 
 // Common aliases
 const $Reader = $protobuf.Reader, $Writer = $protobuf.Writer, $util = $protobuf.util;
-const $Object = $util.global.Object, $undefined = $util.global.undefined, $Error = $util.global.Error, $TypeError = $util.global.TypeError, $String = $util.global.String, $Array = $util.global.Array, $Number = $util.global.Number, $Boolean = $util.global.Boolean, $parseInt = $util.global.parseInt, $BigInt = $util.global.BigInt;
+const $Object = $util.global.Object, $undefined = $util.global.undefined, $Error = $util.global.Error, $RangeError = $util.global.RangeError, $TypeError = $util.global.TypeError, $String = $util.global.String, $Array = $util.global.Array, $Number = $util.global.Number, $Boolean = $util.global.Boolean, $parseInt = $util.global.parseInt, $BigInt = $util.global.BigInt;
 
 // Exported root namespace
 const $root = $protobuf.roots["default"] || ($protobuf.roots["default"] = {});
@@ -153,7 +153,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.WSMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.WSMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -188,6 +198,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -206,7 +221,7 @@ export const proto = $root.proto = (() => {
             WSMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -518,7 +533,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.WSResponse(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.WSResponse();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -607,6 +632,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -625,7 +655,7 @@ export const proto = $root.proto = (() => {
             WSResponse.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -1035,7 +1065,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.ClientInfoMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.ClientInfoMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -1160,6 +1200,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -1178,7 +1223,7 @@ export const proto = $root.proto = (() => {
             ClientInfoMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -1505,7 +1550,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.HistoricalVersion(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.HistoricalVersion();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -1540,6 +1595,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -1558,7 +1618,7 @@ export const proto = $root.proto = (() => {
             HistoricalVersion.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -1964,7 +2024,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.CheckVersionInfo(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.CheckVersionInfo();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -2033,7 +2103,7 @@ export const proto = $root.proto = (() => {
                                 break;
                             if (!(message.versionHistory && message.versionHistory.length))
                                 message.versionHistory = [];
-                            message.versionHistory.push($root.proto.v1.HistoricalVersion.decode(reader, reader.uint32(), $undefined, _depth + 1));
+                            message.versionHistory.push($root.proto.v1.HistoricalVersion.decode(reader, reader.size(), $undefined, _depth + 1));
                             continue;
                         }
                     case 8: {
@@ -2086,7 +2156,7 @@ export const proto = $root.proto = (() => {
                                 break;
                             if (!(message.pluginVersionHistory && message.pluginVersionHistory.length))
                                 message.pluginVersionHistory = [];
-                            message.pluginVersionHistory.push($root.proto.v1.HistoricalVersion.decode(reader, reader.uint32(), $undefined, _depth + 1));
+                            message.pluginVersionHistory.push($root.proto.v1.HistoricalVersion.decode(reader, reader.size(), $undefined, _depth + 1));
                             continue;
                         }
                     case 14: {
@@ -2132,6 +2202,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -2150,7 +2225,7 @@ export const proto = $root.proto = (() => {
             CheckVersionInfo.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -2589,7 +2664,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteSyncCheckRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteSyncCheckRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -2651,6 +2736,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -2669,7 +2759,7 @@ export const proto = $root.proto = (() => {
             NoteSyncCheckRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -2965,7 +3055,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteSyncDelNote(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteSyncDelNote();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -3000,6 +3100,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -3018,7 +3123,7 @@ export const proto = $root.proto = (() => {
             NoteSyncDelNote.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -3141,6 +3246,7 @@ export const proto = $root.proto = (() => {
              * @property {Array.<proto.v1.NoteSyncDelNote.$Properties>|null} [missingNotes] NoteSyncRequest missingNotes
              * @property {number|null} [batchIndex] NoteSyncRequest batchIndex
              * @property {number|null} [totalBatches] NoteSyncRequest totalBatches
+             * @property {string|null} [direction] NoteSyncRequest direction
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -3240,6 +3346,14 @@ export const proto = $root.proto = (() => {
             NoteSyncRequest.prototype.totalBatches = 0;
 
             /**
+             * NoteSyncRequest direction.
+             * @member {string} direction
+             * @memberof proto.v1.NoteSyncRequest
+             * @instance
+             */
+            NoteSyncRequest.prototype.direction = "";
+
+            /**
              * Creates a new NoteSyncRequest instance using the specified properties.
              * @function create
              * @memberof proto.v1.NoteSyncRequest
@@ -3290,6 +3404,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 7, wireType 0 =*/56).int32(message.batchIndex);
                 if (message.totalBatches != null && $Object.hasOwnProperty.call(message, "totalBatches") && message.totalBatches !== 0)
                     writer.uint32(/* id 8, wireType 0 =*/64).int32(message.totalBatches);
+                if (message.direction != null && $Object.hasOwnProperty.call(message, "direction") && message.direction !== "")
+                    writer.uint32(/* id 9, wireType 2 =*/74).string(message.direction);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -3327,7 +3443,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteSyncRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteSyncRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -3369,7 +3495,7 @@ export const proto = $root.proto = (() => {
                                 break;
                             if (!(message.notes && message.notes.length))
                                 message.notes = [];
-                            message.notes.push($root.proto.v1.NoteSyncCheckRequest.decode(reader, reader.uint32(), $undefined, _depth + 1));
+                            message.notes.push($root.proto.v1.NoteSyncCheckRequest.decode(reader, reader.size(), $undefined, _depth + 1));
                             continue;
                         }
                     case 5: {
@@ -3377,7 +3503,7 @@ export const proto = $root.proto = (() => {
                                 break;
                             if (!(message.delNotes && message.delNotes.length))
                                 message.delNotes = [];
-                            message.delNotes.push($root.proto.v1.NoteSyncDelNote.decode(reader, reader.uint32(), $undefined, _depth + 1));
+                            message.delNotes.push($root.proto.v1.NoteSyncDelNote.decode(reader, reader.size(), $undefined, _depth + 1));
                             continue;
                         }
                     case 6: {
@@ -3385,7 +3511,7 @@ export const proto = $root.proto = (() => {
                                 break;
                             if (!(message.missingNotes && message.missingNotes.length))
                                 message.missingNotes = [];
-                            message.missingNotes.push($root.proto.v1.NoteSyncDelNote.decode(reader, reader.uint32(), $undefined, _depth + 1));
+                            message.missingNotes.push($root.proto.v1.NoteSyncDelNote.decode(reader, reader.size(), $undefined, _depth + 1));
                             continue;
                         }
                     case 7: {
@@ -3406,12 +3532,26 @@ export const proto = $root.proto = (() => {
                                 delete message.totalBatches;
                             continue;
                         }
+                    case 9: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.direction = value;
+                            else
+                                delete message.direction;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -3431,7 +3571,7 @@ export const proto = $root.proto = (() => {
             NoteSyncRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -3491,6 +3631,9 @@ export const proto = $root.proto = (() => {
                 if (message.totalBatches != null && $Object.hasOwnProperty.call(message, "totalBatches"))
                     if (!$util.isInteger(message.totalBatches))
                         return "totalBatches: integer expected";
+                if (message.direction != null && $Object.hasOwnProperty.call(message, "direction"))
+                    if (!$util.isString(message.direction))
+                        return "direction: string expected";
                 return null;
             };
 
@@ -3564,6 +3707,9 @@ export const proto = $root.proto = (() => {
                 if (object.totalBatches != null)
                     if ($Number(object.totalBatches) !== 0)
                         message.totalBatches = object.totalBatches | 0;
+                if (object.direction != null)
+                    if (typeof object.direction !== "string" || object.direction.length)
+                        message.direction = $String(object.direction);
                 return message;
             };
 
@@ -3599,6 +3745,7 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.batchIndex = 0;
                     object.totalBatches = 0;
+                    object.direction = "";
                 }
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     object.context = message.context;
@@ -3630,6 +3777,8 @@ export const proto = $root.proto = (() => {
                     object.batchIndex = message.batchIndex;
                 if (message.totalBatches != null && $Object.hasOwnProperty.call(message, "totalBatches"))
                     object.totalBatches = message.totalBatches;
+                if (message.direction != null && $Object.hasOwnProperty.call(message, "direction"))
+                    object.direction = message.direction;
                 return object;
             };
 
@@ -3678,6 +3827,7 @@ export const proto = $root.proto = (() => {
              * @property {boolean|null} [createOnly] NoteModifyOrCreateRequest createOnly
              * @property {string|null} [context] NoteModifyOrCreateRequest context
              * @property {boolean|null} [isConflictResolved] NoteModifyOrCreateRequest isConflictResolved
+             * @property {string|null} [clientOpId] NoteModifyOrCreateRequest clientOpId
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -3806,6 +3956,14 @@ export const proto = $root.proto = (() => {
             NoteModifyOrCreateRequest.prototype.isConflictResolved = false;
 
             /**
+             * NoteModifyOrCreateRequest clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.NoteModifyOrCreateRequest
+             * @instance
+             */
+            NoteModifyOrCreateRequest.prototype.clientOpId = "";
+
+            /**
              * Creates a new NoteModifyOrCreateRequest instance using the specified properties.
              * @function create
              * @memberof proto.v1.NoteModifyOrCreateRequest
@@ -3861,6 +4019,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 11, wireType 2 =*/90).string(message.context);
                 if (message.isConflictResolved != null && $Object.hasOwnProperty.call(message, "isConflictResolved") && message.isConflictResolved !== false)
                     writer.uint32(/* id 12, wireType 0 =*/96).bool(message.isConflictResolved);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 13, wireType 2 =*/106).string(message.clientOpId);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -3898,7 +4058,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteModifyOrCreateRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteModifyOrCreateRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -4016,12 +4186,26 @@ export const proto = $root.proto = (() => {
                                 delete message.isConflictResolved;
                             continue;
                         }
+                    case 13: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -4041,7 +4225,7 @@ export const proto = $root.proto = (() => {
             NoteModifyOrCreateRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -4095,6 +4279,9 @@ export const proto = $root.proto = (() => {
                 if (message.isConflictResolved != null && $Object.hasOwnProperty.call(message, "isConflictResolved"))
                     if (typeof message.isConflictResolved !== "boolean")
                         return "isConflictResolved: boolean expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
                 return null;
             };
 
@@ -4166,6 +4353,9 @@ export const proto = $root.proto = (() => {
                 if (object.isConflictResolved != null)
                     if (object.isConflictResolved)
                         message.isConflictResolved = $Boolean(object.isConflictResolved);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
                 return message;
             };
 
@@ -4207,6 +4397,7 @@ export const proto = $root.proto = (() => {
                     object.createOnly = false;
                     object.context = "";
                     object.isConflictResolved = false;
+                    object.clientOpId = "";
                 }
                 if (message.vault != null && $Object.hasOwnProperty.call(message, "vault"))
                     object.vault = message.vault;
@@ -4242,6 +4433,8 @@ export const proto = $root.proto = (() => {
                     object.context = message.context;
                 if (message.isConflictResolved != null && $Object.hasOwnProperty.call(message, "isConflictResolved"))
                     object.isConflictResolved = message.isConflictResolved;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
                 return object;
             };
 
@@ -4444,7 +4637,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteUpdateCheckRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteUpdateCheckRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -4515,6 +4718,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -4533,7 +4741,7 @@ export const proto = $root.proto = (() => {
             NoteUpdateCheckRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -4720,6 +4928,7 @@ export const proto = $root.proto = (() => {
              * @property {string|null} [path] NoteDeleteRequest path
              * @property {string|null} [pathHash] NoteDeleteRequest pathHash
              * @property {string|null} [context] NoteDeleteRequest context
+             * @property {string|null} [clientOpId] NoteDeleteRequest clientOpId
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -4784,6 +4993,14 @@ export const proto = $root.proto = (() => {
             NoteDeleteRequest.prototype.context = "";
 
             /**
+             * NoteDeleteRequest clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.NoteDeleteRequest
+             * @instance
+             */
+            NoteDeleteRequest.prototype.clientOpId = "";
+
+            /**
              * Creates a new NoteDeleteRequest instance using the specified properties.
              * @function create
              * @memberof proto.v1.NoteDeleteRequest
@@ -4823,6 +5040,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 3, wireType 2 =*/26).string(message.pathHash);
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context") && message.context !== "")
                     writer.uint32(/* id 4, wireType 2 =*/34).string(message.context);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.clientOpId);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -4860,7 +5079,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteDeleteRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteDeleteRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -4906,12 +5135,26 @@ export const proto = $root.proto = (() => {
                                 delete message.context;
                             continue;
                         }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -4931,7 +5174,7 @@ export const proto = $root.proto = (() => {
             NoteDeleteRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -4961,6 +5204,9 @@ export const proto = $root.proto = (() => {
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     if (!$util.isString(message.context))
                         return "context: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
                 return null;
             };
 
@@ -4994,6 +5240,9 @@ export const proto = $root.proto = (() => {
                 if (object.context != null)
                     if (typeof object.context !== "string" || object.context.length)
                         message.context = $String(object.context);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
                 return message;
             };
 
@@ -5019,6 +5268,7 @@ export const proto = $root.proto = (() => {
                     object.path = "";
                     object.pathHash = "";
                     object.context = "";
+                    object.clientOpId = "";
                 }
                 if (message.vault != null && $Object.hasOwnProperty.call(message, "vault"))
                     object.vault = message.vault;
@@ -5028,6 +5278,8 @@ export const proto = $root.proto = (() => {
                     object.pathHash = message.pathHash;
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     object.context = message.context;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
                 return object;
             };
 
@@ -5070,6 +5322,7 @@ export const proto = $root.proto = (() => {
              * @property {string|null} [oldPath] NoteRenameRequest oldPath
              * @property {string|null} [oldPathHash] NoteRenameRequest oldPathHash
              * @property {string|null} [context] NoteRenameRequest context
+             * @property {string|null} [clientOpId] NoteRenameRequest clientOpId
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -5150,6 +5403,14 @@ export const proto = $root.proto = (() => {
             NoteRenameRequest.prototype.context = "";
 
             /**
+             * NoteRenameRequest clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.NoteRenameRequest
+             * @instance
+             */
+            NoteRenameRequest.prototype.clientOpId = "";
+
+            /**
              * Creates a new NoteRenameRequest instance using the specified properties.
              * @function create
              * @memberof proto.v1.NoteRenameRequest
@@ -5193,6 +5454,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 5, wireType 2 =*/42).string(message.oldPathHash);
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context") && message.context !== "")
                     writer.uint32(/* id 6, wireType 2 =*/50).string(message.context);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 7, wireType 2 =*/58).string(message.clientOpId);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -5230,7 +5493,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteRenameRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteRenameRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -5294,12 +5567,26 @@ export const proto = $root.proto = (() => {
                                 delete message.context;
                             continue;
                         }
+                    case 7: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -5319,7 +5606,7 @@ export const proto = $root.proto = (() => {
             NoteRenameRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -5355,6 +5642,9 @@ export const proto = $root.proto = (() => {
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     if (!$util.isString(message.context))
                         return "context: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
                 return null;
             };
 
@@ -5394,6 +5684,9 @@ export const proto = $root.proto = (() => {
                 if (object.context != null)
                     if (typeof object.context !== "string" || object.context.length)
                         message.context = $String(object.context);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
                 return message;
             };
 
@@ -5421,6 +5714,7 @@ export const proto = $root.proto = (() => {
                     object.oldPath = "";
                     object.oldPathHash = "";
                     object.context = "";
+                    object.clientOpId = "";
                 }
                 if (message.vault != null && $Object.hasOwnProperty.call(message, "vault"))
                     object.vault = message.vault;
@@ -5434,6 +5728,8 @@ export const proto = $root.proto = (() => {
                     object.oldPathHash = message.oldPathHash;
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     object.context = message.context;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
                 return object;
             };
 
@@ -5614,7 +5910,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteGetRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteGetRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -5667,6 +5973,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -5685,7 +5996,7 @@ export const proto = $root.proto = (() => {
             NoteGetRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -5825,6 +6136,7 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [ctime] NoteSyncModifyMessage ctime
              * @property {number|Long|null} [mtime] NoteSyncModifyMessage mtime
              * @property {number|Long|null} [lastTime] NoteSyncModifyMessage lastTime
+             * @property {string|null} [revision] NoteSyncModifyMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -5913,6 +6225,14 @@ export const proto = $root.proto = (() => {
             NoteSyncModifyMessage.prototype.lastTime = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
 
             /**
+             * NoteSyncModifyMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.NoteSyncModifyMessage
+             * @instance
+             */
+            NoteSyncModifyMessage.prototype.revision = "";
+
+            /**
              * Creates a new NoteSyncModifyMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.NoteSyncModifyMessage
@@ -5958,6 +6278,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 6, wireType 0 =*/48).int64(message.mtime);
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime") && (typeof message.lastTime === "object" ? message.lastTime.low || message.lastTime.high : message.lastTime !== 0))
                     writer.uint32(/* id 7, wireType 0 =*/56).int64(message.lastTime);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 8, wireType 2 =*/66).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -5995,7 +6317,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteSyncModifyMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteSyncModifyMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -6068,12 +6400,26 @@ export const proto = $root.proto = (() => {
                                 delete message.lastTime;
                             continue;
                         }
+                    case 8: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -6093,7 +6439,7 @@ export const proto = $root.proto = (() => {
             NoteSyncModifyMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -6132,6 +6478,9 @@ export const proto = $root.proto = (() => {
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (!$util.isInteger(message.lastTime) && !(message.lastTime && $util.isInteger(message.lastTime.low) && $util.isInteger(message.lastTime.high)))
                         return "lastTime: integer|Long expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -6195,6 +6544,9 @@ export const proto = $root.proto = (() => {
                             message.lastTime = object.lastTime;
                         else if (typeof object.lastTime === "object")
                             message.lastTime = new $util.LongBits(object.lastTime.low >>> 0, object.lastTime.high >>> 0).toNumber();
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -6235,6 +6587,7 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
                     } else
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
+                    object.revision = "";
                 }
                 if (message.path != null && $Object.hasOwnProperty.call(message, "path"))
                     object.path = message.path;
@@ -6265,6 +6618,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? $String(message.lastTime) : message.lastTime;
                     else
                         object.lastTime = options.longs === $String ? $util.Long.prototype.toString.call(message.lastTime) : options.longs === $Number ? new $util.LongBits(message.lastTime.low >>> 0, message.lastTime.high >>> 0).toNumber() : message.lastTime;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -6467,7 +6822,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteSyncDeleteMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteSyncDeleteMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -6538,6 +6903,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -6556,7 +6926,7 @@ export const proto = $root.proto = (() => {
             NoteSyncDeleteMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -6780,6 +7150,7 @@ export const proto = $root.proto = (() => {
              * @property {string|null} [oldPath] NoteSyncRenameMessage oldPath
              * @property {string|null} [oldPathHash] NoteSyncRenameMessage oldPathHash
              * @property {number|Long|null} [lastTime] NoteSyncRenameMessage lastTime
+             * @property {string|null} [revision] NoteSyncRenameMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -6884,6 +7255,14 @@ export const proto = $root.proto = (() => {
             NoteSyncRenameMessage.prototype.lastTime = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
 
             /**
+             * NoteSyncRenameMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.NoteSyncRenameMessage
+             * @instance
+             */
+            NoteSyncRenameMessage.prototype.revision = "";
+
+            /**
              * Creates a new NoteSyncRenameMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.NoteSyncRenameMessage
@@ -6933,6 +7312,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 8, wireType 2 =*/66).string(message.oldPathHash);
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime") && (typeof message.lastTime === "object" ? message.lastTime.low || message.lastTime.high : message.lastTime !== 0))
                     writer.uint32(/* id 9, wireType 0 =*/72).int64(message.lastTime);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 10, wireType 2 =*/82).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -6970,7 +7351,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteSyncRenameMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteSyncRenameMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -7061,12 +7452,26 @@ export const proto = $root.proto = (() => {
                                 delete message.lastTime;
                             continue;
                         }
+                    case 10: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -7086,7 +7491,7 @@ export const proto = $root.proto = (() => {
             NoteSyncRenameMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -7131,6 +7536,9 @@ export const proto = $root.proto = (() => {
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (!$util.isInteger(message.lastTime) && !(message.lastTime && $util.isInteger(message.lastTime.low) && $util.isInteger(message.lastTime.high)))
                         return "lastTime: integer|Long expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -7207,6 +7615,9 @@ export const proto = $root.proto = (() => {
                             message.lastTime = object.lastTime;
                         else if (typeof object.lastTime === "object")
                             message.lastTime = new $util.LongBits(object.lastTime.low >>> 0, object.lastTime.high >>> 0).toNumber();
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -7253,6 +7664,7 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
                     } else
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
+                    object.revision = "";
                 }
                 if (message.path != null && $Object.hasOwnProperty.call(message, "path"))
                     object.path = message.path;
@@ -7292,6 +7704,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? $String(message.lastTime) : message.lastTime;
                     else
                         object.lastTime = options.longs === $String ? $util.Long.prototype.toString.call(message.lastTime) : options.longs === $Number ? new $util.LongBits(message.lastTime.low >>> 0, message.lastTime.high >>> 0).toNumber() : message.lastTime;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -7332,6 +7746,7 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [ctime] NoteSyncMtimeMessage ctime
              * @property {number|Long|null} [mtime] NoteSyncMtimeMessage mtime
              * @property {number|Long|null} [lastTime] NoteSyncMtimeMessage lastTime
+             * @property {string|null} [revision] NoteSyncMtimeMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -7396,6 +7811,14 @@ export const proto = $root.proto = (() => {
             NoteSyncMtimeMessage.prototype.lastTime = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
 
             /**
+             * NoteSyncMtimeMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.NoteSyncMtimeMessage
+             * @instance
+             */
+            NoteSyncMtimeMessage.prototype.revision = "";
+
+            /**
              * Creates a new NoteSyncMtimeMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.NoteSyncMtimeMessage
@@ -7435,6 +7858,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 3, wireType 0 =*/24).int64(message.mtime);
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime") && (typeof message.lastTime === "object" ? message.lastTime.low || message.lastTime.high : message.lastTime !== 0))
                     writer.uint32(/* id 4, wireType 0 =*/32).int64(message.lastTime);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -7472,7 +7897,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteSyncMtimeMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteSyncMtimeMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -7518,12 +7953,26 @@ export const proto = $root.proto = (() => {
                                 delete message.lastTime;
                             continue;
                         }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -7543,7 +7992,7 @@ export const proto = $root.proto = (() => {
             NoteSyncMtimeMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -7573,6 +8022,9 @@ export const proto = $root.proto = (() => {
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (!$util.isInteger(message.lastTime) && !(message.lastTime && $util.isInteger(message.lastTime.low) && $util.isInteger(message.lastTime.high)))
                         return "lastTime: integer|Long expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -7627,6 +8079,9 @@ export const proto = $root.proto = (() => {
                             message.lastTime = object.lastTime;
                         else if (typeof object.lastTime === "object")
                             message.lastTime = new $util.LongBits(object.lastTime.low >>> 0, object.lastTime.high >>> 0).toNumber();
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -7664,6 +8119,7 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
                     } else
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
+                    object.revision = "";
                 }
                 if (message.path != null && $Object.hasOwnProperty.call(message, "path"))
                     object.path = message.path;
@@ -7688,6 +8144,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? $String(message.lastTime) : message.lastTime;
                     else
                         object.lastTime = options.longs === $String ? $util.Long.prototype.toString.call(message.lastTime) : options.longs === $Number ? new $util.LongBits(message.lastTime.low >>> 0, message.lastTime.high >>> 0).toNumber() : message.lastTime;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -7879,7 +8337,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteSyncEndMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteSyncEndMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -7941,6 +8409,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -7959,7 +8432,7 @@ export const proto = $root.proto = (() => {
             NoteSyncEndMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -8336,7 +8809,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteSyncNeedPushMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteSyncNeedPushMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -8398,6 +8881,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -8416,7 +8904,7 @@ export const proto = $root.proto = (() => {
             NoteSyncNeedPushMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -8561,6 +9049,8 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [lastTime] NoteModifyAckMessage lastTime
              * @property {string|null} [path] NoteModifyAckMessage path
              * @property {string|null} [pathHash] NoteModifyAckMessage pathHash
+             * @property {string|null} [clientOpId] NoteModifyAckMessage clientOpId
+             * @property {string|null} [revision] NoteModifyAckMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -8617,6 +9107,22 @@ export const proto = $root.proto = (() => {
             NoteModifyAckMessage.prototype.pathHash = "";
 
             /**
+             * NoteModifyAckMessage clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.NoteModifyAckMessage
+             * @instance
+             */
+            NoteModifyAckMessage.prototype.clientOpId = "";
+
+            /**
+             * NoteModifyAckMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.NoteModifyAckMessage
+             * @instance
+             */
+            NoteModifyAckMessage.prototype.revision = "";
+
+            /**
              * Creates a new NoteModifyAckMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.NoteModifyAckMessage
@@ -8654,6 +9160,10 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 2, wireType 2 =*/18).string(message.path);
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash") && message.pathHash !== "")
                     writer.uint32(/* id 3, wireType 2 =*/26).string(message.pathHash);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 4, wireType 2 =*/34).string(message.clientOpId);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -8691,7 +9201,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteModifyAckMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteModifyAckMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -8728,12 +9248,35 @@ export const proto = $root.proto = (() => {
                                 delete message.pathHash;
                             continue;
                         }
+                    case 4: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -8753,7 +9296,7 @@ export const proto = $root.proto = (() => {
             NoteModifyAckMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -8780,6 +9323,12 @@ export const proto = $root.proto = (() => {
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     if (!$util.isString(message.pathHash))
                         return "pathHash: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -8817,6 +9366,12 @@ export const proto = $root.proto = (() => {
                 if (object.pathHash != null)
                     if (typeof object.pathHash !== "string" || object.pathHash.length)
                         message.pathHash = $String(object.pathHash);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -8845,6 +9400,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.path = "";
                     object.pathHash = "";
+                    object.clientOpId = "";
+                    object.revision = "";
                 }
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
@@ -8857,6 +9414,10 @@ export const proto = $root.proto = (() => {
                     object.path = message.path;
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     object.pathHash = message.pathHash;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -8896,6 +9457,8 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [lastTime] NoteRenameAckMessage lastTime
              * @property {string|null} [path] NoteRenameAckMessage path
              * @property {string|null} [pathHash] NoteRenameAckMessage pathHash
+             * @property {string|null} [clientOpId] NoteRenameAckMessage clientOpId
+             * @property {string|null} [revision] NoteRenameAckMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -8952,6 +9515,22 @@ export const proto = $root.proto = (() => {
             NoteRenameAckMessage.prototype.pathHash = "";
 
             /**
+             * NoteRenameAckMessage clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.NoteRenameAckMessage
+             * @instance
+             */
+            NoteRenameAckMessage.prototype.clientOpId = "";
+
+            /**
+             * NoteRenameAckMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.NoteRenameAckMessage
+             * @instance
+             */
+            NoteRenameAckMessage.prototype.revision = "";
+
+            /**
              * Creates a new NoteRenameAckMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.NoteRenameAckMessage
@@ -8989,6 +9568,10 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 2, wireType 2 =*/18).string(message.path);
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash") && message.pathHash !== "")
                     writer.uint32(/* id 3, wireType 2 =*/26).string(message.pathHash);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 4, wireType 2 =*/34).string(message.clientOpId);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -9026,7 +9609,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteRenameAckMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteRenameAckMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -9063,12 +9656,35 @@ export const proto = $root.proto = (() => {
                                 delete message.pathHash;
                             continue;
                         }
+                    case 4: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -9088,7 +9704,7 @@ export const proto = $root.proto = (() => {
             NoteRenameAckMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -9115,6 +9731,12 @@ export const proto = $root.proto = (() => {
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     if (!$util.isString(message.pathHash))
                         return "pathHash: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -9152,6 +9774,12 @@ export const proto = $root.proto = (() => {
                 if (object.pathHash != null)
                     if (typeof object.pathHash !== "string" || object.pathHash.length)
                         message.pathHash = $String(object.pathHash);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -9180,6 +9808,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.path = "";
                     object.pathHash = "";
+                    object.clientOpId = "";
+                    object.revision = "";
                 }
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
@@ -9192,6 +9822,10 @@ export const proto = $root.proto = (() => {
                     object.path = message.path;
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     object.pathHash = message.pathHash;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -9231,6 +9865,8 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [lastTime] NoteDeleteAckMessage lastTime
              * @property {string|null} [path] NoteDeleteAckMessage path
              * @property {string|null} [pathHash] NoteDeleteAckMessage pathHash
+             * @property {string|null} [clientOpId] NoteDeleteAckMessage clientOpId
+             * @property {string|null} [revision] NoteDeleteAckMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -9287,6 +9923,22 @@ export const proto = $root.proto = (() => {
             NoteDeleteAckMessage.prototype.pathHash = "";
 
             /**
+             * NoteDeleteAckMessage clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.NoteDeleteAckMessage
+             * @instance
+             */
+            NoteDeleteAckMessage.prototype.clientOpId = "";
+
+            /**
+             * NoteDeleteAckMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.NoteDeleteAckMessage
+             * @instance
+             */
+            NoteDeleteAckMessage.prototype.revision = "";
+
+            /**
              * Creates a new NoteDeleteAckMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.NoteDeleteAckMessage
@@ -9324,6 +9976,10 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 2, wireType 2 =*/18).string(message.path);
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash") && message.pathHash !== "")
                     writer.uint32(/* id 3, wireType 2 =*/26).string(message.pathHash);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 4, wireType 2 =*/34).string(message.clientOpId);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -9361,7 +10017,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteDeleteAckMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteDeleteAckMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -9398,12 +10064,35 @@ export const proto = $root.proto = (() => {
                                 delete message.pathHash;
                             continue;
                         }
+                    case 4: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -9423,7 +10112,7 @@ export const proto = $root.proto = (() => {
             NoteDeleteAckMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -9450,6 +10139,12 @@ export const proto = $root.proto = (() => {
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     if (!$util.isString(message.pathHash))
                         return "pathHash: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -9487,6 +10182,12 @@ export const proto = $root.proto = (() => {
                 if (object.pathHash != null)
                     if (typeof object.pathHash !== "string" || object.pathHash.length)
                         message.pathHash = $String(object.pathHash);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -9515,6 +10216,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.path = "";
                     object.pathHash = "";
+                    object.clientOpId = "";
+                    object.revision = "";
                 }
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
@@ -9527,6 +10230,10 @@ export const proto = $root.proto = (() => {
                     object.path = message.path;
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     object.pathHash = message.pathHash;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -9571,6 +10278,7 @@ export const proto = $root.proto = (() => {
              * @property {Array.<proto.v1.FileSyncDelFile.$Properties>|null} [missingFiles] FileSyncRequest missingFiles
              * @property {number|null} [batchIndex] FileSyncRequest batchIndex
              * @property {number|null} [totalBatches] FileSyncRequest totalBatches
+             * @property {string|null} [direction] FileSyncRequest direction
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -9670,6 +10378,14 @@ export const proto = $root.proto = (() => {
             FileSyncRequest.prototype.totalBatches = 0;
 
             /**
+             * FileSyncRequest direction.
+             * @member {string} direction
+             * @memberof proto.v1.FileSyncRequest
+             * @instance
+             */
+            FileSyncRequest.prototype.direction = "";
+
+            /**
              * Creates a new FileSyncRequest instance using the specified properties.
              * @function create
              * @memberof proto.v1.FileSyncRequest
@@ -9720,6 +10436,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 7, wireType 0 =*/56).int32(message.batchIndex);
                 if (message.totalBatches != null && $Object.hasOwnProperty.call(message, "totalBatches") && message.totalBatches !== 0)
                     writer.uint32(/* id 8, wireType 0 =*/64).int32(message.totalBatches);
+                if (message.direction != null && $Object.hasOwnProperty.call(message, "direction") && message.direction !== "")
+                    writer.uint32(/* id 9, wireType 2 =*/74).string(message.direction);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -9757,7 +10475,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileSyncRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileSyncRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -9799,7 +10527,7 @@ export const proto = $root.proto = (() => {
                                 break;
                             if (!(message.files && message.files.length))
                                 message.files = [];
-                            message.files.push($root.proto.v1.FileSyncCheckRequest.decode(reader, reader.uint32(), $undefined, _depth + 1));
+                            message.files.push($root.proto.v1.FileSyncCheckRequest.decode(reader, reader.size(), $undefined, _depth + 1));
                             continue;
                         }
                     case 5: {
@@ -9807,7 +10535,7 @@ export const proto = $root.proto = (() => {
                                 break;
                             if (!(message.delFiles && message.delFiles.length))
                                 message.delFiles = [];
-                            message.delFiles.push($root.proto.v1.FileSyncDelFile.decode(reader, reader.uint32(), $undefined, _depth + 1));
+                            message.delFiles.push($root.proto.v1.FileSyncDelFile.decode(reader, reader.size(), $undefined, _depth + 1));
                             continue;
                         }
                     case 6: {
@@ -9815,7 +10543,7 @@ export const proto = $root.proto = (() => {
                                 break;
                             if (!(message.missingFiles && message.missingFiles.length))
                                 message.missingFiles = [];
-                            message.missingFiles.push($root.proto.v1.FileSyncDelFile.decode(reader, reader.uint32(), $undefined, _depth + 1));
+                            message.missingFiles.push($root.proto.v1.FileSyncDelFile.decode(reader, reader.size(), $undefined, _depth + 1));
                             continue;
                         }
                     case 7: {
@@ -9836,12 +10564,26 @@ export const proto = $root.proto = (() => {
                                 delete message.totalBatches;
                             continue;
                         }
+                    case 9: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.direction = value;
+                            else
+                                delete message.direction;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -9861,7 +10603,7 @@ export const proto = $root.proto = (() => {
             FileSyncRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -9921,6 +10663,9 @@ export const proto = $root.proto = (() => {
                 if (message.totalBatches != null && $Object.hasOwnProperty.call(message, "totalBatches"))
                     if (!$util.isInteger(message.totalBatches))
                         return "totalBatches: integer expected";
+                if (message.direction != null && $Object.hasOwnProperty.call(message, "direction"))
+                    if (!$util.isString(message.direction))
+                        return "direction: string expected";
                 return null;
             };
 
@@ -9994,6 +10739,9 @@ export const proto = $root.proto = (() => {
                 if (object.totalBatches != null)
                     if ($Number(object.totalBatches) !== 0)
                         message.totalBatches = object.totalBatches | 0;
+                if (object.direction != null)
+                    if (typeof object.direction !== "string" || object.direction.length)
+                        message.direction = $String(object.direction);
                 return message;
             };
 
@@ -10029,6 +10777,7 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.batchIndex = 0;
                     object.totalBatches = 0;
+                    object.direction = "";
                 }
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     object.context = message.context;
@@ -10060,6 +10809,8 @@ export const proto = $root.proto = (() => {
                     object.batchIndex = message.batchIndex;
                 if (message.totalBatches != null && $Object.hasOwnProperty.call(message, "totalBatches"))
                     object.totalBatches = message.totalBatches;
+                if (message.direction != null && $Object.hasOwnProperty.call(message, "direction"))
+                    object.direction = message.direction;
                 return object;
             };
 
@@ -10262,7 +11013,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileSyncCheckRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileSyncCheckRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -10333,6 +11094,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -10351,7 +11117,7 @@ export const proto = $root.proto = (() => {
             FileSyncCheckRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -10672,7 +11438,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileSyncDelFile(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileSyncDelFile();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -10707,6 +11483,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -10725,7 +11506,7 @@ export const proto = $root.proto = (() => {
             FileSyncDelFile.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -10848,6 +11629,7 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [ctime] FileUploadCheckRequest ctime
              * @property {number|Long|null} [mtime] FileUploadCheckRequest mtime
              * @property {string|null} [context] FileUploadCheckRequest context
+             * @property {string|null} [clientOpId] FileUploadCheckRequest clientOpId
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -10944,6 +11726,14 @@ export const proto = $root.proto = (() => {
             FileUploadCheckRequest.prototype.context = "";
 
             /**
+             * FileUploadCheckRequest clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.FileUploadCheckRequest
+             * @instance
+             */
+            FileUploadCheckRequest.prototype.clientOpId = "";
+
+            /**
              * Creates a new FileUploadCheckRequest instance using the specified properties.
              * @function create
              * @memberof proto.v1.FileUploadCheckRequest
@@ -10991,6 +11781,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 7, wireType 0 =*/56).int64(message.mtime);
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context") && message.context !== "")
                     writer.uint32(/* id 8, wireType 2 =*/66).string(message.context);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 9, wireType 2 =*/74).string(message.clientOpId);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -11028,7 +11820,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileUploadCheckRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileUploadCheckRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -11110,12 +11912,26 @@ export const proto = $root.proto = (() => {
                                 delete message.context;
                             continue;
                         }
+                    case 9: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -11135,7 +11951,7 @@ export const proto = $root.proto = (() => {
             FileUploadCheckRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -11177,6 +11993,9 @@ export const proto = $root.proto = (() => {
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     if (!$util.isString(message.context))
                         return "context: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
                 return null;
             };
 
@@ -11243,6 +12062,9 @@ export const proto = $root.proto = (() => {
                 if (object.context != null)
                     if (typeof object.context !== "string" || object.context.length)
                         message.context = $String(object.context);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
                 return message;
             };
 
@@ -11284,6 +12106,7 @@ export const proto = $root.proto = (() => {
                     } else
                         object.mtime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.context = "";
+                    object.clientOpId = "";
                 }
                 if (message.vault != null && $Object.hasOwnProperty.call(message, "vault"))
                     object.vault = message.vault;
@@ -11316,6 +12139,8 @@ export const proto = $root.proto = (() => {
                         object.mtime = options.longs === $String ? $util.Long.prototype.toString.call(message.mtime) : options.longs === $Number ? new $util.LongBits(message.mtime.low >>> 0, message.mtime.high >>> 0).toNumber() : message.mtime;
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     object.context = message.context;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
                 return object;
             };
 
@@ -11356,6 +12181,7 @@ export const proto = $root.proto = (() => {
              * @property {string|null} [path] FileDeleteRequest path
              * @property {string|null} [pathHash] FileDeleteRequest pathHash
              * @property {string|null} [context] FileDeleteRequest context
+             * @property {string|null} [clientOpId] FileDeleteRequest clientOpId
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -11420,6 +12246,14 @@ export const proto = $root.proto = (() => {
             FileDeleteRequest.prototype.context = "";
 
             /**
+             * FileDeleteRequest clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.FileDeleteRequest
+             * @instance
+             */
+            FileDeleteRequest.prototype.clientOpId = "";
+
+            /**
              * Creates a new FileDeleteRequest instance using the specified properties.
              * @function create
              * @memberof proto.v1.FileDeleteRequest
@@ -11459,6 +12293,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 3, wireType 2 =*/26).string(message.pathHash);
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context") && message.context !== "")
                     writer.uint32(/* id 4, wireType 2 =*/34).string(message.context);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.clientOpId);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -11496,7 +12332,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileDeleteRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileDeleteRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -11542,12 +12388,26 @@ export const proto = $root.proto = (() => {
                                 delete message.context;
                             continue;
                         }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -11567,7 +12427,7 @@ export const proto = $root.proto = (() => {
             FileDeleteRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -11597,6 +12457,9 @@ export const proto = $root.proto = (() => {
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     if (!$util.isString(message.context))
                         return "context: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
                 return null;
             };
 
@@ -11630,6 +12493,9 @@ export const proto = $root.proto = (() => {
                 if (object.context != null)
                     if (typeof object.context !== "string" || object.context.length)
                         message.context = $String(object.context);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
                 return message;
             };
 
@@ -11655,6 +12521,7 @@ export const proto = $root.proto = (() => {
                     object.path = "";
                     object.pathHash = "";
                     object.context = "";
+                    object.clientOpId = "";
                 }
                 if (message.vault != null && $Object.hasOwnProperty.call(message, "vault"))
                     object.vault = message.vault;
@@ -11664,6 +12531,8 @@ export const proto = $root.proto = (() => {
                     object.pathHash = message.pathHash;
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     object.context = message.context;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
                 return object;
             };
 
@@ -11706,6 +12575,7 @@ export const proto = $root.proto = (() => {
              * @property {string|null} [oldPath] FileRenameRequest oldPath
              * @property {string|null} [oldPathHash] FileRenameRequest oldPathHash
              * @property {string|null} [context] FileRenameRequest context
+             * @property {string|null} [clientOpId] FileRenameRequest clientOpId
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -11786,6 +12656,14 @@ export const proto = $root.proto = (() => {
             FileRenameRequest.prototype.context = "";
 
             /**
+             * FileRenameRequest clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.FileRenameRequest
+             * @instance
+             */
+            FileRenameRequest.prototype.clientOpId = "";
+
+            /**
              * Creates a new FileRenameRequest instance using the specified properties.
              * @function create
              * @memberof proto.v1.FileRenameRequest
@@ -11829,6 +12707,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 5, wireType 2 =*/42).string(message.oldPathHash);
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context") && message.context !== "")
                     writer.uint32(/* id 6, wireType 2 =*/50).string(message.context);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 7, wireType 2 =*/58).string(message.clientOpId);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -11866,7 +12746,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileRenameRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileRenameRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -11930,12 +12820,26 @@ export const proto = $root.proto = (() => {
                                 delete message.context;
                             continue;
                         }
+                    case 7: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -11955,7 +12859,7 @@ export const proto = $root.proto = (() => {
             FileRenameRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -11991,6 +12895,9 @@ export const proto = $root.proto = (() => {
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     if (!$util.isString(message.context))
                         return "context: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
                 return null;
             };
 
@@ -12030,6 +12937,9 @@ export const proto = $root.proto = (() => {
                 if (object.context != null)
                     if (typeof object.context !== "string" || object.context.length)
                         message.context = $String(object.context);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
                 return message;
             };
 
@@ -12057,6 +12967,7 @@ export const proto = $root.proto = (() => {
                     object.oldPath = "";
                     object.oldPathHash = "";
                     object.context = "";
+                    object.clientOpId = "";
                 }
                 if (message.vault != null && $Object.hasOwnProperty.call(message, "vault"))
                     object.vault = message.vault;
@@ -12070,6 +12981,8 @@ export const proto = $root.proto = (() => {
                     object.oldPathHash = message.oldPathHash;
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     object.context = message.context;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
                 return object;
             };
 
@@ -12272,7 +13185,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileChunkDownloadRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileChunkDownloadRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -12343,6 +13266,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -12361,7 +13289,7 @@ export const proto = $root.proto = (() => {
             FileChunkDownloadRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -12683,7 +13611,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileGetRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileGetRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -12745,6 +13683,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -12763,7 +13706,7 @@ export const proto = $root.proto = (() => {
             FileGetRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -12912,6 +13855,7 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [ctime] FileSyncModifyMessage ctime
              * @property {number|Long|null} [mtime] FileSyncModifyMessage mtime
              * @property {number|Long|null} [lastTime] FileSyncModifyMessage lastTime
+             * @property {string|null} [revision] FileSyncModifyMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -13000,6 +13944,14 @@ export const proto = $root.proto = (() => {
             FileSyncModifyMessage.prototype.lastTime = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
 
             /**
+             * FileSyncModifyMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.FileSyncModifyMessage
+             * @instance
+             */
+            FileSyncModifyMessage.prototype.revision = "";
+
+            /**
              * Creates a new FileSyncModifyMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.FileSyncModifyMessage
@@ -13045,6 +13997,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 6, wireType 0 =*/48).int64(message.mtime);
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime") && (typeof message.lastTime === "object" ? message.lastTime.low || message.lastTime.high : message.lastTime !== 0))
                     writer.uint32(/* id 7, wireType 0 =*/56).int64(message.lastTime);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 8, wireType 2 =*/66).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -13082,7 +14036,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileSyncModifyMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileSyncModifyMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -13155,12 +14119,26 @@ export const proto = $root.proto = (() => {
                                 delete message.lastTime;
                             continue;
                         }
+                    case 8: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -13180,7 +14158,7 @@ export const proto = $root.proto = (() => {
             FileSyncModifyMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -13219,6 +14197,9 @@ export const proto = $root.proto = (() => {
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (!$util.isInteger(message.lastTime) && !(message.lastTime && $util.isInteger(message.lastTime.low) && $util.isInteger(message.lastTime.high)))
                         return "lastTime: integer|Long expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -13289,6 +14270,9 @@ export const proto = $root.proto = (() => {
                             message.lastTime = object.lastTime;
                         else if (typeof object.lastTime === "object")
                             message.lastTime = new $util.LongBits(object.lastTime.low >>> 0, object.lastTime.high >>> 0).toNumber();
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -13333,6 +14317,7 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
                     } else
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
+                    object.revision = "";
                 }
                 if (message.path != null && $Object.hasOwnProperty.call(message, "path"))
                     object.path = message.path;
@@ -13368,6 +14353,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? $String(message.lastTime) : message.lastTime;
                     else
                         object.lastTime = options.longs === $String ? $util.Long.prototype.toString.call(message.lastTime) : options.longs === $Number ? new $util.LongBits(message.lastTime.low >>> 0, message.lastTime.high >>> 0).toNumber() : message.lastTime;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -13570,7 +14557,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileSyncDeleteMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileSyncDeleteMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -13641,6 +14638,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -13659,7 +14661,7 @@ export const proto = $root.proto = (() => {
             FileSyncDeleteMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -13883,6 +14885,7 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [lastTime] FileSyncRenameMessage lastTime
              * @property {string|null} [oldPath] FileSyncRenameMessage oldPath
              * @property {string|null} [oldPathHash] FileSyncRenameMessage oldPathHash
+             * @property {string|null} [revision] FileSyncRenameMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -13987,6 +14990,14 @@ export const proto = $root.proto = (() => {
             FileSyncRenameMessage.prototype.oldPathHash = "";
 
             /**
+             * FileSyncRenameMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.FileSyncRenameMessage
+             * @instance
+             */
+            FileSyncRenameMessage.prototype.revision = "";
+
+            /**
              * Creates a new FileSyncRenameMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.FileSyncRenameMessage
@@ -14036,6 +15047,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 8, wireType 2 =*/66).string(message.oldPath);
                 if (message.oldPathHash != null && $Object.hasOwnProperty.call(message, "oldPathHash") && message.oldPathHash !== "")
                     writer.uint32(/* id 9, wireType 2 =*/74).string(message.oldPathHash);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 10, wireType 2 =*/82).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -14073,7 +15086,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileSyncRenameMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileSyncRenameMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -14164,12 +15187,26 @@ export const proto = $root.proto = (() => {
                                 delete message.oldPathHash;
                             continue;
                         }
+                    case 10: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -14189,7 +15226,7 @@ export const proto = $root.proto = (() => {
             FileSyncRenameMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -14234,6 +15271,9 @@ export const proto = $root.proto = (() => {
                 if (message.oldPathHash != null && $Object.hasOwnProperty.call(message, "oldPathHash"))
                     if (!$util.isString(message.oldPathHash))
                         return "oldPathHash: string expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -14310,6 +15350,9 @@ export const proto = $root.proto = (() => {
                 if (object.oldPathHash != null)
                     if (typeof object.oldPathHash !== "string" || object.oldPathHash.length)
                         message.oldPathHash = $String(object.oldPathHash);
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -14356,6 +15399,7 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.oldPath = "";
                     object.oldPathHash = "";
+                    object.revision = "";
                 }
                 if (message.path != null && $Object.hasOwnProperty.call(message, "path"))
                     object.path = message.path;
@@ -14395,6 +15439,8 @@ export const proto = $root.proto = (() => {
                     object.oldPath = message.oldPath;
                 if (message.oldPathHash != null && $Object.hasOwnProperty.call(message, "oldPathHash"))
                     object.oldPathHash = message.oldPathHash;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -14435,6 +15481,7 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [ctime] FileSyncMtimeMessage ctime
              * @property {number|Long|null} [mtime] FileSyncMtimeMessage mtime
              * @property {number|Long|null} [lastTime] FileSyncMtimeMessage lastTime
+             * @property {string|null} [revision] FileSyncMtimeMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -14499,6 +15546,14 @@ export const proto = $root.proto = (() => {
             FileSyncMtimeMessage.prototype.lastTime = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
 
             /**
+             * FileSyncMtimeMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.FileSyncMtimeMessage
+             * @instance
+             */
+            FileSyncMtimeMessage.prototype.revision = "";
+
+            /**
              * Creates a new FileSyncMtimeMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.FileSyncMtimeMessage
@@ -14538,6 +15593,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 3, wireType 0 =*/24).int64(message.mtime);
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime") && (typeof message.lastTime === "object" ? message.lastTime.low || message.lastTime.high : message.lastTime !== 0))
                     writer.uint32(/* id 4, wireType 0 =*/32).int64(message.lastTime);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -14575,7 +15632,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileSyncMtimeMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileSyncMtimeMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -14621,12 +15688,26 @@ export const proto = $root.proto = (() => {
                                 delete message.lastTime;
                             continue;
                         }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -14646,7 +15727,7 @@ export const proto = $root.proto = (() => {
             FileSyncMtimeMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -14676,6 +15757,9 @@ export const proto = $root.proto = (() => {
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (!$util.isInteger(message.lastTime) && !(message.lastTime && $util.isInteger(message.lastTime.low) && $util.isInteger(message.lastTime.high)))
                         return "lastTime: integer|Long expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -14730,6 +15814,9 @@ export const proto = $root.proto = (() => {
                             message.lastTime = object.lastTime;
                         else if (typeof object.lastTime === "object")
                             message.lastTime = new $util.LongBits(object.lastTime.low >>> 0, object.lastTime.high >>> 0).toNumber();
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -14767,6 +15854,7 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
                     } else
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
+                    object.revision = "";
                 }
                 if (message.path != null && $Object.hasOwnProperty.call(message, "path"))
                     object.path = message.path;
@@ -14791,6 +15879,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? $String(message.lastTime) : message.lastTime;
                     else
                         object.lastTime = options.longs === $String ? $util.Long.prototype.toString.call(message.lastTime) : options.longs === $Number ? new $util.LongBits(message.lastTime.low >>> 0, message.lastTime.high >>> 0).toNumber() : message.lastTime;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -14982,7 +16072,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileSyncEndMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileSyncEndMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -15044,6 +16144,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -15062,7 +16167,7 @@ export const proto = $root.proto = (() => {
             FileSyncEndMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -15428,7 +16533,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileSyncUploadMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileSyncUploadMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -15481,6 +16596,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -15499,7 +16619,7 @@ export const proto = $root.proto = (() => {
             FileSyncUploadMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -15836,7 +16956,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileSyncDownloadMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileSyncDownloadMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -15925,6 +17055,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -15943,7 +17078,7 @@ export const proto = $root.proto = (() => {
             FileSyncDownloadMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -16195,6 +17330,8 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [lastTime] FileRenameAckMessage lastTime
              * @property {string|null} [path] FileRenameAckMessage path
              * @property {string|null} [pathHash] FileRenameAckMessage pathHash
+             * @property {string|null} [clientOpId] FileRenameAckMessage clientOpId
+             * @property {string|null} [revision] FileRenameAckMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -16251,6 +17388,22 @@ export const proto = $root.proto = (() => {
             FileRenameAckMessage.prototype.pathHash = "";
 
             /**
+             * FileRenameAckMessage clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.FileRenameAckMessage
+             * @instance
+             */
+            FileRenameAckMessage.prototype.clientOpId = "";
+
+            /**
+             * FileRenameAckMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.FileRenameAckMessage
+             * @instance
+             */
+            FileRenameAckMessage.prototype.revision = "";
+
+            /**
              * Creates a new FileRenameAckMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.FileRenameAckMessage
@@ -16288,6 +17441,10 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 2, wireType 2 =*/18).string(message.path);
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash") && message.pathHash !== "")
                     writer.uint32(/* id 3, wireType 2 =*/26).string(message.pathHash);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 4, wireType 2 =*/34).string(message.clientOpId);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -16325,7 +17482,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileRenameAckMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileRenameAckMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -16362,12 +17529,35 @@ export const proto = $root.proto = (() => {
                                 delete message.pathHash;
                             continue;
                         }
+                    case 4: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -16387,7 +17577,7 @@ export const proto = $root.proto = (() => {
             FileRenameAckMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -16414,6 +17604,12 @@ export const proto = $root.proto = (() => {
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     if (!$util.isString(message.pathHash))
                         return "pathHash: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -16451,6 +17647,12 @@ export const proto = $root.proto = (() => {
                 if (object.pathHash != null)
                     if (typeof object.pathHash !== "string" || object.pathHash.length)
                         message.pathHash = $String(object.pathHash);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -16479,6 +17681,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.path = "";
                     object.pathHash = "";
+                    object.clientOpId = "";
+                    object.revision = "";
                 }
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
@@ -16491,6 +17695,10 @@ export const proto = $root.proto = (() => {
                     object.path = message.path;
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     object.pathHash = message.pathHash;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -16530,6 +17738,8 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [lastTime] FileUploadAckMessage lastTime
              * @property {string|null} [path] FileUploadAckMessage path
              * @property {string|null} [pathHash] FileUploadAckMessage pathHash
+             * @property {string|null} [clientOpId] FileUploadAckMessage clientOpId
+             * @property {string|null} [revision] FileUploadAckMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -16586,6 +17796,22 @@ export const proto = $root.proto = (() => {
             FileUploadAckMessage.prototype.pathHash = "";
 
             /**
+             * FileUploadAckMessage clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.FileUploadAckMessage
+             * @instance
+             */
+            FileUploadAckMessage.prototype.clientOpId = "";
+
+            /**
+             * FileUploadAckMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.FileUploadAckMessage
+             * @instance
+             */
+            FileUploadAckMessage.prototype.revision = "";
+
+            /**
              * Creates a new FileUploadAckMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.FileUploadAckMessage
@@ -16623,6 +17849,10 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 2, wireType 2 =*/18).string(message.path);
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash") && message.pathHash !== "")
                     writer.uint32(/* id 3, wireType 2 =*/26).string(message.pathHash);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 4, wireType 2 =*/34).string(message.clientOpId);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -16660,7 +17890,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileUploadAckMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileUploadAckMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -16697,12 +17937,35 @@ export const proto = $root.proto = (() => {
                                 delete message.pathHash;
                             continue;
                         }
+                    case 4: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -16722,7 +17985,7 @@ export const proto = $root.proto = (() => {
             FileUploadAckMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -16749,6 +18012,12 @@ export const proto = $root.proto = (() => {
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     if (!$util.isString(message.pathHash))
                         return "pathHash: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -16786,6 +18055,12 @@ export const proto = $root.proto = (() => {
                 if (object.pathHash != null)
                     if (typeof object.pathHash !== "string" || object.pathHash.length)
                         message.pathHash = $String(object.pathHash);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -16814,6 +18089,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.path = "";
                     object.pathHash = "";
+                    object.clientOpId = "";
+                    object.revision = "";
                 }
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
@@ -16826,6 +18103,10 @@ export const proto = $root.proto = (() => {
                     object.path = message.path;
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     object.pathHash = message.pathHash;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -16865,6 +18146,8 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [lastTime] FileDeleteAckMessage lastTime
              * @property {string|null} [path] FileDeleteAckMessage path
              * @property {string|null} [pathHash] FileDeleteAckMessage pathHash
+             * @property {string|null} [clientOpId] FileDeleteAckMessage clientOpId
+             * @property {string|null} [revision] FileDeleteAckMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -16921,6 +18204,22 @@ export const proto = $root.proto = (() => {
             FileDeleteAckMessage.prototype.pathHash = "";
 
             /**
+             * FileDeleteAckMessage clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.FileDeleteAckMessage
+             * @instance
+             */
+            FileDeleteAckMessage.prototype.clientOpId = "";
+
+            /**
+             * FileDeleteAckMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.FileDeleteAckMessage
+             * @instance
+             */
+            FileDeleteAckMessage.prototype.revision = "";
+
+            /**
              * Creates a new FileDeleteAckMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.FileDeleteAckMessage
@@ -16958,6 +18257,10 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 2, wireType 2 =*/18).string(message.path);
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash") && message.pathHash !== "")
                     writer.uint32(/* id 3, wireType 2 =*/26).string(message.pathHash);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 4, wireType 2 =*/34).string(message.clientOpId);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -16995,7 +18298,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileDeleteAckMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileDeleteAckMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -17032,12 +18345,35 @@ export const proto = $root.proto = (() => {
                                 delete message.pathHash;
                             continue;
                         }
+                    case 4: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -17057,7 +18393,7 @@ export const proto = $root.proto = (() => {
             FileDeleteAckMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -17084,6 +18420,12 @@ export const proto = $root.proto = (() => {
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     if (!$util.isString(message.pathHash))
                         return "pathHash: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -17121,6 +18463,12 @@ export const proto = $root.proto = (() => {
                 if (object.pathHash != null)
                     if (typeof object.pathHash !== "string" || object.pathHash.length)
                         message.pathHash = $String(object.pathHash);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -17149,6 +18497,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.path = "";
                     object.pathHash = "";
+                    object.clientOpId = "";
+                    object.revision = "";
                 }
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
@@ -17161,6 +18511,10 @@ export const proto = $root.proto = (() => {
                     object.path = message.path;
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     object.pathHash = message.pathHash;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -17391,7 +18745,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.SettingSyncRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.SettingSyncRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -17433,7 +18797,7 @@ export const proto = $root.proto = (() => {
                                 break;
                             if (!(message.settings && message.settings.length))
                                 message.settings = [];
-                            message.settings.push($root.proto.v1.SettingSyncCheckRequest.decode(reader, reader.uint32(), $undefined, _depth + 1));
+                            message.settings.push($root.proto.v1.SettingSyncCheckRequest.decode(reader, reader.size(), $undefined, _depth + 1));
                             continue;
                         }
                     case 5: {
@@ -17441,7 +18805,7 @@ export const proto = $root.proto = (() => {
                                 break;
                             if (!(message.delSettings && message.delSettings.length))
                                 message.delSettings = [];
-                            message.delSettings.push($root.proto.v1.SettingSyncDelSetting.decode(reader, reader.uint32(), $undefined, _depth + 1));
+                            message.delSettings.push($root.proto.v1.SettingSyncDelSetting.decode(reader, reader.size(), $undefined, _depth + 1));
                             continue;
                         }
                     case 6: {
@@ -17449,7 +18813,7 @@ export const proto = $root.proto = (() => {
                                 break;
                             if (!(message.missingSettings && message.missingSettings.length))
                                 message.missingSettings = [];
-                            message.missingSettings.push($root.proto.v1.SettingSyncDelSetting.decode(reader, reader.uint32(), $undefined, _depth + 1));
+                            message.missingSettings.push($root.proto.v1.SettingSyncDelSetting.decode(reader, reader.size(), $undefined, _depth + 1));
                             continue;
                         }
                     case 7: {
@@ -17477,6 +18841,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -17495,7 +18864,7 @@ export const proto = $root.proto = (() => {
             SettingSyncRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -17885,7 +19254,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.SettingSyncCheckRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.SettingSyncCheckRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -17947,6 +19326,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -17965,7 +19349,7 @@ export const proto = $root.proto = (() => {
             SettingSyncCheckRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -18261,7 +19645,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.SettingSyncDelSetting(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.SettingSyncDelSetting();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -18296,6 +19690,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -18314,7 +19713,7 @@ export const proto = $root.proto = (() => {
             SettingSyncDelSetting.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -18437,6 +19836,7 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [ctime] SettingModifyOrCreateRequest ctime
              * @property {number|Long|null} [mtime] SettingModifyOrCreateRequest mtime
              * @property {string|null} [context] SettingModifyOrCreateRequest context
+             * @property {string|null} [clientOpId] SettingModifyOrCreateRequest clientOpId
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -18533,6 +19933,14 @@ export const proto = $root.proto = (() => {
             SettingModifyOrCreateRequest.prototype.context = "";
 
             /**
+             * SettingModifyOrCreateRequest clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.SettingModifyOrCreateRequest
+             * @instance
+             */
+            SettingModifyOrCreateRequest.prototype.clientOpId = "";
+
+            /**
              * Creates a new SettingModifyOrCreateRequest instance using the specified properties.
              * @function create
              * @memberof proto.v1.SettingModifyOrCreateRequest
@@ -18580,6 +19988,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 7, wireType 0 =*/56).int64(message.mtime);
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context") && message.context !== "")
                     writer.uint32(/* id 8, wireType 2 =*/66).string(message.context);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 9, wireType 2 =*/74).string(message.clientOpId);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -18617,7 +20027,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.SettingModifyOrCreateRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.SettingModifyOrCreateRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -18699,12 +20119,26 @@ export const proto = $root.proto = (() => {
                                 delete message.context;
                             continue;
                         }
+                    case 9: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -18724,7 +20158,7 @@ export const proto = $root.proto = (() => {
             SettingModifyOrCreateRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -18766,6 +20200,9 @@ export const proto = $root.proto = (() => {
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     if (!$util.isString(message.context))
                         return "context: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
                 return null;
             };
 
@@ -18825,6 +20262,9 @@ export const proto = $root.proto = (() => {
                 if (object.context != null)
                     if (typeof object.context !== "string" || object.context.length)
                         message.context = $String(object.context);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
                 return message;
             };
 
@@ -18862,6 +20302,7 @@ export const proto = $root.proto = (() => {
                     } else
                         object.mtime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.context = "";
+                    object.clientOpId = "";
                 }
                 if (message.vault != null && $Object.hasOwnProperty.call(message, "vault"))
                     object.vault = message.vault;
@@ -18889,6 +20330,8 @@ export const proto = $root.proto = (() => {
                         object.mtime = options.longs === $String ? $util.Long.prototype.toString.call(message.mtime) : options.longs === $Number ? new $util.LongBits(message.mtime.low >>> 0, message.mtime.high >>> 0).toNumber() : message.mtime;
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     object.context = message.context;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
                 return object;
             };
 
@@ -19091,7 +20534,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.SettingUpdateCheckRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.SettingUpdateCheckRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -19162,6 +20615,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -19180,7 +20638,7 @@ export const proto = $root.proto = (() => {
             SettingUpdateCheckRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -19367,6 +20825,7 @@ export const proto = $root.proto = (() => {
              * @property {string|null} [path] SettingDeleteRequest path
              * @property {string|null} [pathHash] SettingDeleteRequest pathHash
              * @property {string|null} [context] SettingDeleteRequest context
+             * @property {string|null} [clientOpId] SettingDeleteRequest clientOpId
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -19431,6 +20890,14 @@ export const proto = $root.proto = (() => {
             SettingDeleteRequest.prototype.context = "";
 
             /**
+             * SettingDeleteRequest clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.SettingDeleteRequest
+             * @instance
+             */
+            SettingDeleteRequest.prototype.clientOpId = "";
+
+            /**
              * Creates a new SettingDeleteRequest instance using the specified properties.
              * @function create
              * @memberof proto.v1.SettingDeleteRequest
@@ -19470,6 +20937,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 3, wireType 2 =*/26).string(message.pathHash);
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context") && message.context !== "")
                     writer.uint32(/* id 4, wireType 2 =*/34).string(message.context);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.clientOpId);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -19507,7 +20976,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.SettingDeleteRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.SettingDeleteRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -19553,12 +21032,26 @@ export const proto = $root.proto = (() => {
                                 delete message.context;
                             continue;
                         }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -19578,7 +21071,7 @@ export const proto = $root.proto = (() => {
             SettingDeleteRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -19608,6 +21101,9 @@ export const proto = $root.proto = (() => {
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     if (!$util.isString(message.context))
                         return "context: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
                 return null;
             };
 
@@ -19641,6 +21137,9 @@ export const proto = $root.proto = (() => {
                 if (object.context != null)
                     if (typeof object.context !== "string" || object.context.length)
                         message.context = $String(object.context);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
                 return message;
             };
 
@@ -19666,6 +21165,7 @@ export const proto = $root.proto = (() => {
                     object.path = "";
                     object.pathHash = "";
                     object.context = "";
+                    object.clientOpId = "";
                 }
                 if (message.vault != null && $Object.hasOwnProperty.call(message, "vault"))
                     object.vault = message.vault;
@@ -19675,6 +21175,8 @@ export const proto = $root.proto = (() => {
                     object.pathHash = message.pathHash;
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     object.context = message.context;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
                 return object;
             };
 
@@ -19844,7 +21346,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.SettingGetRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.SettingGetRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -19888,6 +21400,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -19906,7 +21423,7 @@ export const proto = $root.proto = (() => {
             SettingGetRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -20141,7 +21658,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.SettingClearRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.SettingClearRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -20167,6 +21694,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -20185,7 +21717,7 @@ export const proto = $root.proto = (() => {
             SettingClearRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -20298,6 +21830,7 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [ctime] SettingSyncModifyMessage ctime
              * @property {number|Long|null} [mtime] SettingSyncModifyMessage mtime
              * @property {number|Long|null} [lastTime] SettingSyncModifyMessage lastTime
+             * @property {string|null} [revision] SettingSyncModifyMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -20394,6 +21927,14 @@ export const proto = $root.proto = (() => {
             SettingSyncModifyMessage.prototype.lastTime = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
 
             /**
+             * SettingSyncModifyMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.SettingSyncModifyMessage
+             * @instance
+             */
+            SettingSyncModifyMessage.prototype.revision = "";
+
+            /**
              * Creates a new SettingSyncModifyMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.SettingSyncModifyMessage
@@ -20441,6 +21982,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 7, wireType 0 =*/56).int64(message.mtime);
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime") && (typeof message.lastTime === "object" ? message.lastTime.low || message.lastTime.high : message.lastTime !== 0))
                     writer.uint32(/* id 8, wireType 0 =*/64).int64(message.lastTime);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 9, wireType 2 =*/74).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -20478,7 +22021,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.SettingSyncModifyMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.SettingSyncModifyMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -20560,12 +22113,26 @@ export const proto = $root.proto = (() => {
                                 delete message.lastTime;
                             continue;
                         }
+                    case 9: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -20585,7 +22152,7 @@ export const proto = $root.proto = (() => {
             SettingSyncModifyMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -20627,6 +22194,9 @@ export const proto = $root.proto = (() => {
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (!$util.isInteger(message.lastTime) && !(message.lastTime && $util.isInteger(message.lastTime.low) && $util.isInteger(message.lastTime.high)))
                         return "lastTime: integer|Long expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -20693,6 +22263,9 @@ export const proto = $root.proto = (() => {
                             message.lastTime = object.lastTime;
                         else if (typeof object.lastTime === "object")
                             message.lastTime = new $util.LongBits(object.lastTime.low >>> 0, object.lastTime.high >>> 0).toNumber();
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -20734,6 +22307,7 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
                     } else
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
+                    object.revision = "";
                 }
                 if (message.vault != null && $Object.hasOwnProperty.call(message, "vault"))
                     object.vault = message.vault;
@@ -20766,6 +22340,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? $String(message.lastTime) : message.lastTime;
                     else
                         object.lastTime = options.longs === $String ? $util.Long.prototype.toString.call(message.lastTime) : options.longs === $Number ? new $util.LongBits(message.lastTime.low >>> 0, message.lastTime.high >>> 0).toNumber() : message.lastTime;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -20957,7 +22533,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.SettingSyncDeleteMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.SettingSyncDeleteMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -21019,6 +22605,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -21037,7 +22628,7 @@ export const proto = $root.proto = (() => {
             SettingSyncDeleteMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -21231,6 +22822,7 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [ctime] SettingSyncMtimeMessage ctime
              * @property {number|Long|null} [mtime] SettingSyncMtimeMessage mtime
              * @property {number|Long|null} [lastTime] SettingSyncMtimeMessage lastTime
+             * @property {string|null} [revision] SettingSyncMtimeMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -21295,6 +22887,14 @@ export const proto = $root.proto = (() => {
             SettingSyncMtimeMessage.prototype.lastTime = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
 
             /**
+             * SettingSyncMtimeMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.SettingSyncMtimeMessage
+             * @instance
+             */
+            SettingSyncMtimeMessage.prototype.revision = "";
+
+            /**
              * Creates a new SettingSyncMtimeMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.SettingSyncMtimeMessage
@@ -21334,6 +22934,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 3, wireType 0 =*/24).int64(message.mtime);
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime") && (typeof message.lastTime === "object" ? message.lastTime.low || message.lastTime.high : message.lastTime !== 0))
                     writer.uint32(/* id 4, wireType 0 =*/32).int64(message.lastTime);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -21371,7 +22973,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.SettingSyncMtimeMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.SettingSyncMtimeMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -21417,12 +23029,26 @@ export const proto = $root.proto = (() => {
                                 delete message.lastTime;
                             continue;
                         }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -21442,7 +23068,7 @@ export const proto = $root.proto = (() => {
             SettingSyncMtimeMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -21472,6 +23098,9 @@ export const proto = $root.proto = (() => {
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (!$util.isInteger(message.lastTime) && !(message.lastTime && $util.isInteger(message.lastTime.low) && $util.isInteger(message.lastTime.high)))
                         return "lastTime: integer|Long expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -21526,6 +23155,9 @@ export const proto = $root.proto = (() => {
                             message.lastTime = object.lastTime;
                         else if (typeof object.lastTime === "object")
                             message.lastTime = new $util.LongBits(object.lastTime.low >>> 0, object.lastTime.high >>> 0).toNumber();
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -21563,6 +23195,7 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
                     } else
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
+                    object.revision = "";
                 }
                 if (message.path != null && $Object.hasOwnProperty.call(message, "path"))
                     object.path = message.path;
@@ -21587,6 +23220,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? $String(message.lastTime) : message.lastTime;
                     else
                         object.lastTime = options.longs === $String ? $util.Long.prototype.toString.call(message.lastTime) : options.longs === $Number ? new $util.LongBits(message.lastTime.low >>> 0, message.lastTime.high >>> 0).toNumber() : message.lastTime;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -21778,7 +23413,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.SettingSyncEndMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.SettingSyncEndMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -21840,6 +23485,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -21858,7 +23508,7 @@ export const proto = $root.proto = (() => {
             SettingSyncEndMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -22191,7 +23841,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.SettingSyncNeedUploadMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.SettingSyncNeedUploadMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -22217,6 +23877,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -22235,7 +23900,7 @@ export const proto = $root.proto = (() => {
             SettingSyncNeedUploadMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -22343,6 +24008,8 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [lastTime] SettingModifyAckMessage lastTime
              * @property {string|null} [path] SettingModifyAckMessage path
              * @property {string|null} [pathHash] SettingModifyAckMessage pathHash
+             * @property {string|null} [clientOpId] SettingModifyAckMessage clientOpId
+             * @property {string|null} [revision] SettingModifyAckMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -22399,6 +24066,22 @@ export const proto = $root.proto = (() => {
             SettingModifyAckMessage.prototype.pathHash = "";
 
             /**
+             * SettingModifyAckMessage clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.SettingModifyAckMessage
+             * @instance
+             */
+            SettingModifyAckMessage.prototype.clientOpId = "";
+
+            /**
+             * SettingModifyAckMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.SettingModifyAckMessage
+             * @instance
+             */
+            SettingModifyAckMessage.prototype.revision = "";
+
+            /**
              * Creates a new SettingModifyAckMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.SettingModifyAckMessage
@@ -22436,6 +24119,10 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 2, wireType 2 =*/18).string(message.path);
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash") && message.pathHash !== "")
                     writer.uint32(/* id 3, wireType 2 =*/26).string(message.pathHash);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 4, wireType 2 =*/34).string(message.clientOpId);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -22473,7 +24160,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.SettingModifyAckMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.SettingModifyAckMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -22510,12 +24207,35 @@ export const proto = $root.proto = (() => {
                                 delete message.pathHash;
                             continue;
                         }
+                    case 4: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -22535,7 +24255,7 @@ export const proto = $root.proto = (() => {
             SettingModifyAckMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -22562,6 +24282,12 @@ export const proto = $root.proto = (() => {
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     if (!$util.isString(message.pathHash))
                         return "pathHash: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -22599,6 +24325,12 @@ export const proto = $root.proto = (() => {
                 if (object.pathHash != null)
                     if (typeof object.pathHash !== "string" || object.pathHash.length)
                         message.pathHash = $String(object.pathHash);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -22627,6 +24359,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.path = "";
                     object.pathHash = "";
+                    object.clientOpId = "";
+                    object.revision = "";
                 }
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
@@ -22639,6 +24373,10 @@ export const proto = $root.proto = (() => {
                     object.path = message.path;
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     object.pathHash = message.pathHash;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -22678,6 +24416,8 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [lastTime] SettingDeleteAckMessage lastTime
              * @property {string|null} [path] SettingDeleteAckMessage path
              * @property {string|null} [pathHash] SettingDeleteAckMessage pathHash
+             * @property {string|null} [clientOpId] SettingDeleteAckMessage clientOpId
+             * @property {string|null} [revision] SettingDeleteAckMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -22734,6 +24474,22 @@ export const proto = $root.proto = (() => {
             SettingDeleteAckMessage.prototype.pathHash = "";
 
             /**
+             * SettingDeleteAckMessage clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.SettingDeleteAckMessage
+             * @instance
+             */
+            SettingDeleteAckMessage.prototype.clientOpId = "";
+
+            /**
+             * SettingDeleteAckMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.SettingDeleteAckMessage
+             * @instance
+             */
+            SettingDeleteAckMessage.prototype.revision = "";
+
+            /**
              * Creates a new SettingDeleteAckMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.SettingDeleteAckMessage
@@ -22771,6 +24527,10 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 2, wireType 2 =*/18).string(message.path);
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash") && message.pathHash !== "")
                     writer.uint32(/* id 3, wireType 2 =*/26).string(message.pathHash);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 4, wireType 2 =*/34).string(message.clientOpId);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -22808,7 +24568,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.SettingDeleteAckMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.SettingDeleteAckMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -22845,12 +24615,35 @@ export const proto = $root.proto = (() => {
                                 delete message.pathHash;
                             continue;
                         }
+                    case 4: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -22870,7 +24663,7 @@ export const proto = $root.proto = (() => {
             SettingDeleteAckMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -22897,6 +24690,12 @@ export const proto = $root.proto = (() => {
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     if (!$util.isString(message.pathHash))
                         return "pathHash: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -22934,6 +24733,12 @@ export const proto = $root.proto = (() => {
                 if (object.pathHash != null)
                     if (typeof object.pathHash !== "string" || object.pathHash.length)
                         message.pathHash = $String(object.pathHash);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -22962,6 +24767,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.path = "";
                     object.pathHash = "";
+                    object.clientOpId = "";
+                    object.revision = "";
                 }
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
@@ -22974,6 +24781,10 @@ export const proto = $root.proto = (() => {
                     object.path = message.path;
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     object.pathHash = message.pathHash;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -23143,7 +24954,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FolderSyncCheckRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FolderSyncCheckRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -23187,6 +25008,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -23205,7 +25031,7 @@ export const proto = $root.proto = (() => {
             FolderSyncCheckRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -23467,7 +25293,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FolderSyncDelFolder(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FolderSyncDelFolder();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -23502,6 +25338,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -23520,7 +25361,7 @@ export const proto = $root.proto = (() => {
             FolderSyncDelFolder.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -23643,6 +25484,7 @@ export const proto = $root.proto = (() => {
              * @property {Array.<proto.v1.FolderSyncDelFolder.$Properties>|null} [missingFolders] FolderSyncRequest missingFolders
              * @property {number|null} [batchIndex] FolderSyncRequest batchIndex
              * @property {number|null} [totalBatches] FolderSyncRequest totalBatches
+             * @property {string|null} [direction] FolderSyncRequest direction
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -23742,6 +25584,14 @@ export const proto = $root.proto = (() => {
             FolderSyncRequest.prototype.totalBatches = 0;
 
             /**
+             * FolderSyncRequest direction.
+             * @member {string} direction
+             * @memberof proto.v1.FolderSyncRequest
+             * @instance
+             */
+            FolderSyncRequest.prototype.direction = "";
+
+            /**
              * Creates a new FolderSyncRequest instance using the specified properties.
              * @function create
              * @memberof proto.v1.FolderSyncRequest
@@ -23792,6 +25642,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 7, wireType 0 =*/56).int32(message.batchIndex);
                 if (message.totalBatches != null && $Object.hasOwnProperty.call(message, "totalBatches") && message.totalBatches !== 0)
                     writer.uint32(/* id 8, wireType 0 =*/64).int32(message.totalBatches);
+                if (message.direction != null && $Object.hasOwnProperty.call(message, "direction") && message.direction !== "")
+                    writer.uint32(/* id 9, wireType 2 =*/74).string(message.direction);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -23829,7 +25681,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FolderSyncRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FolderSyncRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -23871,7 +25733,7 @@ export const proto = $root.proto = (() => {
                                 break;
                             if (!(message.folders && message.folders.length))
                                 message.folders = [];
-                            message.folders.push($root.proto.v1.FolderSyncCheckRequest.decode(reader, reader.uint32(), $undefined, _depth + 1));
+                            message.folders.push($root.proto.v1.FolderSyncCheckRequest.decode(reader, reader.size(), $undefined, _depth + 1));
                             continue;
                         }
                     case 5: {
@@ -23879,7 +25741,7 @@ export const proto = $root.proto = (() => {
                                 break;
                             if (!(message.delFolders && message.delFolders.length))
                                 message.delFolders = [];
-                            message.delFolders.push($root.proto.v1.FolderSyncDelFolder.decode(reader, reader.uint32(), $undefined, _depth + 1));
+                            message.delFolders.push($root.proto.v1.FolderSyncDelFolder.decode(reader, reader.size(), $undefined, _depth + 1));
                             continue;
                         }
                     case 6: {
@@ -23887,7 +25749,7 @@ export const proto = $root.proto = (() => {
                                 break;
                             if (!(message.missingFolders && message.missingFolders.length))
                                 message.missingFolders = [];
-                            message.missingFolders.push($root.proto.v1.FolderSyncDelFolder.decode(reader, reader.uint32(), $undefined, _depth + 1));
+                            message.missingFolders.push($root.proto.v1.FolderSyncDelFolder.decode(reader, reader.size(), $undefined, _depth + 1));
                             continue;
                         }
                     case 7: {
@@ -23908,12 +25770,26 @@ export const proto = $root.proto = (() => {
                                 delete message.totalBatches;
                             continue;
                         }
+                    case 9: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.direction = value;
+                            else
+                                delete message.direction;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -23933,7 +25809,7 @@ export const proto = $root.proto = (() => {
             FolderSyncRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -23993,6 +25869,9 @@ export const proto = $root.proto = (() => {
                 if (message.totalBatches != null && $Object.hasOwnProperty.call(message, "totalBatches"))
                     if (!$util.isInteger(message.totalBatches))
                         return "totalBatches: integer expected";
+                if (message.direction != null && $Object.hasOwnProperty.call(message, "direction"))
+                    if (!$util.isString(message.direction))
+                        return "direction: string expected";
                 return null;
             };
 
@@ -24066,6 +25945,9 @@ export const proto = $root.proto = (() => {
                 if (object.totalBatches != null)
                     if ($Number(object.totalBatches) !== 0)
                         message.totalBatches = object.totalBatches | 0;
+                if (object.direction != null)
+                    if (typeof object.direction !== "string" || object.direction.length)
+                        message.direction = $String(object.direction);
                 return message;
             };
 
@@ -24101,6 +25983,7 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.batchIndex = 0;
                     object.totalBatches = 0;
+                    object.direction = "";
                 }
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     object.context = message.context;
@@ -24132,6 +26015,8 @@ export const proto = $root.proto = (() => {
                     object.batchIndex = message.batchIndex;
                 if (message.totalBatches != null && $Object.hasOwnProperty.call(message, "totalBatches"))
                     object.totalBatches = message.totalBatches;
+                if (message.direction != null && $Object.hasOwnProperty.call(message, "direction"))
+                    object.direction = message.direction;
                 return object;
             };
 
@@ -24172,6 +26057,7 @@ export const proto = $root.proto = (() => {
              * @property {string|null} [path] FolderCreateRequest path
              * @property {string|null} [pathHash] FolderCreateRequest pathHash
              * @property {string|null} [context] FolderCreateRequest context
+             * @property {string|null} [clientOpId] FolderCreateRequest clientOpId
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -24236,6 +26122,14 @@ export const proto = $root.proto = (() => {
             FolderCreateRequest.prototype.context = "";
 
             /**
+             * FolderCreateRequest clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.FolderCreateRequest
+             * @instance
+             */
+            FolderCreateRequest.prototype.clientOpId = "";
+
+            /**
              * Creates a new FolderCreateRequest instance using the specified properties.
              * @function create
              * @memberof proto.v1.FolderCreateRequest
@@ -24275,6 +26169,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 3, wireType 2 =*/26).string(message.pathHash);
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context") && message.context !== "")
                     writer.uint32(/* id 4, wireType 2 =*/34).string(message.context);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.clientOpId);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -24312,7 +26208,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FolderCreateRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FolderCreateRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -24358,12 +26264,26 @@ export const proto = $root.proto = (() => {
                                 delete message.context;
                             continue;
                         }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -24383,7 +26303,7 @@ export const proto = $root.proto = (() => {
             FolderCreateRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -24413,6 +26333,9 @@ export const proto = $root.proto = (() => {
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     if (!$util.isString(message.context))
                         return "context: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
                 return null;
             };
 
@@ -24446,6 +26369,9 @@ export const proto = $root.proto = (() => {
                 if (object.context != null)
                     if (typeof object.context !== "string" || object.context.length)
                         message.context = $String(object.context);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
                 return message;
             };
 
@@ -24471,6 +26397,7 @@ export const proto = $root.proto = (() => {
                     object.path = "";
                     object.pathHash = "";
                     object.context = "";
+                    object.clientOpId = "";
                 }
                 if (message.vault != null && $Object.hasOwnProperty.call(message, "vault"))
                     object.vault = message.vault;
@@ -24480,6 +26407,8 @@ export const proto = $root.proto = (() => {
                     object.pathHash = message.pathHash;
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     object.context = message.context;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
                 return object;
             };
 
@@ -24520,6 +26449,7 @@ export const proto = $root.proto = (() => {
              * @property {string|null} [path] FolderDeleteRequest path
              * @property {string|null} [pathHash] FolderDeleteRequest pathHash
              * @property {string|null} [context] FolderDeleteRequest context
+             * @property {string|null} [clientOpId] FolderDeleteRequest clientOpId
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -24584,6 +26514,14 @@ export const proto = $root.proto = (() => {
             FolderDeleteRequest.prototype.context = "";
 
             /**
+             * FolderDeleteRequest clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.FolderDeleteRequest
+             * @instance
+             */
+            FolderDeleteRequest.prototype.clientOpId = "";
+
+            /**
              * Creates a new FolderDeleteRequest instance using the specified properties.
              * @function create
              * @memberof proto.v1.FolderDeleteRequest
@@ -24623,6 +26561,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 3, wireType 2 =*/26).string(message.pathHash);
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context") && message.context !== "")
                     writer.uint32(/* id 4, wireType 2 =*/34).string(message.context);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.clientOpId);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -24660,7 +26600,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FolderDeleteRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FolderDeleteRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -24706,12 +26656,26 @@ export const proto = $root.proto = (() => {
                                 delete message.context;
                             continue;
                         }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -24731,7 +26695,7 @@ export const proto = $root.proto = (() => {
             FolderDeleteRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -24761,6 +26725,9 @@ export const proto = $root.proto = (() => {
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     if (!$util.isString(message.context))
                         return "context: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
                 return null;
             };
 
@@ -24794,6 +26761,9 @@ export const proto = $root.proto = (() => {
                 if (object.context != null)
                     if (typeof object.context !== "string" || object.context.length)
                         message.context = $String(object.context);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
                 return message;
             };
 
@@ -24819,6 +26789,7 @@ export const proto = $root.proto = (() => {
                     object.path = "";
                     object.pathHash = "";
                     object.context = "";
+                    object.clientOpId = "";
                 }
                 if (message.vault != null && $Object.hasOwnProperty.call(message, "vault"))
                     object.vault = message.vault;
@@ -24828,6 +26799,8 @@ export const proto = $root.proto = (() => {
                     object.pathHash = message.pathHash;
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     object.context = message.context;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
                 return object;
             };
 
@@ -24870,6 +26843,7 @@ export const proto = $root.proto = (() => {
              * @property {string|null} [oldPath] FolderRenameRequest oldPath
              * @property {string|null} [oldPathHash] FolderRenameRequest oldPathHash
              * @property {string|null} [context] FolderRenameRequest context
+             * @property {string|null} [clientOpId] FolderRenameRequest clientOpId
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -24950,6 +26924,14 @@ export const proto = $root.proto = (() => {
             FolderRenameRequest.prototype.context = "";
 
             /**
+             * FolderRenameRequest clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.FolderRenameRequest
+             * @instance
+             */
+            FolderRenameRequest.prototype.clientOpId = "";
+
+            /**
              * Creates a new FolderRenameRequest instance using the specified properties.
              * @function create
              * @memberof proto.v1.FolderRenameRequest
@@ -24993,6 +26975,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 5, wireType 2 =*/42).string(message.oldPathHash);
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context") && message.context !== "")
                     writer.uint32(/* id 6, wireType 2 =*/50).string(message.context);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 7, wireType 2 =*/58).string(message.clientOpId);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -25030,7 +27014,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FolderRenameRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FolderRenameRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -25094,12 +27088,26 @@ export const proto = $root.proto = (() => {
                                 delete message.context;
                             continue;
                         }
+                    case 7: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -25119,7 +27127,7 @@ export const proto = $root.proto = (() => {
             FolderRenameRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -25155,6 +27163,9 @@ export const proto = $root.proto = (() => {
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     if (!$util.isString(message.context))
                         return "context: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
                 return null;
             };
 
@@ -25194,6 +27205,9 @@ export const proto = $root.proto = (() => {
                 if (object.context != null)
                     if (typeof object.context !== "string" || object.context.length)
                         message.context = $String(object.context);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
                 return message;
             };
 
@@ -25221,6 +27235,7 @@ export const proto = $root.proto = (() => {
                     object.oldPath = "";
                     object.oldPathHash = "";
                     object.context = "";
+                    object.clientOpId = "";
                 }
                 if (message.vault != null && $Object.hasOwnProperty.call(message, "vault"))
                     object.vault = message.vault;
@@ -25234,6 +27249,8 @@ export const proto = $root.proto = (() => {
                     object.oldPathHash = message.oldPathHash;
                 if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
                     object.context = message.context;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
                 return object;
             };
 
@@ -25275,6 +27292,7 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [ctime] FolderSyncModifyMessage ctime
              * @property {number|Long|null} [mtime] FolderSyncModifyMessage mtime
              * @property {number|Long|null} [lastTime] FolderSyncModifyMessage lastTime
+             * @property {string|null} [revision] FolderSyncModifyMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -25347,6 +27365,14 @@ export const proto = $root.proto = (() => {
             FolderSyncModifyMessage.prototype.lastTime = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
 
             /**
+             * FolderSyncModifyMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.FolderSyncModifyMessage
+             * @instance
+             */
+            FolderSyncModifyMessage.prototype.revision = "";
+
+            /**
              * Creates a new FolderSyncModifyMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.FolderSyncModifyMessage
@@ -25388,6 +27414,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 4, wireType 0 =*/32).int64(message.mtime);
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime") && (typeof message.lastTime === "object" ? message.lastTime.low || message.lastTime.high : message.lastTime !== 0))
                     writer.uint32(/* id 5, wireType 0 =*/40).int64(message.lastTime);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 6, wireType 2 =*/50).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -25425,7 +27453,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FolderSyncModifyMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FolderSyncModifyMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -25480,12 +27518,26 @@ export const proto = $root.proto = (() => {
                                 delete message.lastTime;
                             continue;
                         }
+                    case 6: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -25505,7 +27557,7 @@ export const proto = $root.proto = (() => {
             FolderSyncModifyMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -25538,6 +27590,9 @@ export const proto = $root.proto = (() => {
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (!$util.isInteger(message.lastTime) && !(message.lastTime && $util.isInteger(message.lastTime.low) && $util.isInteger(message.lastTime.high)))
                         return "lastTime: integer|Long expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -25595,6 +27650,9 @@ export const proto = $root.proto = (() => {
                             message.lastTime = object.lastTime;
                         else if (typeof object.lastTime === "object")
                             message.lastTime = new $util.LongBits(object.lastTime.low >>> 0, object.lastTime.high >>> 0).toNumber();
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -25633,6 +27691,7 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
                     } else
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
+                    object.revision = "";
                 }
                 if (message.path != null && $Object.hasOwnProperty.call(message, "path"))
                     object.path = message.path;
@@ -25659,6 +27718,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? $String(message.lastTime) : message.lastTime;
                     else
                         object.lastTime = options.longs === $String ? $util.Long.prototype.toString.call(message.lastTime) : options.longs === $Number ? new $util.LongBits(message.lastTime.low >>> 0, message.lastTime.high >>> 0).toNumber() : message.lastTime;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -25850,7 +27911,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FolderSyncDeleteMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FolderSyncDeleteMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -25912,6 +27983,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -25930,7 +28006,7 @@ export const proto = $root.proto = (() => {
             FolderSyncDeleteMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -26127,6 +28203,7 @@ export const proto = $root.proto = (() => {
              * @property {string|null} [oldPath] FolderSyncRenameMessage oldPath
              * @property {string|null} [oldPathHash] FolderSyncRenameMessage oldPathHash
              * @property {number|Long|null} [lastTime] FolderSyncRenameMessage lastTime
+             * @property {string|null} [revision] FolderSyncRenameMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -26215,6 +28292,14 @@ export const proto = $root.proto = (() => {
             FolderSyncRenameMessage.prototype.lastTime = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
 
             /**
+             * FolderSyncRenameMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.FolderSyncRenameMessage
+             * @instance
+             */
+            FolderSyncRenameMessage.prototype.revision = "";
+
+            /**
              * Creates a new FolderSyncRenameMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.FolderSyncRenameMessage
@@ -26260,6 +28345,8 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 6, wireType 2 =*/50).string(message.oldPathHash);
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime") && (typeof message.lastTime === "object" ? message.lastTime.low || message.lastTime.high : message.lastTime !== 0))
                     writer.uint32(/* id 7, wireType 0 =*/56).int64(message.lastTime);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 8, wireType 2 =*/66).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -26297,7 +28384,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FolderSyncRenameMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FolderSyncRenameMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -26370,12 +28467,26 @@ export const proto = $root.proto = (() => {
                                 delete message.lastTime;
                             continue;
                         }
+                    case 8: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -26395,7 +28506,7 @@ export const proto = $root.proto = (() => {
             FolderSyncRenameMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -26434,6 +28545,9 @@ export const proto = $root.proto = (() => {
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (!$util.isInteger(message.lastTime) && !(message.lastTime && $util.isInteger(message.lastTime.low) && $util.isInteger(message.lastTime.high)))
                         return "lastTime: integer|Long expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -26497,6 +28611,9 @@ export const proto = $root.proto = (() => {
                             message.lastTime = object.lastTime;
                         else if (typeof object.lastTime === "object")
                             message.lastTime = new $util.LongBits(object.lastTime.low >>> 0, object.lastTime.high >>> 0).toNumber();
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -26537,6 +28654,7 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
                     } else
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
+                    object.revision = "";
                 }
                 if (message.path != null && $Object.hasOwnProperty.call(message, "path"))
                     object.path = message.path;
@@ -26567,6 +28685,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? $String(message.lastTime) : message.lastTime;
                     else
                         object.lastTime = options.longs === $String ? $util.Long.prototype.toString.call(message.lastTime) : options.longs === $Number ? new $util.LongBits(message.lastTime.low >>> 0, message.lastTime.high >>> 0).toNumber() : message.lastTime;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -26736,7 +28856,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FolderSyncEndMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FolderSyncEndMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -26780,6 +28910,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -26798,7 +28933,7 @@ export const proto = $root.proto = (() => {
             FolderSyncEndMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -26973,6 +29108,8 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [lastTime] FolderModifyAckMessage lastTime
              * @property {string|null} [path] FolderModifyAckMessage path
              * @property {string|null} [pathHash] FolderModifyAckMessage pathHash
+             * @property {string|null} [clientOpId] FolderModifyAckMessage clientOpId
+             * @property {string|null} [revision] FolderModifyAckMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -27029,6 +29166,22 @@ export const proto = $root.proto = (() => {
             FolderModifyAckMessage.prototype.pathHash = "";
 
             /**
+             * FolderModifyAckMessage clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.FolderModifyAckMessage
+             * @instance
+             */
+            FolderModifyAckMessage.prototype.clientOpId = "";
+
+            /**
+             * FolderModifyAckMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.FolderModifyAckMessage
+             * @instance
+             */
+            FolderModifyAckMessage.prototype.revision = "";
+
+            /**
              * Creates a new FolderModifyAckMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.FolderModifyAckMessage
@@ -27066,6 +29219,10 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 2, wireType 2 =*/18).string(message.path);
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash") && message.pathHash !== "")
                     writer.uint32(/* id 3, wireType 2 =*/26).string(message.pathHash);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 4, wireType 2 =*/34).string(message.clientOpId);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -27103,7 +29260,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FolderModifyAckMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FolderModifyAckMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -27140,12 +29307,35 @@ export const proto = $root.proto = (() => {
                                 delete message.pathHash;
                             continue;
                         }
+                    case 4: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -27165,7 +29355,7 @@ export const proto = $root.proto = (() => {
             FolderModifyAckMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -27192,6 +29382,12 @@ export const proto = $root.proto = (() => {
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     if (!$util.isString(message.pathHash))
                         return "pathHash: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -27229,6 +29425,12 @@ export const proto = $root.proto = (() => {
                 if (object.pathHash != null)
                     if (typeof object.pathHash !== "string" || object.pathHash.length)
                         message.pathHash = $String(object.pathHash);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -27257,6 +29459,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.path = "";
                     object.pathHash = "";
+                    object.clientOpId = "";
+                    object.revision = "";
                 }
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
@@ -27269,6 +29473,10 @@ export const proto = $root.proto = (() => {
                     object.path = message.path;
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     object.pathHash = message.pathHash;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -27308,6 +29516,8 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [lastTime] FolderRenameAckMessage lastTime
              * @property {string|null} [path] FolderRenameAckMessage path
              * @property {string|null} [pathHash] FolderRenameAckMessage pathHash
+             * @property {string|null} [clientOpId] FolderRenameAckMessage clientOpId
+             * @property {string|null} [revision] FolderRenameAckMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -27364,6 +29574,22 @@ export const proto = $root.proto = (() => {
             FolderRenameAckMessage.prototype.pathHash = "";
 
             /**
+             * FolderRenameAckMessage clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.FolderRenameAckMessage
+             * @instance
+             */
+            FolderRenameAckMessage.prototype.clientOpId = "";
+
+            /**
+             * FolderRenameAckMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.FolderRenameAckMessage
+             * @instance
+             */
+            FolderRenameAckMessage.prototype.revision = "";
+
+            /**
              * Creates a new FolderRenameAckMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.FolderRenameAckMessage
@@ -27401,6 +29627,10 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 2, wireType 2 =*/18).string(message.path);
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash") && message.pathHash !== "")
                     writer.uint32(/* id 3, wireType 2 =*/26).string(message.pathHash);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 4, wireType 2 =*/34).string(message.clientOpId);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -27438,7 +29668,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FolderRenameAckMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FolderRenameAckMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -27475,12 +29715,35 @@ export const proto = $root.proto = (() => {
                                 delete message.pathHash;
                             continue;
                         }
+                    case 4: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -27500,7 +29763,7 @@ export const proto = $root.proto = (() => {
             FolderRenameAckMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -27527,6 +29790,12 @@ export const proto = $root.proto = (() => {
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     if (!$util.isString(message.pathHash))
                         return "pathHash: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -27564,6 +29833,12 @@ export const proto = $root.proto = (() => {
                 if (object.pathHash != null)
                     if (typeof object.pathHash !== "string" || object.pathHash.length)
                         message.pathHash = $String(object.pathHash);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -27592,6 +29867,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.path = "";
                     object.pathHash = "";
+                    object.clientOpId = "";
+                    object.revision = "";
                 }
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
@@ -27604,6 +29881,10 @@ export const proto = $root.proto = (() => {
                     object.path = message.path;
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     object.pathHash = message.pathHash;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -27643,6 +29924,8 @@ export const proto = $root.proto = (() => {
              * @property {number|Long|null} [lastTime] FolderDeleteAckMessage lastTime
              * @property {string|null} [path] FolderDeleteAckMessage path
              * @property {string|null} [pathHash] FolderDeleteAckMessage pathHash
+             * @property {string|null} [clientOpId] FolderDeleteAckMessage clientOpId
+             * @property {string|null} [revision] FolderDeleteAckMessage revision
              * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
              */
 
@@ -27699,6 +29982,22 @@ export const proto = $root.proto = (() => {
             FolderDeleteAckMessage.prototype.pathHash = "";
 
             /**
+             * FolderDeleteAckMessage clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.FolderDeleteAckMessage
+             * @instance
+             */
+            FolderDeleteAckMessage.prototype.clientOpId = "";
+
+            /**
+             * FolderDeleteAckMessage revision.
+             * @member {string} revision
+             * @memberof proto.v1.FolderDeleteAckMessage
+             * @instance
+             */
+            FolderDeleteAckMessage.prototype.revision = "";
+
+            /**
              * Creates a new FolderDeleteAckMessage instance using the specified properties.
              * @function create
              * @memberof proto.v1.FolderDeleteAckMessage
@@ -27736,6 +30035,10 @@ export const proto = $root.proto = (() => {
                     writer.uint32(/* id 2, wireType 2 =*/18).string(message.path);
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash") && message.pathHash !== "")
                     writer.uint32(/* id 3, wireType 2 =*/26).string(message.pathHash);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 4, wireType 2 =*/34).string(message.clientOpId);
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision") && message.revision !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.revision);
                 if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                     for (let i = 0; i < message.$unknowns.length; ++i)
                         writer.raw(message.$unknowns[i]);
@@ -27773,7 +30076,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FolderDeleteAckMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FolderDeleteAckMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -27810,12 +30123,35 @@ export const proto = $root.proto = (() => {
                                 delete message.pathHash;
                             continue;
                         }
+                    case 4: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.revision = value;
+                            else
+                                delete message.revision;
+                            continue;
+                        }
                     }
                     reader.skipType(wireType, _depth, tag);
                     if (!reader.discardUnknown) {
                         $util.makeProp(message, "$unknowns", false);
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
                 }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
@@ -27835,7 +30171,7 @@ export const proto = $root.proto = (() => {
             FolderDeleteAckMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -27862,6 +30198,12 @@ export const proto = $root.proto = (() => {
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     if (!$util.isString(message.pathHash))
                         return "pathHash: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    if (!$util.isString(message.revision))
+                        return "revision: string expected";
                 return null;
             };
 
@@ -27899,6 +30241,12 @@ export const proto = $root.proto = (() => {
                 if (object.pathHash != null)
                     if (typeof object.pathHash !== "string" || object.pathHash.length)
                         message.pathHash = $String(object.pathHash);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
+                if (object.revision != null)
+                    if (typeof object.revision !== "string" || object.revision.length)
+                        message.revision = $String(object.revision);
                 return message;
             };
 
@@ -27927,6 +30275,8 @@ export const proto = $root.proto = (() => {
                         object.lastTime = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
                     object.path = "";
                     object.pathHash = "";
+                    object.clientOpId = "";
+                    object.revision = "";
                 }
                 if (message.lastTime != null && $Object.hasOwnProperty.call(message, "lastTime"))
                     if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
@@ -27939,6 +30289,10 @@ export const proto = $root.proto = (() => {
                     object.path = message.path;
                 if (message.pathHash != null && $Object.hasOwnProperty.call(message, "pathHash"))
                     object.pathHash = message.pathHash;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
+                if (message.revision != null && $Object.hasOwnProperty.call(message, "revision"))
+                    object.revision = message.revision;
                 return object;
             };
 
@@ -28119,7 +30473,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteSyncPageMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteSyncPageMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -28172,6 +30536,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -28190,7 +30559,7 @@ export const proto = $root.proto = (() => {
             NoteSyncPageMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -28456,7 +30825,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.NoteSyncPageAckRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.NoteSyncPageAckRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -28500,6 +30879,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -28518,7 +30902,7 @@ export const proto = $root.proto = (() => {
             NoteSyncPageAckRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -28786,7 +31170,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileSyncPageMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileSyncPageMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -28839,6 +31233,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -28857,7 +31256,7 @@ export const proto = $root.proto = (() => {
             FileSyncPageMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -29123,7 +31522,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FileSyncPageAckRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FileSyncPageAckRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -29167,6 +31576,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -29185,7 +31599,7 @@ export const proto = $root.proto = (() => {
             FileSyncPageAckRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -29453,7 +31867,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.SettingSyncPageMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.SettingSyncPageMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -29506,6 +31930,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -29524,7 +31953,7 @@ export const proto = $root.proto = (() => {
             SettingSyncPageMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -29790,7 +32219,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.SettingSyncPageAckRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.SettingSyncPageAckRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -29834,6 +32273,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -29852,7 +32296,7 @@ export const proto = $root.proto = (() => {
             SettingSyncPageAckRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -30120,7 +32564,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FolderSyncPageMessage(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FolderSyncPageMessage();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -30173,6 +32627,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -30191,7 +32650,7 @@ export const proto = $root.proto = (() => {
             FolderSyncPageMessage.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -30457,7 +32916,17 @@ export const proto = $root.proto = (() => {
                     _depth = 0;
                 if (_depth > $Reader.recursionLimit)
                     throw $Error("max depth exceeded");
-                let end = length === $undefined ? reader.len : reader.pos + length, message = _target || new $root.proto.v1.FolderSyncPageAckRequest(), value;
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.FolderSyncPageAckRequest();
                 while (reader.pos < end) {
                     let start = reader.pos;
                     let tag = reader.tag();
@@ -30501,6 +32970,11 @@ export const proto = $root.proto = (() => {
                         (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
                     }
                 }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
                 if (_end !== $undefined)
                     throw $Error("missing end group");
                 return message;
@@ -30519,7 +32993,7 @@ export const proto = $root.proto = (() => {
             FolderSyncPageAckRequest.decodeDelimited = function(reader) {
                 if (!(reader instanceof $Reader))
                     reader = new $Reader(reader);
-                return this.decode(reader, reader.uint32());
+                return this.decode(reader, reader.size());
             };
 
             /**
@@ -30636,6 +33110,456 @@ export const proto = $root.proto = (() => {
             };
 
             return FolderSyncPageAckRequest;
+        })();
+
+        v1.StructureCommitRequest = (function() {
+
+            /**
+             * Properties of a StructureCommitRequest.
+             * @typedef {Object} proto.v1.StructureCommitRequest.$Properties
+             * @property {string|null} [vault] StructureCommitRequest vault
+             * @property {string|null} [path] StructureCommitRequest path
+             * @property {string|null} [oldPath] StructureCommitRequest oldPath
+             * @property {string|null} [baseHash] StructureCommitRequest baseHash
+             * @property {string|null} [context] StructureCommitRequest context
+             * @property {string|null} [clientOpId] StructureCommitRequest clientOpId
+             * @property {string|null} [targetBaseHash] StructureCommitRequest targetBaseHash
+             * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+             */
+
+            /**
+             * Properties of a StructureCommitRequest.
+             * @memberof proto.v1
+             * @interface IStructureCommitRequest
+             * @augments proto.v1.StructureCommitRequest.$Properties
+             * @deprecated Use proto.v1.StructureCommitRequest.$Properties instead.
+             */
+
+            /**
+             * Shape of a StructureCommitRequest.
+             * @typedef {proto.v1.StructureCommitRequest.$Properties} proto.v1.StructureCommitRequest.$Shape
+             */
+
+            /**
+             * Constructs a new StructureCommitRequest.
+             * @memberof proto.v1
+             * @classdesc Represents a StructureCommitRequest.
+             * @constructor
+             * @param {proto.v1.StructureCommitRequest.$Properties=} [properties] Properties to set
+             * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+             */
+            const StructureCommitRequest = function (properties) {
+                if (properties)
+                    for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                        if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                            this[keys[i]] = properties[keys[i]];
+            };
+
+            /**
+             * StructureCommitRequest vault.
+             * @member {string} vault
+             * @memberof proto.v1.StructureCommitRequest
+             * @instance
+             */
+            StructureCommitRequest.prototype.vault = "";
+
+            /**
+             * StructureCommitRequest path.
+             * @member {string} path
+             * @memberof proto.v1.StructureCommitRequest
+             * @instance
+             */
+            StructureCommitRequest.prototype.path = "";
+
+            /**
+             * StructureCommitRequest oldPath.
+             * @member {string} oldPath
+             * @memberof proto.v1.StructureCommitRequest
+             * @instance
+             */
+            StructureCommitRequest.prototype.oldPath = "";
+
+            /**
+             * StructureCommitRequest baseHash.
+             * @member {string} baseHash
+             * @memberof proto.v1.StructureCommitRequest
+             * @instance
+             */
+            StructureCommitRequest.prototype.baseHash = "";
+
+            /**
+             * StructureCommitRequest context.
+             * @member {string} context
+             * @memberof proto.v1.StructureCommitRequest
+             * @instance
+             */
+            StructureCommitRequest.prototype.context = "";
+
+            /**
+             * StructureCommitRequest clientOpId.
+             * @member {string} clientOpId
+             * @memberof proto.v1.StructureCommitRequest
+             * @instance
+             */
+            StructureCommitRequest.prototype.clientOpId = "";
+
+            /**
+             * StructureCommitRequest targetBaseHash.
+             * @member {string} targetBaseHash
+             * @memberof proto.v1.StructureCommitRequest
+             * @instance
+             */
+            StructureCommitRequest.prototype.targetBaseHash = "";
+
+            /**
+             * Creates a new StructureCommitRequest instance using the specified properties.
+             * @function create
+             * @memberof proto.v1.StructureCommitRequest
+             * @static
+             * @param {proto.v1.StructureCommitRequest.$Properties=} [properties] Properties to set
+             * @returns {proto.v1.StructureCommitRequest} StructureCommitRequest instance
+             * @type {{
+             *   (properties: proto.v1.StructureCommitRequest.$Shape): proto.v1.StructureCommitRequest & proto.v1.StructureCommitRequest.$Shape;
+             *   (properties?: proto.v1.StructureCommitRequest.$Properties): proto.v1.StructureCommitRequest;
+             * }}
+             */
+            StructureCommitRequest.create = function(properties) {
+                return new StructureCommitRequest(properties);
+            };
+
+            /**
+             * Encodes the specified StructureCommitRequest message. Does not implicitly {@link proto.v1.StructureCommitRequest.verify|verify} messages.
+             * @function encode
+             * @memberof proto.v1.StructureCommitRequest
+             * @static
+             * @param {proto.v1.StructureCommitRequest.$Properties} message StructureCommitRequest message or plain object to encode
+             * @param {$protobuf.Writer} [writer] Writer to encode to
+             * @returns {$protobuf.Writer} Writer
+             */
+            StructureCommitRequest.encode = function (message, writer, _depth) {
+                if (!writer)
+                    writer = $Writer.create();
+                if (_depth === $undefined)
+                    _depth = 0;
+                if (_depth > $util.recursionLimit)
+                    throw $Error("max depth exceeded");
+                if (message.vault != null && $Object.hasOwnProperty.call(message, "vault") && message.vault !== "")
+                    writer.uint32(/* id 1, wireType 2 =*/10).string(message.vault);
+                if (message.path != null && $Object.hasOwnProperty.call(message, "path") && message.path !== "")
+                    writer.uint32(/* id 2, wireType 2 =*/18).string(message.path);
+                if (message.oldPath != null && $Object.hasOwnProperty.call(message, "oldPath") && message.oldPath !== "")
+                    writer.uint32(/* id 3, wireType 2 =*/26).string(message.oldPath);
+                if (message.baseHash != null && $Object.hasOwnProperty.call(message, "baseHash") && message.baseHash !== "")
+                    writer.uint32(/* id 4, wireType 2 =*/34).string(message.baseHash);
+                if (message.context != null && $Object.hasOwnProperty.call(message, "context") && message.context !== "")
+                    writer.uint32(/* id 5, wireType 2 =*/42).string(message.context);
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId") && message.clientOpId !== "")
+                    writer.uint32(/* id 6, wireType 2 =*/50).string(message.clientOpId);
+                if (message.targetBaseHash != null && $Object.hasOwnProperty.call(message, "targetBaseHash") && message.targetBaseHash !== "")
+                    writer.uint32(/* id 7, wireType 2 =*/58).string(message.targetBaseHash);
+                if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                    for (let i = 0; i < message.$unknowns.length; ++i)
+                        writer.raw(message.$unknowns[i]);
+                return writer;
+            };
+
+            /**
+             * Encodes the specified StructureCommitRequest message, length delimited. Does not implicitly {@link proto.v1.StructureCommitRequest.verify|verify} messages.
+             * @function encodeDelimited
+             * @memberof proto.v1.StructureCommitRequest
+             * @static
+             * @param {proto.v1.StructureCommitRequest.$Properties} message StructureCommitRequest message or plain object to encode
+             * @param {$protobuf.Writer} [writer] Writer to encode to
+             * @returns {$protobuf.Writer} Writer
+             */
+            StructureCommitRequest.encodeDelimited = function(message, writer) {
+                return this.encode(message, (writer || $Writer.create()).fork()).ldelim();
+            };
+
+            /**
+             * Decodes a StructureCommitRequest message from the specified reader or buffer.
+             * @function decode
+             * @memberof proto.v1.StructureCommitRequest
+             * @static
+             * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+             * @param {number} [length] Message length if known beforehand
+             * @returns {proto.v1.StructureCommitRequest & proto.v1.StructureCommitRequest.$Shape} StructureCommitRequest
+             * @throws {Error} If the payload is not a reader or valid buffer
+             * @throws {$protobuf.util.ProtocolError} If required fields are missing
+             */
+            StructureCommitRequest.decode = function (reader, length, _end, _depth, _target) {
+                if (!(reader instanceof $Reader))
+                    reader = $Reader.create(reader);
+                if (_depth === $undefined)
+                    _depth = 0;
+                if (_depth > $Reader.recursionLimit)
+                    throw $Error("max depth exceeded");
+                let end, message, value;
+                if (length === $undefined)
+                    end = reader.len;
+                else {
+                    end = reader.pos + length;
+                    if (end > reader.len)
+                        throw $RangeError("index out of range");
+                    length = reader.len;
+                    reader.len = end;
+                }
+                message = _target || new $root.proto.v1.StructureCommitRequest();
+                while (reader.pos < end) {
+                    let start = reader.pos;
+                    let tag = reader.tag();
+                    if (tag === _end) {
+                        _end = $undefined;
+                        break;
+                    }
+                    let wireType = tag & 7;
+                    switch (tag >>>= 3) {
+                    case 1: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.vault = value;
+                            else
+                                delete message.vault;
+                            continue;
+                        }
+                    case 2: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.path = value;
+                            else
+                                delete message.path;
+                            continue;
+                        }
+                    case 3: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.oldPath = value;
+                            else
+                                delete message.oldPath;
+                            continue;
+                        }
+                    case 4: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.baseHash = value;
+                            else
+                                delete message.baseHash;
+                            continue;
+                        }
+                    case 5: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.context = value;
+                            else
+                                delete message.context;
+                            continue;
+                        }
+                    case 6: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.clientOpId = value;
+                            else
+                                delete message.clientOpId;
+                            continue;
+                        }
+                    case 7: {
+                            if (wireType !== 2)
+                                break;
+                            if ((value = reader.stringVerify()).length)
+                                message.targetBaseHash = value;
+                            else
+                                delete message.targetBaseHash;
+                            continue;
+                        }
+                    }
+                    reader.skipType(wireType, _depth, tag);
+                    if (!reader.discardUnknown) {
+                        $util.makeProp(message, "$unknowns", false);
+                        (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                    }
+                }
+                if (length !== $undefined) {
+                    if (reader.pos !== end)
+                        throw $RangeError("index out of range");
+                    reader.len = length;
+                }
+                if (_end !== $undefined)
+                    throw $Error("missing end group");
+                return message;
+            };
+
+            /**
+             * Decodes a StructureCommitRequest message from the specified reader or buffer, length delimited.
+             * @function decodeDelimited
+             * @memberof proto.v1.StructureCommitRequest
+             * @static
+             * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+             * @returns {proto.v1.StructureCommitRequest & proto.v1.StructureCommitRequest.$Shape} StructureCommitRequest
+             * @throws {Error} If the payload is not a reader or valid buffer
+             * @throws {$protobuf.util.ProtocolError} If required fields are missing
+             */
+            StructureCommitRequest.decodeDelimited = function(reader) {
+                if (!(reader instanceof $Reader))
+                    reader = new $Reader(reader);
+                return this.decode(reader, reader.size());
+            };
+
+            /**
+             * Verifies a StructureCommitRequest message.
+             * @function verify
+             * @memberof proto.v1.StructureCommitRequest
+             * @static
+             * @param {Object.<string,*>} message Plain object to verify
+             * @returns {string|null} `null` if valid, otherwise the reason why it is not
+             */
+            StructureCommitRequest.verify = function (message, _depth) {
+                if (typeof message !== "object" || message === null)
+                    return "object expected";
+                if (_depth === $undefined)
+                    _depth = 0;
+                if (_depth > $util.recursionLimit)
+                    return "max depth exceeded";
+                if (message.vault != null && $Object.hasOwnProperty.call(message, "vault"))
+                    if (!$util.isString(message.vault))
+                        return "vault: string expected";
+                if (message.path != null && $Object.hasOwnProperty.call(message, "path"))
+                    if (!$util.isString(message.path))
+                        return "path: string expected";
+                if (message.oldPath != null && $Object.hasOwnProperty.call(message, "oldPath"))
+                    if (!$util.isString(message.oldPath))
+                        return "oldPath: string expected";
+                if (message.baseHash != null && $Object.hasOwnProperty.call(message, "baseHash"))
+                    if (!$util.isString(message.baseHash))
+                        return "baseHash: string expected";
+                if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
+                    if (!$util.isString(message.context))
+                        return "context: string expected";
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    if (!$util.isString(message.clientOpId))
+                        return "clientOpId: string expected";
+                if (message.targetBaseHash != null && $Object.hasOwnProperty.call(message, "targetBaseHash"))
+                    if (!$util.isString(message.targetBaseHash))
+                        return "targetBaseHash: string expected";
+                return null;
+            };
+
+            /**
+             * Creates a StructureCommitRequest message from a plain object. Also converts values to their respective internal types.
+             * @function fromObject
+             * @memberof proto.v1.StructureCommitRequest
+             * @static
+             * @param {Object.<string,*>} object Plain object
+             * @returns {proto.v1.StructureCommitRequest} StructureCommitRequest
+             */
+            StructureCommitRequest.fromObject = function (object, _depth) {
+                if (object instanceof $root.proto.v1.StructureCommitRequest)
+                    return object;
+                if (!$util.isObject(object))
+                    throw $TypeError(".proto.v1.StructureCommitRequest: object expected");
+                if (_depth === $undefined)
+                    _depth = 0;
+                if (_depth > $util.recursionLimit)
+                    throw $Error("max depth exceeded");
+                let message = new $root.proto.v1.StructureCommitRequest();
+                if (object.vault != null)
+                    if (typeof object.vault !== "string" || object.vault.length)
+                        message.vault = $String(object.vault);
+                if (object.path != null)
+                    if (typeof object.path !== "string" || object.path.length)
+                        message.path = $String(object.path);
+                if (object.oldPath != null)
+                    if (typeof object.oldPath !== "string" || object.oldPath.length)
+                        message.oldPath = $String(object.oldPath);
+                if (object.baseHash != null)
+                    if (typeof object.baseHash !== "string" || object.baseHash.length)
+                        message.baseHash = $String(object.baseHash);
+                if (object.context != null)
+                    if (typeof object.context !== "string" || object.context.length)
+                        message.context = $String(object.context);
+                if (object.clientOpId != null)
+                    if (typeof object.clientOpId !== "string" || object.clientOpId.length)
+                        message.clientOpId = $String(object.clientOpId);
+                if (object.targetBaseHash != null)
+                    if (typeof object.targetBaseHash !== "string" || object.targetBaseHash.length)
+                        message.targetBaseHash = $String(object.targetBaseHash);
+                return message;
+            };
+
+            /**
+             * Creates a plain object from a StructureCommitRequest message. Also converts values to other types if specified.
+             * @function toObject
+             * @memberof proto.v1.StructureCommitRequest
+             * @static
+             * @param {proto.v1.StructureCommitRequest} message StructureCommitRequest
+             * @param {$protobuf.IConversionOptions} [options] Conversion options
+             * @returns {Object.<string,*>} Plain object
+             */
+            StructureCommitRequest.toObject = function (message, options, _depth) {
+                if (!options)
+                    options = {};
+                if (_depth === $undefined)
+                    _depth = 0;
+                if (_depth > $util.recursionLimit)
+                    throw $Error("max depth exceeded");
+                let object = {};
+                if (options.defaults) {
+                    object.vault = "";
+                    object.path = "";
+                    object.oldPath = "";
+                    object.baseHash = "";
+                    object.context = "";
+                    object.clientOpId = "";
+                    object.targetBaseHash = "";
+                }
+                if (message.vault != null && $Object.hasOwnProperty.call(message, "vault"))
+                    object.vault = message.vault;
+                if (message.path != null && $Object.hasOwnProperty.call(message, "path"))
+                    object.path = message.path;
+                if (message.oldPath != null && $Object.hasOwnProperty.call(message, "oldPath"))
+                    object.oldPath = message.oldPath;
+                if (message.baseHash != null && $Object.hasOwnProperty.call(message, "baseHash"))
+                    object.baseHash = message.baseHash;
+                if (message.context != null && $Object.hasOwnProperty.call(message, "context"))
+                    object.context = message.context;
+                if (message.clientOpId != null && $Object.hasOwnProperty.call(message, "clientOpId"))
+                    object.clientOpId = message.clientOpId;
+                if (message.targetBaseHash != null && $Object.hasOwnProperty.call(message, "targetBaseHash"))
+                    object.targetBaseHash = message.targetBaseHash;
+                return object;
+            };
+
+            /**
+             * Converts this StructureCommitRequest to JSON.
+             * @function toJSON
+             * @memberof proto.v1.StructureCommitRequest
+             * @instance
+             * @returns {Object.<string,*>} JSON object
+             */
+            StructureCommitRequest.prototype.toJSON = function() {
+                return StructureCommitRequest.toObject(this, $protobuf.util.toJSONOptions);
+            };
+
+            /**
+             * Gets the type url for StructureCommitRequest
+             * @function getTypeUrl
+             * @memberof proto.v1.StructureCommitRequest
+             * @static
+             * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
+             * @returns {string} The type url
+             */
+            StructureCommitRequest.getTypeUrl = function(prefix) {
+                if (prefix === $undefined)
+                    prefix = "type.googleapis.com";
+                return prefix + "/proto.v1.StructureCommitRequest";
+            };
+
+            return StructureCommitRequest;
         })();
 
         return v1;

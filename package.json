@@ -20,7 +20,7 @@
     "translate": "node scripts/translate-i18n.mjs --model deepseek-ai/DeepSeek-V4.1-Flash",
     "tl": "node scripts/translate-i18n.mjs --model deepseek-ai/DeepSeek-V4.1-Flash",
     "icons": "node scripts/obfuscate_icons.js --compress --width 300",
-    "proto": "pbjs -t static-module -w es6 -o src/pb/v1/sync.js ../../../../../@GoApps/fast-note-sync-service/internal/proto/v1/sync.proto && pbts -o src/pb/v1/sync.d.ts src/pb/v1/sync.js && node scripts/fix-proto.cjs"
+    "proto": "pbjs -t static-module -w es6 -o src/pb/v1/sync.js ../../../../../@GoApps/fast-note-sync-service/internal/proto/v1/sync.proto ../../../../../@GoApps/fast-note-sync-service/internal/proto/v1/structure.proto && pbts -o src/pb/v1/sync.d.ts src/pb/v1/sync.js && node scripts/fix-proto.cjs"
   },
   "keywords": [],
   "author": "",
@@ -49,6 +49,7 @@
   "dependencies": {
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.43.13",
+    "@noble/hashes": "1.8.0",
     "fflate": "^0.8.4",
     "file-type": "^21.3.4",
     "pinyin-pro": "^3.29.5",

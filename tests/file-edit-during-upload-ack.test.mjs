@@ -1,6 +1,9 @@
 // 附件上传 Ack 校验：只有本地内容仍等于实际上传字节时才写哈希缓存，否则只推进同步基准。
 // Attachment upload Ack verification: cache hash+mtime+size only when the local content still
 // equals the uploaded bytes; otherwise only advance the confirmed sync baseline.
+import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
 import assert from "node:assert/strict";
 import { createTsLoader } from "./helpers/load_ts.mjs";
 
@@ -59,6 +62,7 @@ const loader = createTsLoader({
     window: { setTimeout: () => 1, clearTimeout: noop, clearInterval: noop },
   },
   mocks: (id) => {
+    if (id.startsWith("@noble/hashes/")) return require(id);
     if (id === "obsidian") {
       return {
         TFile,
@@ -239,6 +243,22 @@ async function ack(f) {
 }
 
 (async () => {
+  for (const variant of ["match", "different bytes", "edited"]) {
+    const f = fixture("retry.bin", "ab");
+    const manifest = "2:" + createHash("sha256").update(variant === "different bytes" ? "ac" : "ab").digest("hex");
+    const calls = [];
+    f.plugin.fileHashManager.removeCachedHash = noop;
+    f.plugin.syncOutbox = { edit: noop, wake: () => calls.push("retry"), retryManifest: () => manifest, ackEdit: (...args) => calls.push(args) };
+    await upload(f);
+    if (variant === "different bytes") {
+      assert.deepEqual(calls, ["retry"]);
+      assert.equal(f.frames.length, 0);
+      continue;
+    }
+    if (variant === "edited") f.file.stat.mtime++;
+    await ack(f);
+    assert.equal(calls[0][2], variant === "match" ? manifest : undefined, variant);
+  }
   {
     // 在途再编辑：上传 v1 分片后本地改成 v2，v1 的 Ack 到达时不能把 v1 哈希绑定到 v2 的 stat
     // Edited in flight: upload v1, edit locally to v2, then the v1 Ack must not pair v1 hash with v2 stat
