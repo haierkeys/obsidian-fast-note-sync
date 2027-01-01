@@ -1,4 +1,4 @@
-import { TFile, TFolder, normalizePath } from "obsidian";
+import { Platform, TFile, TFolder, normalizePath } from "obsidian";
 import type FastSync from "../../main";
 import type { ResourceHead } from "./commit_session";
 import { FileCloudPreview } from "../storage/file_cloud_preview";
@@ -96,6 +96,8 @@ async function trashVaultItem(p: FastSync, file: TFile): Promise<void> {
 // Chromium 在 SIGKILL 时可能丢失数秒内已确认的 localStorage 写入（包括改名链的最后一段）。
 // 桌面快照存放在库外，原子改名只会暴露旧计划或新计划。
 function desktopSnapshot(p: FastSync) {
+  // Other plugins can expose window.require in a mobile WebView.
+  if (!Platform.isDesktopApp) return;
   const appId = (p.app as { appId?: string }).appId;
   const host = window as Window & { require?: (id: string) => unknown };
   if (!appId || !host.require) return;
@@ -142,7 +144,7 @@ export class SyncOutbox {
   private timer?: number;
   private running = false;
   private delay = 1000;
-  private warned = false;
+  private readonly warned = new Set<string>();
   private stopped = false;
   private batching = false;
   private cachedScope?: { api: string; token: string; vault: string; key: string };
@@ -151,7 +153,7 @@ export class SyncOutbox {
   // ends of a rename. Keep a debounced v1 snapshot for older plugin versions.
   // Android 可能在 localStorage 批量落盘前强杀 WebView。每次变更都以单个事务写入
   // IndexedDB（含改名两端）；旧版本插件仍读取防抖写入的 v1 快照副本。
-  private mobile?: { db: IDBDatabase; key: string };
+  private mobile?: { db: IDBDatabase; key: string; pending: number; failed: boolean; copyFailure?: { error: unknown } };
   private legacyTimer?: number;
   private restoring = 0;
   private writes = 0;
@@ -186,11 +188,13 @@ export class SyncOutbox {
         this.key = "";
         this.load(JSON.stringify(rows.filter(Boolean)));
       } else this.load();
-      this.mobile = { key, db };
+      this.mobile = { key, db, pending: 0, failed: false };
       db = undefined;
       if (!rows.length || baseline !== this.writes) this.writeMobile([]);
-    } catch (e) { this.warn(e); }
-    finally { db?.close(); }
+    } catch (e) {
+      if (turn === this.restoring && key === this.scope()) this.warn("indexeddb-init", e);
+      else dumpError("Sync outbox storage failure (stale indexeddb-init)", e);
+    } finally { db?.close(); }
   }
 
   private legacyCopy() {
@@ -199,22 +203,51 @@ export class SyncOutbox {
     if (!this.mobile || this.key !== this.mobile.key) return;
     try {
       this.p.app.saveLocalStorage(this.key, this.jobs.size ? JSON.stringify([...this.jobs.values()]) : null);
-    } catch (error) { this.warn(error); }
+      this.mobile.copyFailure = undefined;
+    } catch (error) {
+      // A later successful delta cannot prove that a previously failed write is safe.
+      if (!this.mobile.failed && this.mobile.pending === 0) {
+        dumpError("Sync outbox legacy copy failed (IndexedDB committed)", error);
+      } else if (!this.mobile.failed) {
+        // Wait for the outstanding transactions. An abort already raises the primary warning.
+        this.mobile.copyFailure = { error };
+      } else {
+        dumpError("Sync outbox legacy copy failed after IndexedDB failure", error);
+      }
+    }
   }
 
   closeMobile() {
     if (this.legacyTimer !== undefined) this.legacyCopy();
-    this.mobile?.db.close();
+    const active = this.mobile;
+    if (active?.copyFailure && !active.failed) this.warn("legacy-copy-pending", active.copyFailure.error);
+    active?.db.close();
     this.mobile = undefined;
   }
 
   private writeMobile(paths: string[]) {
     const active = this.mobile;
     if (!active || active.key !== this.key) return;
-    const tx = active.db.transaction("operations", "readwrite", { durability: "strict" });
+    let tx: IDBTransaction;
+    try {
+      tx = active.db.transaction("operations", "readwrite", { durability: "strict" });
+    } catch (error) {
+      active.failed = true;
+      throw error;
+    }
+    active.pending++;
+    tx.oncomplete = () => {
+      active.pending--;
+      if (this.mobile !== active || active.pending || active.failed || !active.copyFailure) return;
+      dumpError("Sync outbox legacy copy failed (IndexedDB committed)", active.copyFailure.error);
+      active.copyFailure = undefined;
+    };
     tx.onabort = () => {
       if (this.mobile !== active) return;
-      this.warn(tx.error);
+      active.pending--;
+      active.failed = true;
+      active.copyFailure = undefined;
+      this.warn("indexeddb-write", tx.error);
       this.legacyCopy();
     };
     try {
@@ -231,6 +264,7 @@ export class SyncOutbox {
         else store.delete(path);
       }
     } catch (error) {
+      active.failed = true;
       tx.abort();
       throw error;
     }
@@ -251,6 +285,7 @@ export class SyncOutbox {
     const key = this.scope();
     if (this.key === key) return;
     if (this.mobile && this.mobile.key !== key) this.closeMobile();
+    this.warned.clear();
     this.key = key;
     this.jobs.clear();
     this.folderWait.clear();
@@ -263,7 +298,7 @@ export class SyncOutbox {
       try {
         this.snapshot = desktopSnapshot(this.p);
         disk = this.snapshot?.read();
-      } catch (error) { this.warn(error); }
+      } catch (error) { this.warn("desktop-read", error); }
       const saved: unknown = restored ?? disk ?? this.p.app.loadLocalStorage(key);
       if (!saved) return;
       if (typeof saved !== "string") throw Error("Invalid outbox");
@@ -309,14 +344,15 @@ export class SyncOutbox {
         apply(changes);
       }
     } catch (e) {
-      this.warn(e);
+      this.warn("restore", e);
     }
   }
 
-  private warn(error: unknown) {
-    dumpError("Sync outbox storage failure", error);
-    if (!this.warned) showSyncNotice("无法读写本地同步操作队列，请检查设备存储并保留本地笔记。", 8000);
-    this.warned = true;
+  private warn(stage: string, error: unknown) {
+    dumpError(`Sync outbox storage failure (${stage})`, error);
+    if (this.warned.has(stage)) return;
+    this.warned.add(stage);
+    showSyncNotice("无法读写本地同步操作队列，请检查设备存储并保留本地笔记。", 8000);
   }
 
   private segmentKey(index: number) {
@@ -335,7 +371,7 @@ export class SyncOutbox {
         try { this.snapshot.append(delta); }
         catch (error) {
           this.checkpoint = false;
-          this.warn(error);
+          this.warn("desktop-append", error);
           this.store([]);
           return;
         }
@@ -376,10 +412,10 @@ export class SyncOutbox {
       this.writes++;
       if (this.mobile?.key === this.key) {
         try { this.writeMobile(changes); }
-        catch (error) { this.warn(error); this.legacyCopy(); }
+        catch (error) { this.warn("indexeddb-write", error); this.legacyCopy(); }
       } else this.store(changes);
     } catch (e) {
-      this.warn(e);
+      this.warn("snapshot-write", e);
     }
     if (this.jobs.size) this.wake(Math.max(2000, (this.p.settings.syncUpdateDelay || 0) + 1000));
   }
