@@ -1,4 +1,5 @@
 import { Platform, TFile, TFolder, normalizePath } from "obsidian";
+import { $ } from "../../i18n/lang";
 import type FastSync from "../../main";
 import type { ResourceHead } from "./commit_session";
 import { FileCloudPreview } from "../storage/file_cloud_preview";
@@ -137,6 +138,8 @@ export class SyncOutbox {
   private segment = 0;
   private tail = "";
   private epoch = "";
+  // Only a choice for this exact job and bytes may be retried in this session.
+  private readonly choices = new WeakMap<Intent, { revision: string; manifest: string; action: "delete" | "local" }>();
   private readonly resolving = new Set<string>();
   private key = "";
   private folderWait = new Map<string, number>();
@@ -472,6 +475,7 @@ export class SyncOutbox {
     }
     if (sent && job.remove) { job.sent = sent; this.save(job.from); return; }
     if (sent) { job.sent = sent; job.changed = false; } else job.changed = true;
+    this.choices.delete(job);
     job.blocked = false;
     job.remove = false;
     job.retireTo = undefined;
@@ -497,6 +501,7 @@ export class SyncOutbox {
       if (partial) job.base = partial.contentHash;
     }
     job.to = to;
+    this.choices.delete(job);
     job.blocked = false;
     job.remove = false;
     job.retireTo = undefined;
@@ -525,6 +530,7 @@ export class SyncOutbox {
       this.save(job.from);
       return;
     }
+    this.choices.delete(job);
     job.blocked = false;
     job.remove = true;
     job.retireTo = retireTo ?? job.retireTo;
@@ -742,6 +748,17 @@ export class SyncOutbox {
         !(kind === "note" && hasNoteUploadInFlight(p, path)) &&
         !(kind === "file" && this.fileInFlight(path)));
     if (!ready()) return;
+    const choice = this.choices.get(job);
+    if (choice && kind === "file" && from === to && !via && !remove && job.blocked &&
+        job.deletedRevision === choice.revision && job.manifest === choice.manifest) {
+      const connection = p.websocket.ws;
+      const ok = await this.resolveAttachment({ path: from, ...choice }, choice.action);
+      if (ok || (active() && connection === p.websocket.ws)) {
+        this.choices.delete(job);
+        if (!ok) showSyncNotice($("ui.conflict.attachment_retry"), 5000);
+      }
+      if (ok || !ready()) return;
+    } else if (choice) this.choices.delete(job);
     if (kind === "folder" && (this.folderWait.get(via ?? to) ?? 0) > Date.now()) return;
     const heads = await this.getHeads(kind, paths);
     const source = heads.get(from), target = heads.get(via ?? to);
@@ -1019,11 +1036,27 @@ export class SyncOutbox {
     await folderModify(folder, p, false);
   }
 
+  rememberAttachment(item: { path: string; revision: string; manifest: string }, action?: "local" | "delete") {
+    this.load();
+    const job = this.jobs.get(item.path);
+    if (!job || this.resolving.has(item.path) || job.kind !== "file" || !job.blocked || job.remove ||
+        job.to !== item.path || job.via || job.manifest !== item.manifest || job.deletedRevision !== item.revision) return false;
+    if (!action) return this.choices.delete(job);
+    if (!this.writable("file") || !this.allowed(item.path, "file")) return false;
+    this.choices.set(job, { revision: item.revision, manifest: item.manifest, action });
+    this.wake();
+    return true;
+  }
+
   attachmentConflicts() {
     this.load();
     return [...this.jobs.values()].filter(job => job.kind === "file" && job.from === job.to &&
       !job.remove && !job.via && job.blocked && isTombstoneRevision(job.deletedRevision) && !!job.manifest)
-      .map(job => ({ path: job.from, revision: job.deletedRevision!, manifest: job.manifest! }));
+      .map(job => {
+        const saved = this.choices.get(job);
+        const action = saved && saved.revision === job.deletedRevision && saved.manifest === job.manifest ? saved.action : undefined;
+        return { path: job.from, revision: job.deletedRevision!, manifest: job.manifest!, ...(action && { action }) };
+      });
   }
 
   // A choice is valid for this exact conflict only. Do not authorize a

@@ -587,6 +587,8 @@ export default {
   "ui.conflict.diff_too_large": "File is too large to generate a diff. Please use 'View Side by Side' for manual comparison",
   "ui.conflict.diff_skipped": "File is large, line-by-line diff comparison skipped. You can click the buttons above to choose local/remote version, or edit directly in the editor on the right",
   "ui.conflict.action_failed": "Failed to resolve conflict. Please try again",
+  "ui.conflict.attachment_session": "Choice held for this session only. Keep Obsidian open and reconnect to the server as soon as possible.",
+  "ui.conflict.attachment_withdraw": "Withdraw choice",
   "ui.conflict.resolved_notice": "Conflict resolved",
   "ui.conflict.non_empty_unreadable": "Unreadable",
   "ui.conflict.read_warning": "A version could not be read. Check access and history before replacing it. To submit a blank result, edit the draft first.",

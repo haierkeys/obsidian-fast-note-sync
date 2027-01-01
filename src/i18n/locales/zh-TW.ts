@@ -587,6 +587,8 @@ export default {
   "ui.conflict.diff_too_large": "檔案過大，無法產生差異，請使用「並排查看」手動比對",
   "ui.conflict.diff_skipped": "檔案較大，已跳過逐行差異對比。可點擊上方按鈕選用本機/遠端版本，或在右側編輯器直接編輯",
   "ui.conflict.action_failed": "處理衝突失敗，請重試",
+  "ui.conflict.attachment_session": "僅在本次工作階段記住了選擇，請儘快重新連線至伺服器，期間請勿關閉 Obsidian。",
+  "ui.conflict.attachment_withdraw": "撤回選擇",
   "ui.conflict.resolved_notice": "衝突已解決",
   "ui.conflict.non_empty_unreadable": "無法讀取",
   "ui.conflict.read_warning": "有版本無法讀取。覆寫前請檢查權限和歷史紀錄。如確需送出空白內容，請先手動編輯草稿。",

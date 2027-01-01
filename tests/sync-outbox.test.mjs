@@ -73,6 +73,7 @@ function fixture(options = {}) {
       structuredClone: globalThis.structuredClone,
     },
     mocks: id => {
+      if (id === "../../i18n/lang") return { $: key => key };
       if (id === "obsidian") {
         return { TFile, TFolder, Platform: { isDesktopApp: !!options.profile }, normalizePath: p => String(p).replace(/\\/g, "/") };
       }
@@ -869,3 +870,28 @@ test("parent move retargeting suppresses the duplicate child move from the inter
   assert.deepEqual([...f.outbox.jobs.keys()].sort(), ["new", "old", "old/note.md"]);
   assert.equal(f.outbox.jobs.get("old/note.md").to, "new/note.md");
 });
+
+for (const change of ["none", "withdraw", "bytes", "revision", "keep"]) {
+  test("offline attachment choice rechecks the original deletion: " + change, async () => {
+    const f = fixture();
+    f.setFile("offline.dat", "ab");
+    f.setHead("offline.dat", { exists: false, deleted: true, revision: "deleted:3010" });
+    f.outbox.edit("offline.dat");
+    await f.outbox.recover();
+    f.plugin.websocket.isAuth = false;
+    const [item] = f.outbox.attachmentConflicts();
+    const action = change === "keep" ? "local" : "delete";
+    assert.ok(f.outbox.rememberAttachment(item, action));
+    await f.outbox.recover();
+    assert.equal(f.outbox.attachmentConflicts()[0].action, action);
+    assert.ok(f.files.has(item.path));
+    if (change === "withdraw") f.outbox.rememberAttachment(item);
+    if (change === "bytes") f.files.get(item.path).content = "ac";
+    if (change === "revision") f.setHead(item.path, { exists: false, deleted: true, revision: "deleted:3050" });
+    f.plugin.websocket.isAuth = true;
+    await f.outbox.recover();
+    assert.equal(f.files.has(item.path), change !== "none");
+    assert.equal(f.calls.some(([name]) => name === "fileModify"), change === "keep");
+    assert.equal(f.outbox.attachmentConflicts()[0]?.action, undefined);
+  });
+}

@@ -8,7 +8,7 @@ import { showSyncNotice } from "../lib/utils/helpers";
 import { LucideIcon } from "./note-history/lucide-icon";
 
 type ConflictTab = "notes" | "attachments";
-type Attachment = { path: string; revision: string; manifest: string };
+type Attachment = { path: string; revision: string; manifest: string; action?: "local" | "delete" };
 
 /**
  * Renders one local-attachment-edit vs remote-delete conflict row.
@@ -19,16 +19,20 @@ function AttachmentRow({ plugin, item }: { plugin: FastSync; item: Attachment })
     const [busy, setBusy] = React.useState(false);
     const resolve = async (choice: "local" | "delete") => {
         if (busy) return;
-        if (!plugin.websocket?.isAuth) {
-            showSyncNotice($("setting.remote.disconnected"), 4000);
-            return;
-        }
+        const offline = () => !plugin.websocket?.isAuth || !plugin.websocket.isConnected();
+        const remember = () => {
+            const saved = plugin.syncOutbox.rememberAttachment(item, choice);
+            showSyncNotice($(saved ? "ui.conflict.attachment_session" : "ui.conflict.attachment_retry"), 7000);
+        };
+        if (offline()) { remember(); return; }
         setBusy(true);
         try {
             if (!await plugin.syncOutbox.resolveAttachment(item, choice)) {
+                if (offline()) { remember(); return; }
                 showSyncNotice($("ui.conflict.attachment_retry"), 5000);
             }
         } catch {
+            if (offline()) { remember(); return; }
             showSyncNotice($("ui.conflict.attachment_retry"), 5000);
         } finally {
             setConfirm(false);
@@ -52,7 +56,10 @@ function AttachmentRow({ plugin, item }: { plugin: FastSync; item: Attachment })
                     </div>
                 </div>
                 <div className="fns-conflict-item-actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    {confirm ? <>
+                    {item.action ? <>
+                        <span>{$(item.action === "local" ? "ui.conflict.batch_mode_local" : "ui.conflict.accept_remote_delete")}</span>
+                        <button onClick={() => plugin.syncOutbox.rememberAttachment(item)}>{$("ui.conflict.attachment_withdraw")}</button>
+                    </> : confirm ? <>
                         <button disabled={busy} onClick={() => setConfirm(false)}>{$("ui.button.cancel")}</button>
                         <button disabled={busy} className="mod-warning" onClick={() => void resolve("delete")}>
                             {$("ui.conflict.attachment_remove")}
