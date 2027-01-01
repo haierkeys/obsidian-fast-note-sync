@@ -105,7 +105,7 @@ export async function handleConflictError(data: StructuredMessageData, plugin: F
     "serverHash:", serverHash,
     "strategy:", plugin.settings.offlineSyncStrategy);
 
-  if (plugin.settings.offlineSyncStrategy === "manualMerge" &&
+  if ((plugin.configConflicts?.getDraft?.(path) || plugin.settings.offlineSyncStrategy === "manualMerge") &&
     path !== "" && serverContent !== "" && serverHash !== "") {
     const conflictData = {
       serverContent,

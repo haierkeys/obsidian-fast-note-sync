@@ -126,6 +126,7 @@ export class WebSocketHandshakeCoordinator {
     dump("Service authorization success");
     client.notifyStatusChange(true);
     onAfterAuth();
+    if (plugin.configConflicts?.draftCount) showSyncNotice($("ui.conflict.reconnected"), 6500);
   }
 
   /**

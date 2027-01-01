@@ -597,6 +597,7 @@ export const receiveNoteSyncModify = async function (data: ReceiveMessage, plugi
 
             // Auto-resolve conflict and remove backups when remote content converges identically with local content
             // 双端内容已完全一致且路径仍在冲突列表时，自动解除冲突并清理备份
+            if (plugin.configConflicts?.getDraft?.(normalizedPath)) return
             if (plugin.syncState.conflictedPaths.has(normalizedPath)) {
               clearConflictPath(plugin, normalizedPath)
               void clearConflictBackupsForPath(plugin, normalizedPath).catch((err) =>

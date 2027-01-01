@@ -139,3 +139,25 @@ test("a failed resolution can be retried immediately and its late ACK cannot fin
   assert.equal(await manager.acknowledge(path, sent[1].clientOpId), true);
   assert.equal(files.get(path), "retry");
 });
+
+test("offline choices preserve exact text and intent without touching the vault and never cross accounts", async () => {
+  const { manager, plugin, sent, files } = fixture();
+  plugin.websocket.isAuth = false;
+  plugin.syncState = { conflictedPaths: new Set(["draft.md"]) };
+  const draft = { configuration: false, deleted: false, local: "L", remote: "R", base: "", intent: "merged",
+    parts: ["one\r\n", "two"], content: "one\r\ntwo" };
+  assert.ok(manager.rememberDraft("draft.md", draft));
+  assert.equal(manager.getDraft("draft.md").content, "one\r\ntwo");
+  assert.equal(manager.rememberDraft("missing.md", draft), false);
+  await manager.protect({ path, revision, content: "远端", deleted: false });
+  assert.ok(manager.rememberDraft(path, { ...draft, configuration: true, intent: "remote" }));
+  assert.equal(manager.getDraft(path).intent, "remote");
+  assert.equal(sent.length, 0);
+  assert.equal(files.get(path), "\uFEFF本机😊");
+  manager.forgetDraft(path);
+  assert.equal(manager.getDraft(path), undefined);
+  assert.ok(manager.has(path));
+  plugin.settings.apiToken = "different";
+  assert.equal(manager.draftCount, 0);
+  assert.equal(manager.getDraft("draft.md"), undefined);
+});

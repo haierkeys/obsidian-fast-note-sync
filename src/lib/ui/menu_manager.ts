@@ -712,7 +712,7 @@ export class MenuManager {
     // Conflicted notes menu item
     // 冲突笔记选项
     const conflictedCount = (this.plugin.syncState.conflictedPaths.size) + (this.plugin.configConflicts?.paths().length ?? 0);
-    if (this.plugin.websocket.isAuth && conflictedCount > 0) {
+    if (conflictedCount > 0) {
       menu.addSeparator();
       menu.addItem((item: MenuItem) => {
         item
@@ -849,6 +849,7 @@ export class MenuManager {
    */
   removeConflictedPath(path: string): void {
     const normalizedPath = normalizePath(path);
+    this.plugin.configConflicts?.forgetDraft?.(normalizedPath);
     this.plugin.syncState.dropConflict(
       normalizedPath,
       (paths) => this.plugin.localStorageManager.setConflictedPaths(paths),

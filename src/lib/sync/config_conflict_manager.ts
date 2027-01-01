@@ -13,6 +13,17 @@ export interface ConfigConflict {
   omitted?: boolean;
 }
 
+export interface ConflictDraft {
+  configuration: boolean;
+  deleted: boolean;
+  local: string;
+  remote: string;
+  base: string;
+  intent: "local" | "remote" | "merged";
+  content: string;
+  parts?: string[];
+}
+
 interface Pending {
   record: ConfigConflict;
   local: string | null;
@@ -43,6 +54,31 @@ function validRecord(value: unknown): value is ConfigConflict {
 // Keep snapshots out of the sync inventory. Key each directory to the configured
 // account without storing its credentials. A stale dialog never owns a new record.
 export class ConfigConflictManager {
+  // No authoritative note revision is available in this UI. Restore the exact
+  // choice for explicit review instead of blindly submitting after reconnect.
+  private readonly drafts = new Map<string, ConflictDraft>();
+  private draftScope = "";
+
+  private currentDrafts() {
+    const scope = this.identity();
+    if (this.closed || this.draftScope !== scope) {
+      this.drafts.clear();
+      this.draftScope = scope;
+    }
+    return this.drafts;
+  }
+
+  getDraft(path: string) { return this.currentDrafts().get(path); }
+  get draftCount() { return this.currentDrafts().size; }
+  forgetDraft(path: string) { this.currentDrafts().delete(path); }
+
+  rememberDraft(path: string, draft: ConflictDraft) {
+    if (this.closed || this.plugin.settings.readonlySyncEnabled || this.busy.has(path) || this.pending.has(path)) return false;
+    if (draft.configuration ? !this.has(path) : !this.plugin.syncState.conflictedPaths.has(path)) return false;
+    this.currentDrafts().set(path, draft);
+    return true;
+  }
+
   private readonly records = new Map<string, ConfigConflict>();
   private readonly pending = new Map<string, Pending>();
   private readonly busy = new Set<string>();
@@ -330,6 +366,7 @@ export class ConfigConflictManager {
       });
       if (!this.owns(row)) return;
       this.records.delete(path);
+      this.forgetDraft(path);
       p.statusBarManager?.updateConflictBadge();
       showSyncNotice($("ui.conflict.resolved_notice"));
       if (!key && content !== null && content !== local) {
@@ -347,5 +384,5 @@ export class ConfigConflictManager {
     }
   }
 
-  dispose() { this.closed = true; this.cancel(); }
+  dispose() { this.drafts.clear(); this.closed = true; this.cancel(); }
 }

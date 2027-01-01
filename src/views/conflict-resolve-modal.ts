@@ -514,6 +514,27 @@ export class ConflictResolveModal extends Modal {
     if (this.history) return;
 
 
+    const saved = this.plugin.configConflicts.getDraft(this.path);
+    if (saved) {
+      const matches = saved.local === this.expectedLocal && saved.remote === this.serverContent &&
+        saved.base === this.baseContent && saved.configuration === !!this.configuration &&
+        saved.deleted === !!this.configuration?.deleted && !this.localUnreadable && !this.remoteUnreadable;
+      if (matches && this.blocks && saved.parts?.length === this.blocks.parts.length) {
+        const parts = saved.parts;
+        this.blocks.parts.forEach((part, i) => { part.merged = parts[i]; });
+        this.setIntent(saved.intent);
+        this.renderBlock();
+      } else if (matches && !this.blocks) {
+        this.setMergedContent(saved.content, false, saved.intent);
+      } else {
+        // Never turn a previous remote selection into acceptance of a new deletion.
+        const previous = container.createEl("textarea", { attr: { "aria-label": $("ui.conflict.review") } });
+        previous.readOnly = true;
+        previous.value = saved.content;
+      }
+      container.createDiv({ text: $("ui.conflict.review"), attr: { role: "status" } });
+    }
+
     // Bottom Actions Bar
     const actionEl = container.createDiv({ cls: "conflict-resolve-actions" });
 
@@ -538,12 +559,20 @@ export class ConflictResolveModal extends Modal {
       cancelBtn.disabled = false;
     };
 
+    const offline = () => !this.plugin.websocket?.isAuth || !this.plugin.websocket.isConnected();
+    const remember = (content: string) => {
+      if (!this.inScope() || !this.plugin.configConflicts.rememberDraft(this.path, {
+        configuration: !!this.configuration, deleted: !!this.configuration?.deleted,
+        local: this.expectedLocal, remote: this.serverContent, base: this.baseContent,
+        intent: this.resolveIntent, parts: this.blocks?.parts.map(part => part.merged), content,
+      })) return false;
+      showSyncNotice($("ui.conflict.session"), 7000);
+      this.close();
+      return true;
+    };
+
     const handleResolve = async () => {
       if (this.resolved) return;
-      if (!this.plugin.websocket?.isAuth || !this.plugin.websocket?.isConnected()) {
-        showSyncNotice($("ui.conflict.offline_error"), 4000);
-        return;
-      }
       if ((this.localUnreadable || this.remoteUnreadable) && !this.editedDraft && !this.getMergedContent().trim()) {
         new Notice($("ui.conflict.read_warning"));
         return;
@@ -568,12 +597,14 @@ export class ConflictResolveModal extends Modal {
             return;
           }
         }
+        if (offline() && remember(finalContent)) return;
         if (this.configuration) {
           if (!this.inScope()) throw Error("Account changed");
           await this.configuration.submit(finalContent, this.resolveIntent === "remote" && finalContent === this.serverContent);
         } else await this.commitNote(finalContent);
         this.close();
       } catch (err) {
+        if (offline() && remember(this.getMergedContent())) return;
         dumpError("Failed to resolve conflict:", err);
         showSyncNotice($("ui.conflict.action_failed"), 4000);
         resetBusy(loaderSpan);

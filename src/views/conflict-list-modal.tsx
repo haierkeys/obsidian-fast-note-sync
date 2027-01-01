@@ -83,8 +83,11 @@ const ConflictListView = ({ plugin, modal }: { plugin: FastSync, modal: Conflict
     // 动态同步 conflictedPaths 列表，检测到发生解决或新增时刷新
     const [conflicts, setConflicts] = React.useState<string[]>([...plugin.syncState.conflictedPaths, ...(plugin.configConflicts?.paths() ?? [])]);
 
+    // Saving a draft changes the available actions without changing the path list.
+    const [, setDraftCount] = React.useState(plugin.configConflicts?.draftCount ?? 0);
     React.useEffect(() => {
         const timer = window.setInterval(() => {
+            setDraftCount(plugin.configConflicts?.draftCount ?? 0);
             const current = [...plugin.syncState.conflictedPaths, ...(plugin.configConflicts?.paths() ?? [])];
             setConflicts(previous => {
                 if (current.length === previous.length && current.every((path, index) => path === previous[index])) {
@@ -132,6 +135,7 @@ const ConflictListView = ({ plugin, modal }: { plugin: FastSync, modal: Conflict
                     </div>
                 ) : (
                     conflicts.map((path) => {
+                        const draft = plugin.configConflicts?.getDraft(path);
                         const fileName = path.split(/[\\/]/).pop() || "";
                         return (
                             <div 
@@ -155,7 +159,12 @@ const ConflictListView = ({ plugin, modal }: { plugin: FastSync, modal: Conflict
                                         </div>
                                     </div>
                                     <div className="fns-conflict-item-actions">
-                                        {!plugin.configConflicts?.has(path) && <button
+                                        {draft && <button type="button" onClick={e => {
+                                            e.stopPropagation();
+                                            plugin.configConflicts.forgetDraft(path);
+                                            setConflicts([...conflicts]);
+                                        }}>{$("ui.conflict.withdraw")}</button>}
+                                        {!draft && !plugin.configConflicts?.has(path) && <button
                                             className="fns-conflict-remove-btn"
                                             aria-label={$("ui.conflict.remove_from_list")}
                                             title={$("ui.conflict.remove_from_list")}
@@ -182,7 +191,7 @@ const ConflictListView = ({ plugin, modal }: { plugin: FastSync, modal: Conflict
                                                 cursor: 'pointer'
                                             }}
                                         >
-                                            {$("ui.conflict.menu_item")}
+                                            {$(draft ? "ui.conflict.review" : "ui.conflict.menu_item")}
                                         </button>
                                     </div>
                                 </div>
