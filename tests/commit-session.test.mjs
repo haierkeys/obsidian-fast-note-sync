@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+import { proto } from "../src/pb/v1/sync.js";
+
+function load(file, requires = {}) {
+  const code = ts.transpileModule(readFileSync("src/" + file + ".ts", "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const mod = { exports: {} };
+  new Function("module", "exports", "require", "window", code)(mod, mod.exports, key => requires[key] ?? {}, globalThis);
+  return mod.exports;
+}
+const { hashContent, hashArrayBuffer } = load("lib/utils/hash_utils");
+const { CommitSession, negotiateCommits } = load("lib/sync/commit_session", {
+  "../utils/helpers": { hashContent, hashArrayBuffer, generateUUID: () => crypto.randomUUID() },
+  "./offline_tombstone_guard": { isOfflineTombstoneGuardDue: () => false },
+});
+const { enSendDTOToProtobuf, deReceivePacket } = load("pb/protobuf_mapper", { "./v1/sync": { proto } });
+const rev = "sha256:" + "a".repeat(64);
+const cap = { protocolVersion: 3, clientOpId: true, resourceHeads: true, commitProtocol: {
+  enabled: true, version: 1, note: true, resource: true,
+} };
+
+function fixture(respond) {
+  let session;
+  const calls = [], events = [], dispatched = [], saved = new Map();
+  const hashManager = { getPathHash: path => saved.get(path) ?? null, setBaselineHash: (path, hash) => saved.set(path, hash),
+    isReady: () => true, removeFileHash: key => saved.delete(key) };
+  const plugin = {
+    websocket: { isAuth: true, emit: (...args) => events.push(args) },
+    settings: { api: "local", vault: "v", syncEnabled: true, configSyncEnabled: true, offlineDeleteSyncEnabled: true },
+    fileHashManager: hashManager, configHashManager: hashManager, folderSnapshotManager: { getMtime: () => null },
+    app: { vault: { adapter: { read: async () => "abc", exists: async () => false } } },
+    syncState: { activeSyncContext: "c", conflictedPaths: new Set() },
+    pendingNoteModifies: new Map(), pendingConfigModifies: new Map(), localStorageManager: { syncPathPrefix: "virtual/" },
+  };
+  session = new CommitSession(plugin, negotiateCommits(cap), async (action, body, cancel, sent) => {
+    if (cancel()) return true;
+    calls.push([action, body]);
+    sent();
+    const ok = { status: true, code: 1, vault: body.vault, context: body.context, data: {
+      clientOpId: body.clientOpId, path: body.path, revision: action.endsWith("Delete") ? "deleted:12" : rev,
+    } };
+    const response = respond?.(action, body, ok, session) ?? ok;
+    if (response) session.receive(action + "Ack", response);
+  });
+  const send = (action, data) => session.send(action, { path: "a", vault: "v", ...data }, undefined,
+    (...args) => dispatched.push(args));
+  const prepare = (notes = [], delNotes = [], configs = []) => session.prepare(
+    { notes, delNotes, context: "c" }, { files: [], delFiles: [] }, { configs, delConfigs: [] }, { folders: [], delFolders: [] });
+  return { plugin, saved, session, send, calls, dispatched, events, prepare };
+}
+const heads = (body, ok, overrides = {}) => ({ ...ok, data: { kind: body.kind, items: body.paths.map(path => ({
+  path, exists: true, deleted: false, revision: rev, contentHash: "old", ...overrides,
+})) } });
+
+test("v2 stays legacy and incomplete required capabilities fail closed", () => {
+  assert.deepEqual(negotiateCommits({}), { note: false, resource: false, blocked: false });
+  assert.equal(negotiateCommits({ ...cap, protocolVersion: 2 }).note, false);
+  assert.equal(negotiateCommits({ ...cap, resourceHeads: false, commitProtocol: { ...cap.commitProtocol, requireNoteCommit: true } }).blocked, true);
+});
+
+test("conditional setting writes use byte baseline, text wire hash, and scoped operation receipts", async () => {
+  const f = fixture((action, data, ok, session) => {
+    if (action === "ResourceHeads") return heads(data, ok, { byteHash: "disk" });
+    session.receive(action + "Ack", { ...ok, vault: "wrong" });
+    session.receive(action + "Ack", { ...ok, data: { ...ok.data, clientOpId: "late" } });
+    session.receive(action + "Ack", { ...ok, data: { ...ok.data, path: "other" } });
+    return ok;
+  });
+  f.saved.set("a", "disk");
+  await f.send("SettingModify", { content: "中文🙂", contentHash: "bytes", clientOpId: "set-1" });
+  const [action, data] = f.calls[1];
+  assert.equal(action, "SettingCommit");
+  assert.equal(data.contentHash, hashContent("中文🙂"));
+  assert.equal(data.baseHash, rev);
+  assert.equal(f.dispatched[0][0], "SettingModifyAck");
+  assert.equal(f.dispatched[0][1].data.clientOpId, "set-1");
+  assert.equal(f.dispatched[0][1].vault, "v");
+});
+
+test("explicit reviewed revision bypasses hydration, conflicts keep local baseline and expose the server snapshot", async () => {
+  const f = fixture((action, data, ok) => ({ ...ok, status: false, code: 530, details: "REVISION_CHANGED",
+    data: { ...ok.data, conflict: { path: "a", revision: rev, content: "changed" } } }));
+  await f.send("SettingModify", { baseHash: rev, clientOpId: "op", content: "draft" });
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0][1].baseHash, rev);
+  assert.equal(f.events[0][0], "SettingCommitConflict");
+  assert.equal(f.events[0][1].conflict.content, "changed");
+  assert.equal(f.saved.size, 0);
+  assert.equal(f.dispatched[0][1].code, 530);
+});
+
+test("unseen remote content or tombstone never authorizes a write; matching delete bases and rename targets are scoped", async () => {
+  const f = fixture((action, data, ok) => action === "ResourceHeads" ? heads(data, ok) : ok);
+  f.saved.set("a", "different");
+  await f.send("NoteModify", { clientOpId: "op", content: "abc", contentHash: hashContent("abc") });
+  assert.equal(f.calls[1][1].baseHash, "absent");
+  await f.send("NoteDelete", {});
+  assert.notEqual(f.calls[3][1].baseHash, rev);
+  f.saved.set("old", "old");
+  await f.send("NoteRename", { oldPath: "old", path: "a" });
+  assert.equal(f.calls[5][1].baseHash, rev);
+  assert.equal(f.calls[5][1].targetBaseHash, "deleted:12");
+  const tomb = fixture((action, data, ok) => action === "ResourceHeads" ?
+    heads(data, ok, { exists: false, deleted: true, revision: "deleted:99" }) : ok);
+  await tomb.send("FolderModify", {});
+  assert.equal(tomb.calls[1][1].baseHash, "absent");
+});
+
+test("v3 preflight protects dirty notes and conditionally deletes missing paths before pull", async () => {
+  const f = fixture((action, data, ok) => action === "ResourceHeads" ? heads(data, ok) : ok);
+  f.saved.set("a.md", "old");
+  f.saved.set("b.md", "old");
+  await f.prepare([{ path: "a.md", contentHash: hashContent("abc"), mtime: 1, ctime: 1, size: 3 }], [{ path: "b.md" }]);
+  assert.deepEqual(f.calls.map(([a]) => a), ["ResourceHeads", "NoteCommit", "ResourceHeads", "NoteCommitDelete"]);
+  assert.equal(f.saved.get("a.md"), hashContent("abc"));
+  assert.equal(f.saved.has("b.md"), false);
+  f.plugin.app.vault.adapter.exists = async () => true;
+  await assert.rejects(f.prepare([], [{ path: "b.md" }]), /recreated/);
+  assert.equal(f.calls.at(-1)[0], "ResourceHeads");
+});
+
+test("read-only manifest never initiates writes and disconnect releases pending hydration", async () => {
+  const f = fixture(() => false);
+  f.plugin.settings.readonlySyncEnabled = true;
+  await f.prepare([{ path: "a.md", contentHash: "local" }], [{ path: "b.md" }]);
+  assert.equal(f.calls.length, 0);
+  f.plugin.settings.readonlySyncEnabled = false;
+  const pending = f.send("SettingModify", { content: "abc" });
+  await new Promise(r => setImmediate(r));
+  f.session.close();
+  await pending;
+  assert.deepEqual(f.calls.map(x => x[0]), ["ResourceHeads"]);
+  assert.equal(f.dispatched.length, 0);
+});
+
+test("file commits bind the full manifest to the exact announced bytes", async () => {
+  const bytes = new TextEncoder().encode("abc").buffer;
+  const f = fixture();
+  f.plugin.app.vault.adapter.readBinary = async () => bytes;
+  await f.send("FileUploadCheck", { size: 3, contentHash: await hashArrayBuffer(bytes), baseHash: "absent" });
+  assert.equal(f.calls[0][0], "FileCommit");
+  assert.equal(f.calls[0][1].content, "3:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  assert.equal(f.dispatched[0][0], "FileUploadAck");
+  await f.send("FileUploadCheck", { size: 2, contentHash: "stale", baseHash: rev });
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.dispatched[1][1].status, false);
+});
+
+test("Protobuf transport preserves reviewed revision and structured conflict data", () => {
+  const value = { path: "b", oldPath: "a", baseHash: rev, clientOpId: "n1", targetBaseHash: "deleted:91" };
+  const encoded = enSendDTOToProtobuf("NoteCommitRename", value);
+  const decoded = proto.v1.StructureCommitRequest.decode(proto.v1.WSMessage.decode(encoded).data);
+  for (const [k,v] of Object.entries(value)) assert.equal(decoded[k], v);
+  const response = (status, data) => deReceivePacket(proto.v1.WSMessage.encode({
+    type: "SettingCommitAck", data: proto.v1.WSResponse.encode({ status, code: status ? 1 : 530, data }).finish(),
+  }).finish());
+  const ack = response(true, proto.v1.SettingModifyAckMessage.encode(value).finish());
+  assert.equal(ack.data.clientOpId, "n1");
+  assert.deepEqual(response(false, new TextEncoder().encode(JSON.stringify(value))).data, value);
+});
+
+test("duplicate head responses and a stale request do not authorize a conditional write", async () => {
+  const f = fixture((action, data, ok) => {
+    const reply = heads(data, ok);
+    reply.data.items.push(reply.data.items[0]);
+    return reply;
+  });
+  await f.send("SettingModify", { content: "stale" });
+  assert.equal(f.calls.length, 1);
+  assert.match(f.dispatched[0][1].message, /Invalid resource/);
+  const other = fixture((action, data, ok) => heads(data, ok));
+  await other.session.send("SettingModify", { vault: "v", path: "a", content: "stale" },
+    undefined, (...args) => other.dispatched.push(args), () => true);
+  assert.deepEqual(other.calls.map(x => x[0]), ["ResourceHeads"]);
+  assert.equal(other.dispatched[0][1].status, false);
+});
+
+test("a tombstone retaining an old content hash does not confirm an offline edit", async () => {
+  const f = fixture((action, data, ok) => action === "ResourceHeads"
+    ? heads(data, ok, { exists: false, deleted: true, revision: "deleted:1", contentHash: hashContent("abc") })
+    : { ...ok, status: false, code: 441 });
+  await assert.rejects(f.prepare([{ path: "a.md", contentHash: hashContent("abc"), size: 3 }]));
+  assert.equal(f.saved.size, 0);
+  assert.equal(f.calls[1][1].baseHash, "absent");
+});
+
+test("pending settings conflicts block offline writes and preserve their baseline", async () => {
+  const f = fixture((action, data, ok) => heads(data, ok));
+  f.plugin.websocket.isConfigConflict = path => path === "settings.json";
+  f.saved.set("settings.json", "old");
+  await f.prepare([], [], [{ path: "settings.json", contentHash: "changed" }]);
+  assert.equal(f.saved.get("settings.json"), "old");
+  assert.deepEqual(f.calls.map(c => c[0]), ["ResourceHeads"]);
+});

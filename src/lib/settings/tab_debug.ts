@@ -1,3 +1,4 @@
+import { SyncLogManager } from "../sync/sync_log_manager";
 import { Platform, requestUrl, type SettingDefinitionRender } from "obsidian";
 import { unzipSync } from "fflate";
 import { getPluginDir, showSyncNotice, dump, dumpError } from "../utils/helpers";
@@ -458,6 +459,29 @@ export function getDebugToolsSettingDef(
  */
 export function getDebugSettingDefinitions(ctx: SettingTabRenderContext): SettingDefinitionRender[] {
   return [
+    createSettingDef(ctx, "DEBUG", {
+        id: "debug-sync-log-file",
+        name: $("ui.log.file_setting"),
+        rawDesc: $("ui.log.file_desc"),
+
+        configure: (setting) => {
+          const logs = SyncLogManager.getInstance()
+          setting.setDesc($("ui.log.file_desc"))
+            .addButton(button => button.setButtonText($("ui.log.file_open")).onClick(() => {
+              const viewer = new DebugLogModal(ctx.plugin.app, {
+                path: logs.filePath(ctx.plugin),
+                read: () => logs.readLogFile(ctx.plugin),
+              })
+              viewer.open()
+              if (viewer.containerEl.win !== button.buttonEl.win) viewer.containerEl.win.focus()
+            }))
+            .addToggle(toggle => toggle.setValue(ctx.plugin.settings.syncLogFileEnabled).onChange(async value => {
+              ctx.plugin.settings.syncLogFileEnabled = value
+              if (!value) await logs.flushLogFile()
+              await ctx.plugin.saveSettings()
+            }))
+        },
+      }),
     createSettingDef(ctx, "DEBUG", {
       id: "debug-log-enabled",
       name: $("setting.support.log"),

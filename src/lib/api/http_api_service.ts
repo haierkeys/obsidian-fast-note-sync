@@ -1,7 +1,7 @@
 
 
 import { requestUrl } from "obsidian";
-import { hashContent, addRandomParam, showSyncNotice, dump, dumpError, nativeFetch, isAllowedRedirect } from "../utils/helpers";
+import { generateUUID, hashContent, addRandomParam, showSyncNotice, dump, dumpError, nativeFetch, isAllowedRedirect } from "../utils/helpers";
 import { CLIENT_TYPE } from "../utils/types";
 import { $, getLocale } from "../../i18n/lang";
 import type FastSync from "../../main";
@@ -20,6 +20,7 @@ export interface NoteHistoryItem {
 }
 
 export interface NoteHistoryDetail {
+    baseHash?: string;
     id: number;
     noteId: number;
     vaultId: number;
@@ -153,12 +154,186 @@ export interface ApiResponse<T = unknown> {
  * 统一的 HTTP API 服务类。
  */
 export class HttpApiService {
+    async getSettingHead(path: string) {
+        const params = new URLSearchParams({ vault: this.plugin.settings.vault, path, pathHash: hashContent(path) });
+        const { status, json } = await this.request("/api/setting?" + params.toString(), { method: "GET" });
+        const res = json as ApiResponse<{ path: string; content: string; revision: string }>;
+        if (status !== 200 || !this.isSuccess(json) || res.data?.path !== path ||
+            typeof res.data.content !== "string" || !/^sha256:[0-9a-f]{64}$/.test(res.data.revision)) {
+            throw Error($("ui.history.load_failed"));
+        }
+        return res.data;
+    }
+
+    async getSettingHistoryList(path: string, page: number, pageSize: number) {
+        const params = new URLSearchParams({ vault: this.plugin.settings.vault, path, pathHash: hashContent(path), page: String(page), pageSize: String(pageSize) });
+        const { status, json } = await this.request("/api/setting/histories?" + params.toString(), { method: "GET" });
+        const res = json as ApiResponse<{ list: (NoteHistoryItem & { settingId: number })[], pager?: Pager }>;
+        if (status !== 200 || !this.isSuccess(json) || !Array.isArray(res.data?.list)) throw new Error($("ui.history.load_failed"));
+        const list = res.data.list.map(item => {
+            if (item.path !== path || !Number.isSafeInteger(item.settingId) || item.settingId <= 0) throw new Error($("ui.history.load_failed"));
+            return { ...item, noteId: item.settingId };
+        });
+        return { list, totalRows: res.data.pager?.totalRows ?? list.length };
+    }
+
+    async getSettingHistoryDetail(id: number): Promise<NoteHistoryDetail> {
+        const params = new URLSearchParams({ vault: this.plugin.settings.vault, id: String(id) });
+        const { status, json } = await this.request("/api/setting/history?" + params.toString(), { method: "GET" });
+        const res = json as ApiResponse<NoteHistoryDetail & { settingId: number }>;
+        if (status !== 200 || !this.isSuccess(json) || res.data?.id !== id || typeof res.data.content !== "string") {
+            throw new Error($("ui.history.load_failed"));
+        }
+        return { ...res.data, noteId: res.data.settingId };
+    }
+
+    async restoreSettingVersion(historyId: number, baseHash: string): Promise<boolean> {
+        if (!/^sha256:[0-9a-f]{64}$/.test(baseHash) || !Number.isSafeInteger(historyId) || historyId <= 0 ||
+            !this.plugin.settings.configSyncEnabled || this.plugin.settings.readonlySyncEnabled) return false;
+        const { status, json } = await this.request("/api/setting/history/restore", {
+            method: "PUT",
+            body: JSON.stringify({ vault: this.plugin.settings.vault, historyId, baseHash, clientOpId: generateUUID() }),
+        });
+        return status === 200 && this.isSuccess(json);
+    }
+
+    async renameRemote(kind: "note" | "attachment", oldPath: string, newPath: string): Promise<string | null> {
+        const endpoint = kind === "note" ? "/api/note/rename" : "/api/file/rename";
+        try {
+            const { status, json } = await this.request(endpoint, {
+                method: "POST",
+                body: JSON.stringify({
+                    vault: this.plugin.settings.vault,
+                    oldPath,
+                    oldPathHash: hashContent(oldPath),
+                    path: newPath,
+                    pathHash: hashContent(newPath)
+                })
+            });
+            if (status !== 200 || !this.isSuccess(json)) {
+                const res = json as ApiResponse<unknown>;
+                return typeof res?.message === "string" && res.message ? res.message : `HTTP ${status}: Failed to rename`;
+            }
+            return null;
+        } catch (e) {
+            dumpError("renameRemote error:", e);
+            return e instanceof Error ? e.message : String(e);
+        }
+    }
+
+    // Older servers may not offer device hints. Avoid probing them on every sync.
+    private missingOrigins?: { server: string; until: number };
+
+    async changeOrigins(kind: "note" | "file" | "setting" | "folder", paths: string[]) {
+        const server = this.plugin.runApi || this.plugin.settings.api;
+        if (this.missingOrigins?.server === server && this.missingOrigins.until > Date.now()) return null;
+        const vault = this.plugin.settings.vault;
+        const hashes = [...new Set(paths.map(path => hashContent(path)))].join(",");
+        const params = new URLSearchParams({ vault, hashes });
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 10000);
+        try {
+            const { status, json } = await this.request(`/api/${kind}/origins?${params.toString()}`, {
+                method: "GET", signal: controller.signal
+            });
+            if (status === 404) this.missingOrigins = { server, until: Date.now() + 300000 };
+            const items = (json as ApiResponse<{ items: unknown }> | null)?.data?.items;
+            if (status !== 200 || !this.isSuccess(json) || !Array.isArray(items)) return null;
+            type Origin = { path: string; clientName: string; action: string };
+            return { items: items.filter((item: Partial<Origin> | null): item is Origin =>
+                typeof item?.path === "string" && typeof item.clientName === "string" && typeof item.action === "string") };
+        } finally {
+            window.clearTimeout(timer);
+        }
+    }
+    private static readonly MIRROR_TIMEOUT_MS = 15_000;
+    private readonly mirrorUnsupportedEndpoints = new Set<string>();
+
     /**
      * Creates an HttpApiService instance.
      * 创建 HttpApiService 实例。
      * @param plugin FastSync plugin instance providing settings and runtime state / 提供配置与运行时状态的 FastSync 插件实例
      */
     constructor(private plugin: FastSync) { }
+
+    private mirrorEndpointKey(): string {
+        const trimmed = (this.plugin.runApi || this.plugin.settings.api || "").trim().replace(/\/+$/, "");
+        if (!trimmed) return "";
+        try {
+            const parsed = new URL(trimmed);
+            if (parsed.origin === "null") return trimmed;
+            return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
+        } catch {
+            return trimmed;
+        }
+    }
+
+    /** Only accept explicit mirror replies for this vault and domain.
+     * 仅接受当前库、当前资源类型的明确镜像响应。
+     */
+    async mirrorBuckets(kind: "note" | "file", buckets: number[], timeoutMs: number = HttpApiService.MIRROR_TIMEOUT_MS) {
+        if (!buckets.length || buckets.some(id => !Number.isInteger(id) || id < 0 || id >= 64)) {
+            throw Error("Invalid mirror bucket");
+        }
+        const endpointKey = this.mirrorEndpointKey();
+        if (this.mirrorUnsupportedEndpoints.has(endpointKey)) {
+            throw Error("Mirror unavailable");
+        }
+        const vault = this.plugin.settings.vault;
+        const query = new URLSearchParams({ vault, mirror: "1", buckets: buckets.join(",") });
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+        let status: number;
+        let json: unknown;
+        try {
+            const res = await this.request(`/api/${kind}s?${query.toString()}`, {
+                method: "GET",
+                signal: controller.signal,
+            });
+            if (controller.signal.aborted) {
+                throw Error("Mirror request timeout");
+            }
+            status = res.status;
+            json = res.json;
+        } finally {
+            window.clearTimeout(timeoutId);
+        }
+        type Item = { path: string; contentHash: string; revision: number; size: number };
+        const data = (json as ApiResponse<{ mirror?: number; vault?: string; kind?: string; items?: unknown }> | null)?.data;
+        // Back off for the rest of this session when talking to a legacy server that ignores
+        // mirror=1 (HTTP 200 without mirror: 1) or explicitly does not support the endpoint.
+        // 当服务端为旧版本（忽略 mirror=1 返回普通 HTTP 200）或返回不支持的状态码时，本次会话退避不再重复请求。
+        const unsupportedStatus = status === 404 || status === 405 || status === 501;
+        const legacyOk = status === 200 && this.isSuccess(json) && data?.mirror !== 1;
+        if (unsupportedStatus || legacyOk) {
+            this.mirrorUnsupportedEndpoints.add(endpointKey);
+            throw Error("Mirror unavailable");
+        }
+        if (status !== 200 || !this.isSuccess(json) || data?.mirror !== 1 || data.vault !== vault ||
+            data.kind !== kind || !Array.isArray(data.items)) {
+            throw Error("Mirror unavailable");
+        }
+        const items: Item[] = [];
+        const seen = new Set<string>();
+        for (const rawRow of data.items as unknown[]) {
+            if (!rawRow || typeof rawRow !== "object") continue;
+            const row = rawRow as Partial<Item>;
+            if (typeof row.path !== "string" || !row.path || seen.has(row.path) ||
+                typeof row.contentHash !== "string" || !row.contentHash ||
+                typeof row.revision !== "number" || !Number.isSafeInteger(row.revision) || row.revision < 0 ||
+                typeof row.size !== "number" || !Number.isSafeInteger(row.size) || row.size < 0) {
+                continue;
+            }
+            seen.add(row.path);
+            items.push({
+                path: row.path,
+                contentHash: row.contentHash,
+                revision: row.revision,
+                size: row.size,
+            });
+        }
+        return items;
+    }
 
     /**
      * Checks whether the API response indicates success (`code > 0 && code < 300`).
@@ -268,7 +443,9 @@ export class HttpApiService {
             const { status, json } = await this.request(endpoint, {
                 method: "GET"
             });
-            return status === 200 && this.isSuccess(json);
+            const ok = status === 200 && this.isSuccess(json);
+            if (ok) this.mirrorUnsupportedEndpoints.clear();
+            return ok;
         } catch (e) {
             dumpError("adminUpgrade error:", e);
             return false;
@@ -360,11 +537,20 @@ export class HttpApiService {
                 headers: headers,
                 body: options.body,
                 throw: false
-            }).then(response => ({
-                status: response.status,
-                json: response.json as unknown,
-                finalUrl: (response as unknown as { url?: string }).url || url
-            }));
+            }).then(response => {
+                let json: unknown = null;
+                try {
+                    json = response.json as unknown;
+                } catch {
+                    // Ignore JSON parse errors for non-JSON responses (e.g. HTML 404 from reverse proxies)
+                    // 忽略非 JSON 响应体的解析错误（如反向代理返回的 HTML 404）
+                }
+                return {
+                    status: response.status,
+                    json,
+                    finalUrl: (response as unknown as { url?: string }).url || url
+                };
+            });
 
             if (options.signal) {
                 const timeoutPromise = new Promise<{ status: number, json: unknown, finalUrl: string }>((_, reject) => {

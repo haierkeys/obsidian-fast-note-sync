@@ -1,21 +1,55 @@
-import { handleFileChunkDownload, BINARY_PREFIX_FILE_SYNC } from "./operator_file";
-import { dump } from "../utils/helpers";
+import { CommitSession, negotiateCommits, failure } from "./commit_session";
+import type { ConfigSyncData, FileSyncData, FolderSyncData, NoteSyncData } from "../utils/types";
+import { handleFileChunkDownload, receiveSyncChunkError, BINARY_PREFIX_FILE_SYNC } from "./operator_file";
+import { dump, showSyncNotice } from "../utils/helpers";
 import { enSendDTOToProtobuf, deReceivePacket } from "../../pb/protobuf_mapper";
 import { receiveOperators } from "./operator";
 import { getSyncRuntime } from "./sync_runtime";
 import { cleanupNoteUploadGuards } from "./operator_note";
-import { cleanupConfigUploadSnapshots } from "./operator_config";
+import { cleanupConfigUploadSnapshots, takeSentConfigUpload } from "./operator_config";
 import { SyncLogManager } from "./sync_log_manager";
 import * as WSAction from "./websocket_action";
 import { WebSocketClient } from "./websocket_client";
 import type FastSync from "../../main";
 import { isStructuredMessageData } from "./websocket_types";
-import { handleWebSocketErrorResponse } from "./websocket_error_handler";
+import { handleWebSocketErrorResponse, formatAuthorizationError } from "./websocket_error_handler";
 import { WebSocketMessageFilter } from "./websocket_message_filter";
 import { WebSocketHandshakeCoordinator } from "./websocket_handshake";
 
 export type { StructuredMessageData } from "./websocket_types";
 export { formatAuthorizationError } from "./websocket_error_handler";
+
+interface ReplayHeadState {
+  scope: string;
+  epoch: string;
+  seq: number;
+  floors: Map<string, number>;
+  domains: string;
+}
+
+interface ReplayRoundHead {
+  source: ReplayHeadState;
+  scope: string;
+  epoch: string;
+  seq: number;
+  domains: string;
+}
+
+function parseDomainMask(mask: string): [number, number, number] | null {
+  const parts = mask.split(":");
+  if (parts.length !== 3) return null;
+  const nums = parts.map((p) => Number(p));
+  if (nums.some((n) => !Number.isInteger(n) || n < 0)) return null;
+  return [nums[0], nums[1], nums[2]];
+}
+
+function cursorCoversDomains(stored: string | undefined, current: string): boolean {
+  if (stored === undefined) return true;
+  const s = parseDomainMask(stored);
+  const c = parseDomainMask(current);
+  if (!s || !c) return false;
+  return s[0] >= c[0] && s[1] >= c[1] && s[2] >= c[2];
+}
 
 /**
  * High-level WebSocket manager coordinating client lifecycle, sync context injection,
@@ -24,6 +58,197 @@ export { formatAuthorizationError } from "./websocket_error_handler";
  */
 export class WebSocketManager {
   public client: WebSocketClient;
+  private commits?: CommitSession;
+  public useResourceCommit() { return this.commits?.capabilities.resource === true; }
+  public useNoteCommit() { return this.commits?.capabilities.note === true; }
+  public settingHead(path: string) { return this.commits?.settingHead(path); }
+  public isConfigConflict(path: string): boolean { return this.plugin.configConflicts?.has(path) ?? false; }
+  public async prepareCommits(notes: NoteSyncData, files: FileSyncData, configs: ConfigSyncData, folders: FolderSyncData) {
+    try {
+      if (this.useResourceCommit() && this.plugin.settings.configSyncEnabled) {
+        await this.plugin.configConflicts?.initialize();
+      }
+      await this.commits?.prepare(notes, files, configs, folders);
+    } catch (error) {
+      const frame = failure("", error);
+      if (frame.code === 441) handleWebSocketErrorResponse(frame, this.plugin, "NoteCommitAck");
+      else showSyncNotice(frame.details || frame.message || "Sync failed", 10000);
+      throw error;
+    }
+  }
+  private head?: ReplayHeadState;
+  private roundHead?: ReplayRoundHead;
+  private headPending = false;
+  private headWaiters?: Set<() => void>;
+
+  public requestChunk(session: string, index: number) {
+    if (!session || !this.isAuth || !this.isConnected()) return false;
+    try {
+      this.client.Send("SyncChunk", { vault: this.plugin.settings.vault, session, index, cancel: index < 0 });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public confirmApplied(receipt: string) {
+    if (this.isAuth && receipt) this.client.Send("SyncApplied", { vault: this.plugin.settings.vault, receipt });
+  }
+
+  private cursorKey() {
+    return "fns-cursor:" + JSON.stringify([this.plugin.settings.api, this.plugin.settings.vault]);
+  }
+
+  private enabledDomainsMask(): string {
+    const s = this.plugin?.settings;
+    const syncEnabled = s?.syncEnabled !== false;
+    const fileScope = !syncEnabled
+      ? "0"
+      : !s?.cloudPreviewEnabled
+        ? "2"
+        : s?.cloudPreviewTypeRestricted
+          ? "1"
+          : "0";
+    const configScope = s?.configSyncEnabled ? "1" : "0";
+    return `${syncEnabled ? "1" : "0"}:${fileScope}:${configScope}`;
+  }
+
+  private cursor(): { epoch: string; seq: number; domains?: string } | undefined {
+    const value: unknown = this.plugin.app.loadLocalStorage(this.cursorKey());
+    if (value && typeof value === "object" && "epoch" in value && "seq" in value &&
+        typeof value.epoch === "string" && typeof value.seq === "number" && Number.isSafeInteger(value.seq)) {
+      const domains = "domains" in value && typeof value.domains === "string" ? value.domains : undefined;
+      if (!cursorCoversDomains(domains, this.enabledDomainsMask())) return undefined;
+      return { epoch: value.epoch, seq: value.seq, domains };
+    }
+  }
+
+  private resolveHeadWaiters() {
+    this.headPending = false;
+    if (!this.headWaiters || this.headWaiters.size === 0) return;
+    const waiters = Array.from(this.headWaiters);
+    this.headWaiters.clear();
+    for (const resolve of waiters) resolve();
+  }
+
+  private watch(caps: Record<string, unknown>) {
+    this.head = this.roundHead = undefined;
+    this.resolveHeadWaiters();
+    if (!caps.syncSequence && !caps.syncReceipts && !caps.syncWindow) return;
+    const cursor = caps.syncReplay === true ? this.cursor() : undefined;
+    const connected = typeof this.client?.isConnected === "function" ? this.client.isConnected() : true;
+    this.headPending = connected && caps.syncSequence === true && caps.syncReplay === true;
+    this.client.Send("SyncWatch", {
+      vault: this.plugin.settings.vault,
+      sequence: caps.syncSequence === true,
+      window: caps.syncWindow === true,
+      receipts: caps.syncReceipts === true,
+      ...(cursor ? { replay: true, epoch: cursor.epoch, after: cursor.seq } : {}),
+    });
+  }
+
+  /**
+   * Wait briefly for an in-flight `SyncHead` response after `SyncWatch` so reconnect sync
+   * rounds receive replay floors instead of racing past `SyncHead` with `head === undefined`.
+   * Resolves immediately (0ms, no timer) when `syncReplay` was not negotiated, `SyncHead`
+   * already arrived, or the WebSocket is closed.
+   * 在 `SyncWatch` 后有界等待在途的 `SyncHead` 响应，避免重连同步抢跑跳过 replay；
+   * 若未协商 `syncReplay`、`SyncHead` 已到达或连接已关闭则立即 0ms 返回且不挂定时器。
+   * @param timeoutMs Maximum wait time in milliseconds / 最大等待时间（毫秒）
+   */
+  public waitForReplayHead(timeoutMs = 1500): Promise<void> {
+    if (!this.headPending || this.head?.scope === this.cursorKey()) {
+      return Promise.resolve();
+    }
+    if (typeof this.client?.isConnected === "function" && !this.client.isConnected()) {
+      this.resolveHeadWaiters();
+      return Promise.resolve();
+    }
+    if (timeoutMs <= 0) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      this.headWaiters ??= new Set();
+      const timerHost = typeof window !== "undefined" && typeof window.setTimeout === "function"
+        ? window
+        : { setTimeout, clearTimeout };
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | number | undefined;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        if (timer !== undefined) {
+          timerHost.clearTimeout(timer as number);
+          timer = undefined;
+        }
+        this.headWaiters?.delete(done);
+        resolve();
+      };
+      this.headWaiters.add(done);
+      timer = timerHost.setTimeout(() => {
+        this.headPending = false;
+        done();
+      }, timeoutMs);
+    });
+  }
+
+  private observeHead(data: Record<string, unknown>) {
+    try {
+      const { epoch, seq, changes } = data;
+      if (typeof epoch !== "string" || !epoch || typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) return;
+      const domains = this.enabledDomainsMask();
+      const cursor = this.cursor();
+      const floors = new Map<string, number>();
+      let next = cursor?.seq ?? 0;
+      let inventory = data.inventory === true || cursor?.epoch !== epoch || seq < next;
+      if (!inventory && seq !== next && Array.isArray(changes) && changes.length <= 256) {
+        for (const item of changes as Record<string, unknown>[]) {
+          if (!item || item.seq !== ++next || typeof item.kind !== "string" ||
+              !["note", "file", "folder", "setting"].includes(item.kind) ||
+              typeof item.stamp !== "number" || !Number.isSafeInteger(item.stamp) || item.stamp < 1) {
+            inventory = true;
+            break;
+          }
+          floors.set(item.kind, Math.min(floors.get(item.kind) ?? Infinity, item.stamp - 1));
+        }
+      }
+      if (inventory || next !== seq) for (const kind of ["note", "file", "folder", "setting"]) floors.set(kind, 0);
+      this.head = { scope: this.cursorKey(), epoch, seq, floors, domains };
+    } finally {
+      this.resolveHeadWaiters();
+    }
+  }
+
+  // Only rewind an existing watermark. Never advance it on a server hint.
+  // 服务端提示只允许回退时间水位，不能替代已落盘的确认。
+  public prepareReplay(eligibleForAdvance = true) {
+    const scope = this.cursorKey();
+    const head = this.head?.scope === scope ? this.head : undefined;
+    if (!head) {
+      this.roundHead = undefined;
+      return undefined;
+    }
+    const domains = this.enabledDomainsMask();
+    const floors = cursorCoversDomains(head.domains, domains)
+      ? head.floors
+      : new Map<string, number>([["note", 0], ["file", 0], ["folder", 0], ["setting", 0]]);
+    this.roundHead = eligibleForAdvance
+      ? { source: head, scope, epoch: head.epoch, seq: head.seq, domains }
+      : undefined;
+    return floors;
+  }
+
+  public finishReplay(success: boolean) {
+    const head = this.roundHead;
+    this.roundHead = undefined;
+    if (!head || !success || head.scope !== this.cursorKey()) return;
+    try {
+      this.plugin.app.saveLocalStorage(head.scope, { epoch: head.epoch, seq: head.seq, domains: head.domains });
+    } catch {
+      return;
+    }
+    if (head.source === this.head) this.head = undefined;
+  }
   private plugin: FastSync;
   // Lazily initialized to stay compatible with prototype-based test doubles.
   // 懒初始化以兼容无构造调用（如 Object.create(WebSocketManager.prototype)）。
@@ -90,7 +315,7 @@ export class WebSocketManager {
    * @param args Event payload arguments / 事件参数列表
    */
   public emit(event: string, ...args: unknown[]): void {
-    const cbs = this._listeners.get(event);
+    const cbs = this._listeners?.get(event);
     if (cbs) {
       cbs.forEach(cb => cb(...args));
     }
@@ -117,6 +342,15 @@ export class WebSocketManager {
         dump("Service authorization");
       },
       onClose: (_client, code, reason) => {
+        this.commits?.close();
+        this.commits = undefined;
+        this.head = this.roundHead = undefined;
+        this.resolveHeadWaiters();
+        if (this.plugin.fileDownloadSessions) {
+          for (const session of this.plugin.fileDownloadSessions.values()) {
+            session.credits?.stop();
+          }
+        }
         SyncLogManager.getInstance().addLog("error", "ConnectionClosed",
           `WebSocket closed: ${code} ${reason}`, "error");
         if (this.plugin.isSyncing) {
@@ -264,6 +498,8 @@ export class WebSocketManager {
    * @param setUnregistered Whether to disable auto-reconnect / 是否禁用自动重连
    */
   public unRegister(setUnregistered = false) {
+    this.commits?.close();
+    this.commits = undefined;
     this.client.unRegister(setUnregistered);
   }
   /**
@@ -292,7 +528,37 @@ export class WebSocketManager {
    * @returns Promise from underlying client SendMessage / 底层客户端 SendMessage 返回的 Promise
    */
   public SendMessage(action: WSAction.WSSendAction, data: unknown, before?: () => boolean, after?: () => void, context?: string) {
-    const injectedData = this.injectContext(data, context);
+    let injectedData = this.injectContext(data, context);
+    if (this.commits && injectedData && typeof injectedData === "object") {
+      if (this.commits.accepts(action)) {
+        if (before?.()) return Promise.resolve(true);
+        const intent = injectedData as { vault: string; path: string; context?: string };
+        return this.commits.send(action, intent, after, (ack, frame) => {
+          if (frame.status === false || frame.code >= 300 || frame.code <= 0) {
+            if (action === "SettingModify") {
+              if (!("clientOpId" in intent)) takeSentConfigUpload(this.plugin, intent.path);
+              else if (typeof intent.clientOpId === "string") this.plugin.configConflicts?.rejectReceipt(intent.path, intent.clientOpId);
+            }
+            if (action === "FileRename") {
+              const index = this.plugin.pendingFileRenames.findIndex(entry => entry.newPath === intent.path);
+              if (index >= 0) this.plugin.pendingFileRenames.splice(index, 1);
+            }
+            if (action === "FileUploadCheck") {
+              const tracker = getSyncRuntime(this.plugin).uploadTracker;
+              tracker.clearTracking(intent.path);
+              tracker.clearSentUploadsForPath(intent.path);
+            }
+            handleWebSocketErrorResponse(frame, this.plugin, ack);
+          } else {
+            this.handleStructuredMessage(ack, frame);
+          }
+        }, before);
+      }
+      if (!("direction" in injectedData) && ((action === "NoteSync" && this.useNoteCommit()) ||
+        ((action === "FileSync" || action === "FolderSync") && this.useResourceCommit()))) {
+        injectedData = { ...injectedData, direction: "pull" };
+      }
+    }
     return this.client.SendMessage(action, injectedData, before, () => {
       // Record the send event in sync logs.
       // 在同步日志中记录发送事件。
@@ -364,6 +630,12 @@ export class WebSocketManager {
       return;
     }
 
+    if (data.code === 316) {
+      this.unRegister(true);
+      showSyncNotice(formatAuthorizationError(data), 10000);
+      return;
+    }
+    if (this.commits?.receive(msgAction, data)) return;
     // Log received message.
     // 记录接收到的消息。
     if (msgAction) {
@@ -371,8 +643,23 @@ export class WebSocketManager {
     }
 
     if (msgAction === WSAction.ClientReceiveAuth) {
+      this.commits?.close();
+      this.commits = undefined;
+      if (data.code > 0 && data.code < 300 && data.data?.commitProtocol) {
+        const capabilities = negotiateCommits(data.data);
+        if (capabilities.blocked) {
+          this.unRegister(true);
+          showSyncNotice("Incompatible sync protocol. Update the plugin or server.", 10000);
+          return;
+        }
+        if (capabilities.note || capabilities.resource) {
+          this.commits = new CommitSession(this.plugin, capabilities,
+            (action, body, cancelled, sent) => this.client.SendMessage(action, body, cancelled, sent));
+        }
+      }
       this.getHandshakeCoordinator().handleAuthResponse(data, this.plugin, this.client, () => {
         this.sendClientInfo();
+        if (data.data) this.watch(data.data);
         void this.StartHandle();
       });
       return;
@@ -388,6 +675,31 @@ export class WebSocketManager {
       return;
     }
 
+    if (msgAction === "SyncHead") {
+      if (this.isAuth && data.vault === this.plugin.settings.vault && data.data) {
+        this.observeHead(data.data);
+      }
+      return;
+    }
+    if (msgAction === "SyncChunkError") {
+      if (this.isAuth && data.vault === this.plugin.settings.vault && data.data) {
+        void receiveSyncChunkError(data.data, this.plugin);
+      }
+      return;
+    }
+    if (msgAction === "SyncApplied") {
+      if (this.isAuth && data.vault === this.plugin.settings.vault && data.data) {
+        dump("Peer applied sync update", data.data);
+        this.emit("SyncApplied", data.data);
+      }
+      return;
+    }
+    if (msgAction === "SyncUploadPrefix") {
+      if (this.isAuth && data.vault === this.plugin.settings.vault && data.data) {
+        this.emit("SyncUploadPrefix", data.data);
+      }
+      return;
+    }
     const filter = this.getMessageFilter();
     if (!filter.shouldAcceptMessage(msgAction, data, this.plugin)) {
       return;

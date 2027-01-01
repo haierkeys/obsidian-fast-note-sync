@@ -28,6 +28,7 @@ export class ConfirmModal extends Modal {
      * @param confirmLabel Optional confirm button label / 可选的确认按钮文案
      * @param cancelLabel Optional cancel button label / 可选的取消按钮文案
      * @param isWarning Whether to style confirm button as destructive / 是否将确认按钮样式设为危险警告
+     * @param focusCancel Start on Cancel and require explicit confirmation / 默认聚焦取消，需明确点击确认
      * @param onCancel Optional callback invoked on cancel or dismiss / 取消或关闭时调用的可选回调
      */
     constructor(
@@ -38,7 +39,8 @@ export class ConfirmModal extends Modal {
         confirmLabel?: string,
         cancelLabel?: string,
         isWarning: boolean = true,
-        onCancel?: () => void
+        onCancel?: () => void,
+        private readonly focusCancel = false,
     ) {
         super(app);
         this.titleText = title;
@@ -83,13 +85,19 @@ export class ConfirmModal extends Modal {
                     this.onConfirm();
                 });
             })
-            .addButton((btn) =>
+            .addButton((btn) => {
                 btn.setButtonText(this.cancelLabel).onClick(() => {
                     this.decided = true;
                     this.close();
                     this.onCancel?.();
-                })
-            );
+                });
+                if (this.focusCancel) {
+                    btn.buttonEl.autofocus = true;
+                    btn.buttonEl.focus();
+                }
+            });
+
+        if (this.focusCancel) return;
 
         // Bind Enter key to confirm
         // 绑定键盘回车键确认

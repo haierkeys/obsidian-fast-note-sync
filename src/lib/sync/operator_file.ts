@@ -1056,11 +1056,11 @@ export const receiveFileSyncDelete = async function (data: ReceivePathMessage, p
         },
       });
       if (decision === "keep-only") {
-        SyncLogManager.getInstance().addLog("receive", "FileDeleteConflict", `本地文件尚未同步且已重新上传，等待服务端确认，保留本地: ${normalizedPath}`, "cancelled", data.path);
+        SyncLogManager.getInstance().addLog("receive", "FileDeleteConflict", `本地文件尚未同步且已重新上传，等待服务端确认，保留本地: ${normalizedPath}`, 'warning', data.path);
         return;
       }
       if (decision === "keep-and-reupload") {
-        SyncLogManager.getInstance().addLog("receive", "FileDeleteConflict", `本地存在未同步的改动，保留本地并重新上传: ${normalizedPath}`, "cancelled", data.path);
+        SyncLogManager.getInstance().addLog("receive", "FileDeleteConflict", `本地存在未同步的改动，保留本地并重新上传: ${normalizedPath}`, 'warning', data.path);
         keptLocal = file;
         return;
       }
@@ -1201,6 +1201,7 @@ export const receiveFileSyncChunkDownload = async function (data: FileSyncChunkD
     pageIndex: tempSession.pageIndex,
     initialSlotKey: tempSession.initialSlotKey,
     lastActivityAt: Date.now(),
+    windowed: Boolean(data.window),
     ...runtime.downloadStorage.createDownloadStorage(plugin, data.sessionId, data.size),
   };
   plugin.fileDownloadSessions.set(data.sessionId, session);
@@ -1236,6 +1237,26 @@ export const receiveFileSyncChunkDownload = async function (data: FileSyncChunkD
     progress: isTotalChunksZero ? 100 : 0,
   });
 
+  if (data.window && data.totalChunks > 0) {
+    const fail = (error: unknown) => {
+      if (plugin.fileDownloadSessions.get(data.sessionId) !== session) return;
+      void runtime.downloadStorage.failSession(plugin, session, formatDownloadError(error), s => runtime.downloadGuard.release(s));
+    };
+    if (!Number.isSafeInteger(data.chunkSize) || data.chunkSize < 65536 ||
+        !Number.isSafeInteger(data.size) || data.size <= 0 ||
+        Math.ceil(data.size / data.chunkSize) !== data.totalChunks) {
+      fail(new Error("Invalid download geometry"));
+      return;
+    }
+    const { DownloadWindow } = await import("./download_window");
+    if (plugin.fileDownloadSessions.get(data.sessionId) !== session || session.isCompleting) return;
+    session.credits = new DownloadWindow(data.size, data.chunkSize, Platform.isMobile,
+      () => Promise.resolve(undefined),
+      index => plugin.fileDownloadSessions.get(data.sessionId) === session && plugin.websocket.requestChunk(data.sessionId, index),
+      fail, () => activeDocument.hidden || plugin.pendingNoteModifies.size > 0,
+      () => plugin.fileDownloadSessions.size);
+    void session.credits.pump();
+  }
   if (data.totalChunks === 0) {
     const finalSession = plugin.fileDownloadSessions.get(data.sessionId);
     if (finalSession) {
@@ -1331,7 +1352,7 @@ export const handleFileChunkDownload = async function (buf: ArrayBuffer | Blob, 
   const chunkIndexBytes = new Uint8Array(binaryData, 36, 4);
   const view = new DataView(chunkIndexBytes.buffer, chunkIndexBytes.byteOffset, 4);
   const chunkIndex = view.getUint32(0, false);
-  const chunkData = binaryData.slice(40);
+  let chunkData = binaryData.slice(40);
 
   const session = plugin.fileDownloadSessions.get(sessionId);
   if (!session) {
@@ -1357,6 +1378,8 @@ export const handleFileChunkDownload = async function (buf: ArrayBuffer | Blob, 
       return;
     }
 
+    const startedAt = performance.now();
+    if (session.credits) chunkData = session.credits.resolve(chunkIndex, chunkData);
     let isNewChunk = false;
     if (session.tempDir) {
       try {
@@ -1391,6 +1414,7 @@ export const handleFileChunkDownload = async function (buf: ArrayBuffer | Blob, 
     }
 
     if (isNewChunk) plugin.downloadedChunksCount++;
+    session.credits?.committed(chunkIndex, performance.now() - startedAt);
 
     const completedCount = runtime.downloadStorage.getCompletedDownloadChunks(session);
     SyncLogManager.getInstance().addOrUpdateLog({
@@ -1408,6 +1432,35 @@ export const handleFileChunkDownload = async function (buf: ArrayBuffer | Blob, 
   } catch (e) {
     await runtime.downloadStorage.failSession(plugin, session, `Failed to receive chunk ${chunkIndex}: ${formatDownloadError(e)}`, releaseOwner);
   }
+};
+
+/**
+ * Handle server-initiated windowed download failure (`SyncChunkError`).
+ * Matches the exact `sessionId` so a stale error for an older session never terminates a newer
+ * download session for the same path.
+ * 处理服务端下发的窗口下载失败通知（`SyncChunkError`），按精确 sessionId 匹配，
+ * 避免旧会话的迟到错误误杀同路径的新下载会话。
+ * @param data SyncChunkError payload containing the failed session ID / 包含失败会话 ID 的错误载荷
+ * @param plugin Plugin instance / 插件实例
+ */
+export const receiveSyncChunkError = async function (
+  data: { session?: unknown; message?: unknown },
+  plugin: FastSync,
+): Promise<void> {
+  const sessionId = typeof data?.session === "string" ? data.session : "";
+  if (!sessionId) return;
+  const session = plugin.fileDownloadSessions.get(sessionId);
+  if (!session || session.sessionId !== sessionId || session.isCompleting) return;
+  const runtime = getSyncRuntime(plugin);
+  const releaseOwner = (s: FileDownloadSession) => runtime.downloadGuard.release(s);
+  // Server already failed and closed this download window; stop local credits immediately
+  // without echoing a redundant `-1` cancel back.
+  // 服务端已关闭该下载窗口：立即停止本地信用窗口，无需回发多余的 `-1` 取消帧。
+  session.windowCancelSent = true;
+  const message = typeof data.message === "string" && data.message
+    ? data.message
+    : "Server chunk download failed";
+  await runtime.downloadStorage.failSession(plugin, session, message, releaseOwner);
 };
 
 /**
@@ -1592,6 +1645,7 @@ export const receiveFileSyncRename = async function (
 const handleFileChunkDownloadComplete = async function (session: FileDownloadSession, plugin: FastSync) {
   if (session.isCompleting) return;
   session.isCompleting = true;
+  session.credits?.stop();
   const runtime = getSyncRuntime(plugin);
   const releaseOwner = (s: FileDownloadSession) => runtime.downloadGuard.release(s);
   const slotKey = session.initialSlotKey || `download_${session.path}`;
@@ -1763,13 +1817,16 @@ export const recoverInterruptedDownloads = async function (plugin: FastSync): Pr
 // ─── 文件同步回执处理 ──────────────────────────────────────────────────────────────────────
 
 /**
- * Handle FileRenameAck by committing the oldest pending rename entry to the hash manager.
- * 收到 FileRenameAck，将队首待确认重命名条目提交到 hashManager 并更新 lastFileSyncTime。
+ * Use the acknowledged destination path. Only legacy receipts without a path use FIFO.
+ * 收到 FileRenameAck 时只确认对应路径，旧版无路径回执沿用队首匹配。
  * @param data FileRenameAck payload / FileRenameAck 消息载荷
  * @param plugin Plugin instance / 插件实例
  */
-export const receiveFileRenameAck = function (data: { lastTime?: number }, plugin: FastSync) {
-  const pending = plugin.pendingFileRenames.shift();
+export const receiveFileRenameAck = function (data: { lastTime?: number; path?: string }, plugin: FastSync) {
+  const queue = plugin.pendingFileRenames;
+  const index = data.path ? queue.findIndex(item => item.newPath === data.path) : 0;
+  if (index < 0) return;
+  const pending = queue.splice(index, 1)[0];
   if (pending) {
     plugin.fileHashManager.removeFileHash(pending.oldPath);
     if (!getSyncRuntime(plugin).downloadCommits.hasPending(plugin, pending.newPath)) {
@@ -1777,7 +1834,8 @@ export const receiveFileRenameAck = function (data: { lastTime?: number }, plugi
     }
   }
   advanceFileSyncTime(plugin, data.lastTime);
-  plugin.concurrencyLimiter.releaseFifoSlot();
+  if (data.path) plugin.concurrencyLimiter.releaseSlot(data.path);
+  else plugin.concurrencyLimiter.releaseFifoSlot();
 };
 
 /**

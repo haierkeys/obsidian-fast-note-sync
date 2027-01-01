@@ -87,6 +87,12 @@ const fileHashMod = loadTs("lib/storage/file_hash_manager.ts", (id) => {
     case "../../i18n/lang": return { $: String };
     case "obsidian":
       return { Platform: { isAndroidApp: false, isMobile: false } };
+    case "./hash_partitions":
+      return {
+        HashPartitions: class { async restore() { return false; } },
+        mirrorBucket: noop,
+        isVaultPath: () => true,
+      };
     case "../utils/helpers":
       return {
         ...realHelpers,

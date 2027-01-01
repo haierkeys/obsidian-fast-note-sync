@@ -1,3 +1,4 @@
+import { ConfigConflictManager } from "./lib/sync/config_conflict_manager";
 import { Plugin, Platform, addIcon, normalizePath } from "obsidian";
 
 import { dump, dumpError, checkAndNotifyCaseConflict, setLogEnabled, isPathMatch, parseRules, stringifyRules, getPluginDir, showSyncNotice, loadApiToken, saveApiToken, loadApiUrl, saveApiUrl, loadVault, saveVault, loadAutoRedirect, saveAutoRedirect, loadWsPreProbe, saveWsPreProbe, obfuscateToken } from "./lib/utils/helpers";
@@ -55,6 +56,13 @@ interface LegacySettings extends Partial<PluginSettings> {
  * FastSync Obsidian 插件主类，负责协调各类同步管理器、状态、命令与生命周期钩子。
  */
 export default class FastSync extends Plugin {
+  readonly configConflicts = new ConfigConflictManager(this);
+  get manualLogRound() { return this.isSyncing }
+  async setDeveloperLogOutput(value: boolean) {
+    this.settings.developerLogOutput = value
+    SyncLogManager.getInstance().refreshViews()
+    await this.saveSettings()
+  }
   // ─── Obsidian Plugin lifecycle + Manager instances ───────────────────────────
   // ─── Obsidian 插件生命周期与管理器实例 ───────────────────────────────────────
   // Settings tab.
@@ -973,6 +981,9 @@ export default class FastSync extends Plugin {
     this.localStorageManager = new LocalStorageManager(this)
     this.api = new HttpApiService(this)
     this.websocket = new WebSocketManager(this)
+    this.websocket.on("SettingCommitConflict", data => {
+      void this.configConflicts.rejected(data).catch(error => dumpError("Configuration conflict", error));
+    })
 
     await this.loadSettings()
 
@@ -1186,6 +1197,7 @@ export default class FastSync extends Plugin {
         initPromises.push(this.configHashManager.initialize())
       }
       await Promise.all(initPromises)
+      if (this.settings.configSyncEnabled) await this.configConflicts.initialize()
 
       // Crash recovery: restore persisted pending Maps, filtering out paths that no longer exist locally.
       // 崩溃恢复：从 localStorage 恢复持久化的 pending Map，过滤本地已不存在的路径。
@@ -1300,6 +1312,8 @@ export default class FastSync extends Plugin {
    * 插件卸载时清理计时器、进行中的同步、监听器以及防抖累积的哈希/快照写入。
    */
   onunload() {
+    this.configConflicts.dispose();
+    SyncLogManager.getInstance().dispose()
     // Clear redaction context so the plugin reference is not retained after unload.
     // 清除脱敏上下文，避免卸载后继续持有插件引用。
     setDiagnosticRedactionContext(null)
@@ -1777,8 +1791,8 @@ export default class FastSync extends Plugin {
       // Consumed once by a freshly-mounted log view on open; an already-mounted view switches
       // immediately via the workspace event triggered below.
       // 供尚未挂载的新日志视图在 onOpen 时消费一次；已挂载的视图则靠下方的 workspace 事件即时切换。
-      SyncLogManager.getInstance().requestOnlyFailedFilter();
-      workspace.trigger('fns:log-view-set-only-failed');
+      SyncLogManager.getInstance().requestLogFilterRequest({onlyFailed:true});
+      workspace.trigger('fns:log-view-set-filters', {onlyFailed:true});
     }
 
     if (leaves.length > 0) {

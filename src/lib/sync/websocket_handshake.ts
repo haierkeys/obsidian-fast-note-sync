@@ -36,11 +36,9 @@ export class WebSocketHandshakeCoordinator {
     // Always include protocol=protobuf regardless of settings
     // 无论设置如何，始终包含 protocol=protobuf 参数
     const useProtoParam = "&protocol=protobuf";
-    // pv=2: advertise v2 handshake negotiation support; pb=1/0: reflect local protobufEnabled setting.
-    // pv=2：声明客户端支持 v2 握手协商（auth 响应携带协商块、窗口流水线、pb 提前升级）。
-    // pb=1/0：客户端本地 protobufEnabled 设置，供服务端判定是否提前升级 pb（设计稿 §2.2）。
+    // Older servers negotiate v2 semantics. Conditional writes require explicit authorization capabilities.
     const isProtobufEnabled = plugin.settings.protobufEnabled !== false;
-    const negotiationParams = "&pv=2&pb=" + (isProtobufEnabled ? "1" : "0");
+    const negotiationParams = "&pv=3&pb=" + (isProtobufEnabled ? "1" : "0");
     return addRandomParam(
       plugin.runWsApi +
       "/api/user/sync?lang=" +
@@ -128,6 +126,7 @@ export class WebSocketHandshakeCoordinator {
     dump("Service authorization success");
     client.notifyStatusChange(true);
     onAfterAuth();
+    if (plugin.configConflicts?.draftCount) showSyncNotice($("ui.conflict.reconnected"), 6500);
   }
 
   /**

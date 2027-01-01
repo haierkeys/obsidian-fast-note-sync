@@ -1,4 +1,131 @@
-/* Note history modal & view styles / 笔记历史弹窗与视图样式 */
+.history-compare-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 4px;
+  margin-inline-end: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+
+  &:hover {
+    color: var(--text-normal);
+    background: var(--background-modifier-hover);
+  }
+}
+
+// 移动端原生风格返回按钮默认隐藏，由移动端样式切换到标题栏左上方
+// Native-style mobile back button is hidden by default; mobile styles move it to the header's start side
+.history-compare-native-back {
+  display: none;
+}
+
+body.is-mobile {
+  .history-compare-native-back {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  // 历史版本弹窗移动端标题：只保留图标与文件名
+  // Mobile history modal title: icon + file name only
+  .note-history-modal .modal-title.has-file-title {
+    max-width: 100%;
+    padding-inline-end: 48px;
+
+    .title-prefix {
+      margin-right: 0;
+
+      > span { display: none; }
+    }
+
+    .title-path:not(.title-file-mobile) { display: none; }
+
+    .title-path.title-file-mobile {
+      display: inline-block;
+      flex: 1;
+      min-width: 0;
+      font-weight: 600;
+    }
+  }
+
+  .conflict-resolve-modal.modal.is-history-compare {
+    .history-compare-back { display: none; }
+
+    // 头部与左右两枚原生悬浮按钮垂直居中对齐
+    // Vertically center the header against the native floating buttons on both sides
+    .modal-header {
+      align-items: center;
+      justify-content: center;
+      padding: 12px 20px;
+      min-height: 68px;
+    }
+
+    // 标题居中两行：主标题 + 文件名副标题，避开左右两枚原生悬浮按钮
+    // Centered two-line title (main + file name subtitle), clear of the native header buttons on both sides
+    .modal-title {
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      min-height: 44px;
+      padding: 0 56px;
+      text-align: center;
+
+      .title-prefix { display: none; }
+      .conflict-title-main { flex: none; font-size: 16px; line-height: 1.3; }
+
+      .title-path {
+        flex: none;
+        width: 100%;
+        max-width: 100%;
+        font-size: 12px;
+        line-height: 1.35;
+        text-align: center;
+      }
+      .title-path:not(.title-file-mobile) { display: none; }
+      .title-path.title-file-mobile { display: inline-block; }
+    }
+  }
+
+  // 普通冲突解决弹窗的移动端标题：同样居中两行，只显示文件名
+  // Mobile title for conflict resolution (non-history): same centered two-line layout with file name only
+  .conflict-resolve-modal.modal:not(.is-history-compare) {
+    .modal-header {
+      align-items: center;
+      justify-content: center;
+      padding: 12px 20px;
+      min-height: 68px;
+    }
+
+    .modal-title {
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      min-height: 44px;
+      max-width: 100%;
+      padding: 0 56px;
+      text-align: center;
+
+      .title-prefix { display: none; }
+      .conflict-title-main { flex: none; font-size: 16px; line-height: 1.3; }
+
+      .title-path {
+        flex: none;
+        width: 100%;
+        max-width: 100%;
+        font-size: 12px;
+        line-height: 1.35;
+        text-align: center;
+      }
+      .title-path:not(.title-file-mobile) { display: none; }
+      .title-path.title-file-mobile { display: inline-block; }
+      .fns-conflict-kind-tag { margin-top: 2px; }
+    }
+  }
+}
 
 .note-history-modal {
   .modal {
@@ -46,14 +173,94 @@
     }
   }
 
-  &.has-selection {
-    .history-list-section {
-      max-height: 30vh;
-      flex-shrink: 0;
-    }
-
+  &.is-detail {
     .history-detail-section {
       min-height: 200px;
+    }
+
+    .detail-back-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 4px;
+      background: transparent;
+      box-shadow: none;
+      color: var(--text-muted);
+
+      &:hover {
+        color: var(--text-normal);
+        background: var(--background-modifier-hover);
+      }
+    }
+
+    .detail-controls {
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .detail-action-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+  }
+
+  .history-table th.history-sortable {
+    padding: 0;
+  }
+
+  .history-sort-btn,
+  .history-sort-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: transparent;
+    box-shadow: none;
+    border: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    padding: 8px 12px;
+    height: auto;
+
+    &:hover {
+      color: var(--text-normal);
+    }
+  }
+
+  .is-sorted > .history-sort-btn,
+  .history-sort-chip.is-sorted {
+    color: var(--text-accent);
+  }
+
+  .history-preview-markdown,
+  .history-preview-code {
+    flex: 1;
+    overflow: auto;
+    margin: 0;
+    padding: 12px 16px;
+    user-select: text;
+  }
+
+  .history-preview-code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-family: var(--font-monospace);
+    font-size: var(--font-ui-small);
+  }
+
+  .history-sort-bar {
+    display: none;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--background-modifier-border);
+
+    .history-sort-chip {
+      padding: 2px 8px;
+      border: 1px solid var(--background-modifier-border);
+      border-radius: var(--radius-s);
+      font-size: var(--font-ui-smaller);
     }
   }
 
@@ -215,8 +422,35 @@
       }
 
       .pagination-info {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
         font-size: 11px;
         color: var(--text-faint);
+      }
+
+      .pagination-input {
+        width: 3.2em;
+        height: 24px;
+        min-height: 24px;
+        padding: 0 4px;
+        text-align: center;
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+        color: var(--text-normal);
+        background: var(--background-primary);
+        border: 1px solid var(--background-modifier-border);
+        border-radius: var(--radius-s);
+        box-shadow: none;
+        appearance: textfield;
+
+        &::-webkit-outer-spin-button,
+        &::-webkit-inner-spin-button {
+          appearance: none;
+          margin: 0;
+        }
+
+        &:disabled { opacity: 0.5; }
       }
     }
   }
@@ -240,6 +474,11 @@
         align-items: center;
         gap: 8px;
         font-size: var(--font-ui-medium);
+
+        .title-icon-wrap {
+          display: inline-flex;
+          align-items: center;
+        }
 
         .title-icon {
           font-size: 1.2em;
@@ -439,4 +678,340 @@
       }
     }
   }
+}
+
+.note-history-modal {
+  .modal { container-type: inline-size; }
+
+  .modal-title {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    text-align: left;
+    padding-inline-end: 36px;
+    gap: 6px;
+  }
+  .title-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .title-file-mobile { display: none; }
+  .title-prefix { flex: none; }
+  input.fns-history-input { width: 100%; height: 40px; margin-bottom: 10px; }
+
+  .fns-history-options {
+    max-height: 55vh;
+    overflow-y: auto;
+
+    button {
+      display: flex;
+      justify-content: flex-start;
+      width: 100%;
+      text-align: start;
+      gap: 10px;
+      height: auto;
+      min-height: 40px;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      background: transparent;
+      box-shadow: none;
+      border-radius: 7px;
+      svg { flex: none; color: var(--text-muted); }
+      &.is-selected, &:hover { background: var(--background-modifier-hover); }
+    }
+    [role="status"] { color: var(--text-muted); padding: 8px; }
+  }
+
+  .fns-compare-tools {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: none;
+    gap: 8px 12px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    border-radius: var(--radius-m);
+    background: color-mix(in srgb, var(--interactive-accent) 8%, transparent);
+    border: 1px solid color-mix(in srgb, var(--interactive-accent) 24%, transparent);
+    font-size: var(--font-ui-small);
+
+    .fns-compare-tools-info {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .fns-compare-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      border-radius: var(--radius-s);
+      background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
+      color: var(--text-accent);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.5;
+      flex: none;
+    }
+
+    .fns-compare-hint {
+      color: var(--text-normal);
+      font-size: 12.5px;
+    }
+
+    .fns-compare-tools-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-left: auto;
+
+      button {
+        width: auto;
+        height: 28px;
+        min-height: 28px;
+        padding: 0 10px;
+        font-size: 12px;
+        border-radius: var(--radius-s);
+        box-shadow: none;
+      }
+
+      button.fns-compare-current-btn {
+        background: var(--background-primary);
+        border: 1px solid var(--background-modifier-border);
+        color: var(--text-normal);
+
+        &:hover:not(:disabled) {
+          background: var(--background-modifier-hover);
+        }
+      }
+
+      button.fns-compare-cancel-btn {
+        background: transparent;
+        border: 1px solid transparent;
+        color: var(--text-muted);
+
+        &:hover:not(:disabled) {
+          background: var(--background-modifier-hover);
+          color: var(--text-normal);
+        }
+      }
+    }
+  }
+  .note-history-view { gap: 10px; max-height: none; overflow: visible; }
+  .note-history-view.is-detail { max-height: calc(85vh - 100px); overflow: hidden; }
+  .history-list-section { max-height: 52vh; }
+  .history-actions button { white-space: nowrap; }
+
+  @container (max-width: 760px) {
+    .note-history-view .history-sort-bar {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+      padding: 8px;
+
+      .history-sort-chip {
+        justify-content: center;
+        height: auto;
+        min-height: 32px;
+        padding: 4px 8px;
+        font-size: 12px;
+        border-radius: 10px;
+      }
+    }
+
+    .note-history-view .history-list-section { border-radius: 16px; }
+    .note-history-view .history-detail-container { border-radius: 14px; }
+
+    .fns-compare-tools {
+      flex-direction: column;
+      align-items: stretch;
+
+      .fns-compare-tools-actions {
+        margin-left: 0;
+        width: 100%;
+
+        button.fns-compare-current-btn {
+          flex: 1;
+        }
+      }
+    }
+
+    // 移动端历史表格改为卡片式网格，选择器须压过桌面端的 td / 按钮规则
+    // Mobile history table becomes a card grid; selectors must outrank the desktop table rules
+    .note-history-view .history-list-section .history-table {
+      display: block;
+
+      thead { display: none; }
+      tbody { display: block; }
+
+      tr {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 4px 8px;
+        padding: 12px;
+        border-bottom: 1px solid var(--background-modifier-border);
+      }
+
+      td {
+        display: block;
+        min-width: 0;
+        padding: 0;
+        border: none;
+        font-size: var(--font-ui-small);
+        overflow-wrap: anywhere;
+      }
+
+      td:nth-child(1) { grid-column: 1; grid-row: 1; font-size: 15px; font-weight: 600; }
+      td:nth-child(2) { grid-column: 2; grid-row: 1; justify-self: end; max-width: 68%; }
+
+      td:nth-child(3) {
+        grid-column: 1; grid-row: 2; color: var(--text-muted); font-size: 12px;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+
+      td:nth-child(4) {
+        grid-column: 2; grid-row: 2; justify-self: end; color: var(--text-muted);
+        font-size: 12px; white-space: nowrap;
+      }
+      td:nth-child(5) { grid-column: 1 / -1; grid-row: 3; margin-top: 6px; }
+      td.state { grid-column: 1 / -1; padding: 24px 0; text-align: center; }
+
+      .history-actions {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px;
+
+        button {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 4px;
+          flex: none;
+          width: auto;
+          height: auto;
+          min-height: 32px;
+          padding: 6px 4px;
+          font-size: 12px;
+          white-space: nowrap;
+          border: none;
+          border-radius: var(--radius-s);
+          background: var(--background-secondary);
+          box-shadow: none;
+          color: var(--text-muted);
+        }
+
+        button.restore-btn { color: var(--text-accent); }
+      }
+    }
+
+    .note-history-view .history-list-section .history-pagination {
+      gap: 8px;
+      padding: 8px;
+
+      .pagination-btn {
+        width: 32px;
+        height: 32px;
+        min-width: 32px;
+        min-height: 32px;
+        padding: 0;
+        border-radius: 10px;
+      }
+
+      .pagination-info { font-size: 12px; }
+
+      .pagination-input {
+        width: 3.4em;
+        height: 28px;
+        min-height: 28px;
+        font-size: 12px;
+        border-radius: 8px;
+      }
+    }
+
+    .note-history-view .history-detail-section .detail-controls {
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: flex-start;
+      gap: 8px;
+
+      // 窄屏控件图标统一收小，避免挤占文字空间
+      // Shrink control icons on narrow screens so text keeps room
+      .lucide-icon svg { width: 14px; height: 14px; }
+      .detail-back-btn svg { width: 16px; height: 16px; }
+
+      .detail-title {
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 6px;
+        min-width: 0;
+        font-size: 13px;
+        line-height: 1.4;
+
+        .title-icon-wrap { display: none; }
+        .detail-title-text { min-width: 0; overflow-wrap: anywhere; }
+        .type-badge { flex: none; padding: 1px 6px; white-space: nowrap; }
+
+        .conflict-mode-switch {
+          flex: 0 0 100%;
+          width: 100%;
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 2px;
+          margin-inline-start: 0;
+          padding: 2px;
+          border-radius: 14px;
+
+          button.conflict-mode-btn {
+            width: 100%;
+            min-width: 0;
+            height: 30px;
+            padding: 0 6px;
+            gap: 4px;
+            justify-content: center;
+            font-size: 12px;
+            overflow: hidden;
+            border-radius: 10px;
+          }
+        }
+      }
+
+      .detail-toggles {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+        align-items: center;
+        width: 100%;
+
+        .detail-toggle-item {
+          justify-content: center;
+          min-width: 0;
+          width: 100%;
+          padding: 4px 6px;
+          font-size: 12px;
+          white-space: nowrap;
+          border-radius: 10px;
+        }
+
+        .detail-action-btn {
+          width: 100%;
+          min-width: 0;
+          gap: 4px;
+          height: auto;
+          min-height: 32px;
+          padding: 6px 4px;
+          font-size: 12px;
+          white-space: nowrap;
+          justify-content: center;
+          border-radius: 12px;
+          background: var(--background-secondary);
+          box-shadow: none;
+        }
+      }
+    }
+  }
+}
+
+.note-history-view {
+  .fns-tooltip-container { cursor: help; }
+  .history-client-type { text-transform: capitalize; }
+  .history-client-version { font-family: var(--font-monospace); }
 }

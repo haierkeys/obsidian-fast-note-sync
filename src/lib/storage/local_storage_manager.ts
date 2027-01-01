@@ -472,6 +472,15 @@ export class LocalStorageManager {
      * @param content Remote content string / 远端内容字符串
      * @returns True if the path matched a localStorage key and was updated / 路径匹配并更新成功返回 true
      */
+    handleReceivedDelete(path: string) {
+        const key = this.pathToKey(path);
+        if (!key || !this.getKeys().includes(key)) throw Error("Unrecognized storage key");
+        this.write(key, null);
+        this.lastHashes.delete(key);
+        this.lastMtimes.delete(key);
+        this.saveState();
+    }
+
     async handleReceivedUpdate(path: string, content: string): Promise<boolean> {
         const key = this.pathToKey(path);
         if (key) {

@@ -1,6 +1,6 @@
 import { normalizePath, App } from "obsidian";
 
-import { hashContent, dump, dumpError, configIsPathExcluded, getSafeCtime, isPathInConfigSyncDirs, showSyncNotice, isInWhitelist, hashFileAsync, checkAndNotifyCaseConflict, notifySyncFailureOnce, adapterRemove } from "../utils/helpers";
+import { hashArrayBuffer, hashContent, dump, dumpError, configIsPathExcluded, getConfigSyncCustomDirs, getSafeCtime, isPathInConfigSyncDirs, showSyncNotice, isInWhitelist, hashFileAsync, checkAndNotifyCaseConflict, notifySyncFailureOnce, adapterRemove } from "../utils/helpers";
 import { SyncLogManager } from "./sync_log_manager";
 import { ReceiveMessage, ReceiveMtimeMessage, ReceivePathMessage, SyncEndData } from "../utils/types";
 import type FastSync from "../../main";
@@ -14,6 +14,75 @@ import { $ } from "../../i18n/lang";
 export const CONFIG_ROOT_FILES_EXCLUDE = ["workspace.json", "workspace-mobile.json"]
 export const CONFIG_PLUGIN_EXTS_TO_WATCH = [".json", ".js", ".css"]
 export const CONFIG_THEME_EXTS_TO_WATCH = [".css", ".json"]
+
+/**
+ * Check whether a vault-relative raw event path falls within watched config sync rules
+ * (mirrors configAllPaths and ConfigManager.handleRawEvent).
+ * 判断库内相对路径是否属于受监控的配置同步规则（与 configAllPaths 及 ConfigManager.handleRawEvent 保持一致）。
+ * @param path Vault-relative path / 库内相对路径
+ * @param plugin Plugin instance / 插件实例
+ * @returns True if the path is watchable under config sync rules / 属于受监控配置路径时返回 true
+ */
+export const isWatchableConfigPath = function (path: string, plugin: FastSync): boolean {
+    if (!path) return false
+    const normalizedPath = normalizePath(path).replace(/\\/g, "/")
+    if (normalizedPath.includes("/.git") || normalizedPath.includes("/.DS_Store")) return false
+    if (!isPathInConfigSyncDirs(normalizedPath, plugin)) return false
+
+    const configDir = normalizePath(plugin.app.vault.configDir).replace(/\\/g, "/")
+    // Paths outside the core config dir (custom sync dirs or virtual paths) pass through unless excluded.
+    // 核心配置目录以外的路径（自定义同步目录或虚拟路径）全量放行（除非被排除）。
+    if (!normalizedPath.startsWith(configDir + "/")) {
+        return true
+    }
+
+    // Custom config sync subdirectories placed inside the core config dir are scanned recursively by configAllPaths.
+    // 位于核心配置目录内部的自定义配置同步子目录会由 configAllPaths 递归扫描，同样全量放行。
+    if (typeof getConfigSyncCustomDirs === "function") {
+        const customDirs = getConfigSyncCustomDirs(plugin)
+        if (customDirs.some((dir) => {
+            const normalizedDir = normalizePath(dir).replace(/\\/g, "/")
+            return normalizedDir !== "" && !normalizedDir.endsWith(configDir) &&
+                (normalizedPath === normalizedDir || normalizedPath.startsWith(normalizedDir + "/"))
+        })) {
+            return true
+        }
+    }
+
+    // Whitelist has highest priority: bypass all type/structure filtering if matched.
+    // 白名单最高优先级：命中则直接放行，不受任何文件类型/目录结构限制。
+    if (isInWhitelist(normalizedPath, plugin)) {
+        return true
+    }
+
+    const relativePathInConfig = normalizedPath.slice(configDir.length + 1)
+    const parts = relativePathInConfig.split("/")
+    const topDir = parts[0]
+    const lastSegment = parts[parts.length - 1] || ""
+    const fileName = lastSegment.includes(".") ? lastSegment : ""
+
+    if (parts.length === 1) {
+        // Root config: only sync JSON files not in the hard exclude list.
+        // 根配置：仅同步 JSON，且不在硬编码排除名单内。
+        return fileName.endsWith(".json") && !CONFIG_ROOT_FILES_EXCLUDE.includes(fileName)
+    }
+    if (topDir === "plugins" || topDir === "themes") {
+        if (parts.length === 2) {
+            // Plugin/theme directory change (name without dot, e.g. deleting a plugin directory).
+            // 插件/主题目录变动（不含点号的目录名，如删除整个插件目录）。
+            return parts[1] !== "" && !parts[1].includes(".")
+        }
+        if (parts.length === 3 && parts[1] !== "" && fileName !== "") {
+            const exts = topDir === "plugins" ? CONFIG_PLUGIN_EXTS_TO_WATCH : CONFIG_THEME_EXTS_TO_WATCH
+            return exts.some(ext => fileName.endsWith(ext))
+        }
+        return false
+    }
+    if (topDir === "snippets") {
+        return parts.length === 2 && fileName.endsWith(".css")
+    }
+    return false
+}
 
 
 /**
@@ -58,7 +127,7 @@ const recordSentConfigUpload = (plugin: FastSync, path: string, hash: string, mt
     }
 };
 
-const takeSentConfigUpload = (plugin: FastSync, path: string): SentConfigUploadSnapshot | undefined => {
+export const takeSentConfigUpload = (plugin: FastSync, path: string): SentConfigUploadSnapshot | undefined => {
     const map = sentConfigUploads.get(plugin);
     const queue = map?.get(sentConfigUploadKey(path));
     if (!map || !queue || queue.length === 0) return undefined;
@@ -81,6 +150,7 @@ const clearConfigUploadSnapshotsForPath = (plugin: FastSync, path: string): void
  */
 export const cleanupConfigUploadSnapshots = (plugin: FastSync): void => {
     sentConfigUploads.delete(plugin);
+    plugin.configConflicts?.cancel();
 };
 
 const confirmConfigBaselineWithoutCache = (plugin: FastSync, path: string, hash: string): void => {
@@ -118,6 +188,7 @@ export const cleanupConfigReloadTimer = function (): void {
 export const configModify = async function (path: string, plugin: FastSync, eventEnter: boolean = false, content?: string) {
     if (plugin.settings.configSyncEnabled == false || plugin.settings.readonlySyncEnabled) return
     if (!isPathInConfigSyncDirs(path, plugin)) return
+    if (plugin.configConflicts?.has(path)) return
     if (eventEnter && plugin.ignoredConfigFiles.has(path)) return
     if (configIsPathExcluded(path, plugin)) return
 
@@ -151,7 +222,7 @@ export const configModify = async function (path: string, plugin: FastSync, even
                 if (stat) {
                     contentHash = await hashFileAsync(plugin.app, filePath)
                     const contentBuf = await plugin.app.vault.adapter.readBinary(filePath)
-                    contentStr = new TextDecoder().decode(contentBuf)
+                    contentStr = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(contentBuf)
                     contentSize = stat.size
                     mtime = stat.mtime
                     ctime = getSafeCtime(stat)
@@ -221,6 +292,7 @@ export const configModify = async function (path: string, plugin: FastSync, even
 export const configDelete = async function (path: string, plugin: FastSync, eventEnter: boolean = false) {
     if (plugin.settings.configSyncEnabled == false || plugin.settings.readonlySyncEnabled) return
     if (!isPathInConfigSyncDirs(path, plugin)) return
+    if (plugin.configConflicts?.has(path)) return
     if (eventEnter && plugin.ignoredConfigFiles.has(path)) return
     if (configIsPathExcluded(path, plugin)) return
 
@@ -278,6 +350,14 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
     plugin.addIgnoredConfigFile(data.path)
     let remoteOverwroteLocal = false
     try {
+        if (await plugin.configConflicts?.protect({
+            path: data.path, content: data.content, deleted: false,
+            revision: (data as ReceiveMessage & { revision?: string }).revision,
+        })) {
+            plugin.removeIgnoredConfigFile(data.path)
+            plugin.recordSyncCompleted('setting', data.pageIndex)
+            return
+        }
         // Intercept LocalStorage updates
         // 拦截 LocalStorage 更新
         if (isVirtual) {
@@ -312,7 +392,7 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
         // Fail-safe：写盘前检查本地是否有未推送的编辑，避免服务端推送盲覆盖用户刚做的改动
         const hasPendingLocalEdit = plugin.pendingConfigModifies.has(data.path)
         let hasDivergedSinceLastSync = false
-        if (!hasPendingLocalEdit) {
+        if (!plugin.websocket?.useResourceCommit?.() && !hasPendingLocalEdit) {
             const existingStat = await plugin.app.vault.adapter.stat(filePath)
             if (existingStat) {
                 const knownSyncMtime = plugin.lastSyncMtime.get(data.path)
@@ -331,9 +411,9 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
             }
         }
 
-        if (hasPendingLocalEdit || hasDivergedSinceLastSync) {
+        if (!plugin.websocket?.useResourceCommit?.() && (hasPendingLocalEdit || hasDivergedSinceLastSync)) {
             dump(`[FastSync] Skip config overwrite, local unsynced edit detected: ${filePath}`)
-            SyncLogManager.getInstance().addLog('receive', 'ConfigModifyConflict', `本地配置存在未同步的改动，跳过服务端覆盖，等待下一轮同步处理冲突: ${filePath}`, 'cancelled', data.path)
+            SyncLogManager.getInstance().addLog('receive', 'ConfigModifyConflict', `本地配置存在未同步的改动，跳过服务端覆盖，等待下一轮同步处理冲突: ${filePath}`, 'warning', data.path)
             plugin.removeIgnoredConfigFile(data.path)
             plugin.recordSyncCompleted('setting', data.pageIndex)
             return
@@ -351,12 +431,13 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
         plugin.configSyncTasks.failed++
     }
 
-    if (remoteOverwroteLocal) {
-        // Remote overwrote the local file: drop in-flight send snapshots for this path so a late Ack
-        // cannot roll back the just-established remote baseline.
-        // 远端已覆盖本地文件：清掉本路径在途发送快照，防止迟到旧 Ack 回退刚建立的远端基线。
-        clearConfigUploadSnapshotsForPath(plugin, data.path)
+    if (!remoteOverwroteLocal) {
+        plugin.removeIgnoredConfigFile(data.path)
+        plugin.recordSyncCompleted('setting', data.pageIndex)
+        return
     }
+    // Drop stale upload snapshots before accepting the new baseline.
+    clearConfigUploadSnapshotsForPath(plugin, data.path)
 
     await configReload(data.path, plugin, false, data.content)
     plugin.removeIgnoredConfigFile(data.path)
@@ -382,7 +463,9 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
         const size = isVirtual ? (data.content?.length || 0) : (stat?.size || 0);
         const mtime = data.mtime || (stat?.mtime || 0);
         
-        plugin.configHashManager.setFileHash(data.path, data.contentHash, mtime, size)
+        const localHash = plugin.configConflicts && !isVirtual
+            ? await hashArrayBuffer(new TextEncoder().encode(data.content).buffer) : data.contentHash
+        plugin.configHashManager.setFileHash(data.path, localHash, mtime, size)
         // Record mtime
         // 记录 mtime
         plugin.lastSyncMtime.set(data.path, mtime)
@@ -399,6 +482,10 @@ export const receiveConfigSyncModify = async function (data: ReceiveMessage, plu
  */
 export const receiveConfigUpload = async function (data: ReceivePathMessage, plugin: FastSync) {
     if (plugin.settings.configSyncEnabled == false) return;
+    if (plugin.configConflicts?.has(data.path)) {
+        plugin.recordSyncCompleted('setting', data.pageIndex)
+        return
+    }
     // Read-only mode: do not answer the server's upload request, so local config never overwrites the server (#275)
     // 只读模式：不响应服务端的补传请求，避免本地配置覆盖服务端（#275）
     if (plugin.settings.readonlySyncEnabled) {
@@ -440,7 +527,7 @@ export const receiveConfigUpload = async function (data: ReceivePathMessage, plu
             if (stat) {
                 contentHash = await hashFileAsync(plugin.app, filePath);
                 const contentBufRead = await plugin.app.vault.adapter.readBinary(filePath);
-                contentStr = new TextDecoder().decode(contentBufRead);
+                contentStr = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(contentBufRead);
                 // Keep compatibility logic
                 // 保持兼容性逻辑
                 contentBuf = contentBufRead;
@@ -557,7 +644,7 @@ export const receiveConfigSyncMtime = async function (data: ReceiveMtimeMessage,
  * @param data Received delete message / 接收到的删除消息
  * @param plugin Plugin instance / 插件实例
  */
-export const receiveConfigSyncDelete = async function (data: { path: string, lastTime?: number, pageIndex?: number }, plugin: FastSync) {
+export const receiveConfigSyncDelete = async function (data: { path: string, lastTime?: number, pageIndex?: number, revision?: string }, plugin: FastSync) {
     if (plugin.settings.configSyncEnabled == false) return
 
     if (!isPathInConfigSyncDirs(data.path, plugin)) {
@@ -575,8 +662,15 @@ export const receiveConfigSyncDelete = async function (data: { path: string, las
     }
 
     try {
+        if (await plugin.configConflicts?.protect({ path: data.path, content: "", deleted: true, revision: data.revision })) {
+            plugin.concurrencyLimiter.releaseSlot(data.path)
+            plugin.recordSyncCompleted('setting', data.pageIndex)
+            return
+        }
         const fullPath = normalizePath(data.path)
-        if (await plugin.app.vault.adapter.exists(fullPath)) {
+        if (data.path.startsWith(plugin.localStorageManager.syncPathPrefix)) {
+            plugin.localStorageManager.handleReceivedDelete(data.path)
+        } else if (await plugin.app.vault.adapter.exists(fullPath)) {
             // Record the deleted path
             // 记录删除路径
             plugin.lastSyncPathDeleted.add(data.path)
@@ -687,7 +781,14 @@ export const receiveConfigSyncClear = async function (data: unknown, plugin: Fas
  * @param data Ack payload / 回执数据
  * @param plugin Plugin instance / 插件实例
  */
-export const receiveConfigModifyAck = async function (data: { lastTime?: number; path?: string }, plugin: FastSync) {
+export const receiveConfigModifyAck = async function (data: { lastTime?: number; path?: string; clientOpId?: string }, plugin: FastSync) {
+    if (data.path && data.clientOpId?.startsWith("cfg-")) {
+        // A late resolution receipt cannot consume an unrelated FIFO upload.
+        if (await plugin.configConflicts?.acknowledge(data.path, data.clientOpId)) {
+            plugin.concurrencyLimiter.releaseSlot(data.path)
+        }
+        return
+    }
     // Complete sync accounting that does not depend on disk reads first (#325): sync time, slot, page attribution.
     // 先同步完成不依赖磁盘读取的记账（#325）：lastConfigSyncTime、并发槽位、页归账。
     if (data.lastTime && data.lastTime > Number(plugin.localStorageManager.getMetadata("lastConfigSyncTime"))) {
@@ -822,7 +923,7 @@ export const receiveConfigDeleteAck = function (data: { lastTime?: number; path?
  * @param plugin Plugin instance / 插件实例
  * @returns List of config file paths / 配置文件路径列表
  */
-export const configAllPaths = async function (configDirs: string[], plugin: FastSync): Promise<string[]> {
+export const configAllPaths = async function (configDirs: string[], plugin: FastSync, incomplete?: () => void): Promise<string[]> {
     const paths: string[] = []
     const adapter = plugin.app.vault.adapter
     const isExcluded = (p: string) => configIsPathExcluded(p, plugin)
@@ -845,6 +946,7 @@ export const configAllPaths = async function (configDirs: string[], plugin: Fast
                 await scanDirRecursive(folder)
             }
         } catch (e) {
+            incomplete?.()
             dump(`Error scanning directory ${dirPath}:`, e)
         }
     }
@@ -923,6 +1025,7 @@ export const configAllPaths = async function (configDirs: string[], plugin: Fast
                 await scanDirRecursive(configDir)
             }
         } catch (e) {
+            incomplete?.()
             dump(`Error processing config dir ${configDir}:`, e)
         }
     }
