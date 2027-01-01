@@ -70,6 +70,7 @@ function createDiagnostics(opts = {}) {
   const dumps = [];
   const diagnostics = load('src/lib/utils/sync_diagnostics.ts', {
     '../helpers_obsidian_bypass': { dump: (...args) => dumps.push(args) },
+    '../../i18n/lang': { $: key => key },
   }, {
     navigator: {
       clipboard: {
@@ -198,7 +199,7 @@ const privateMessage = `GET ${PRIVATE_SERVER_URL}?access_token=${PRIVATE_TOKEN}&
   assert.ok(text.includes('"flags":{"syncEnabled":true,"manualSyncEnabled":false,"readonlySyncEnabled":false,"configSyncEnabled":true,"offlineDeleteSyncEnabled":false,"cloudPreviewEnabled":false,"logEnabled":"console"}'));
 
   assert.ok(text.includes('Diagnostics (5):'));
-  assert.ok(text.includes(' error SyncError {"category":"note","conflict":false}'));
+  assert.ok(text.includes(' error SyncError {"category":"note","conflict":false,"operation":"Modify"}'));
   assert.ok(text.includes(' warn SyncCancelled {"category":"folder","conflict":false}'));
   assert.ok(text.includes(' error SyncError {"category":"note","conflict":true}'));
   assert.ok(text.includes(' error SyncError {"category":"other","conflict":false}'));
@@ -368,7 +369,9 @@ const privateMessage = `GET ${PRIVATE_SERVER_URL}?access_token=${PRIVATE_TOKEN}&
   const ok = createDiagnostics();
   ok.diagnostics.recordStartupState(plugin);
   assert.equal(await ok.diagnostics.copySyncDiagnostics(plugin), true);
-  assert.deepEqual(ok.writes, [ok.diagnostics.buildSyncDiagnosticsText(plugin)]);
+  const withoutCaptureTime = text => text.replace(/^Captured: .*$/m, 'Captured:');
+  assert.match(ok.writes[0], /^Captured: \d{4}-.*Z$/m);
+  assert.deepEqual(ok.writes.map(withoutCaptureTime), [withoutCaptureTime(ok.diagnostics.buildSyncDiagnosticsText(plugin))]);
   assertNoPrivateValues(ok.writes[0], 'clipboard output');
 
   const fail = createDiagnostics({ failCopy: true, failCopyMessage: PRIVATE_FREE_TEXT });
@@ -418,8 +421,8 @@ const privateMessage = `GET ${PRIVATE_SERVER_URL}?access_token=${PRIVATE_TOKEN}&
   const text = diagnostics.buildSyncDiagnosticsText(plugin);
   assertNoPrivateValues(text, 'SyncLogManager integration');
   assert.ok(text.includes('Diagnostics (3):'));
-  assert.ok(text.includes(' error SyncError {"category":"note","conflict":false}'));
-  assert.ok(text.includes(' error SyncError {"category":"attachment","conflict":false}'));
+  assert.ok(text.includes(' error SyncError {"category":"note","conflict":false,"operation":"Modify","source":"receive"}'));
+  assert.ok(text.includes(' error SyncError {"category":"attachment","conflict":false,"operation":"Upload","source":"send"}'));
   assert.ok(text.includes(' warn SyncRoundSummary '));
   assert.ok(text.includes('Rounds (last 1):'));
   assert.ok(text.includes('- {"syncType":"full","status":"success","hasChanges":true,"failed":1,"note":{"upload":1,"modify":2,"delete":3},"file":{"upload":4,"modify":5,"delete":6},"config":{"upload":7,"modify":8,"delete":9}}'));
@@ -469,7 +472,7 @@ const privateMessage = `GET ${PRIVATE_SERVER_URL}?access_token=${PRIVATE_TOKEN}&
 
   const text = diagnostics.buildSyncDiagnosticsText(plugin);
   assert.ok(text.includes('Diagnostics (1):'), 'error entry updated back to pending must not be mirrored twice');
-  assert.ok(text.includes(' error SyncError {"category":"attachment","conflict":false}'));
+  assert.ok(text.includes(' error SyncError {"category":"attachment","conflict":false,"operation":"Upload","source":"send"}'));
 }
 
 // 11. Wiring: the startup snapshot is recorded after restoring and pruning conflicts.
@@ -481,6 +484,79 @@ const privateMessage = `GET ${PRIVATE_SERVER_URL}?access_token=${PRIVATE_TOKEN}&
   assert.ok(restoreIndex >= 0 && pruneIndex >= 0 && recordIndex >= 0, 'main.ts must restore/prune conflicts and record startup state');
   assert.ok(recordIndex > pruneIndex, 'recordStartupState must run after pruneMissingConflicts');
   assert.ok(recordIndex > restoreIndex, 'recordStartupState must run after restoring conflictedPaths');
+}
+
+// 12. Live state uses counts and flags only. Unknown fields must not imply empty queues.
+{
+  const { diagnostics } = createDiagnostics();
+  const plugin = makePlugin({ settings: { manualSyncEnabled: true } });
+  plugin.websocket = { isConnected: () => false, isAuth: false, isRegister: true };
+  diagnostics.mirrorSyncLog({ action: 'NoteModify' + PRIVATE_TOKEN, type: PRIVATE_FREE_TEXT, status: 'error' });
+  diagnostics.mirrorSyncLog({ action: 'SyncSummary', status: 'error', message: '{"stalled":true}' });
+  const report = diagnostics.buildSyncReport(plugin, true);
+  assertNoPrivateValues(report.text, 'feedback');
+  assert.match(report.summary, /diag.offline/);
+  assert.match(report.summary, /diag.manual/);
+  assert.match(report.summary, /diag.stalled/);
+  assert.match(report.text, /diag.expect[\s\S]*diag.actual[\s\S]*diag.steps/);
+  assert.doesNotMatch(diagnostics.buildSyncDiagnosticsText(plugin), /diag.expect/);
+  assert.doesNotMatch(report.text, /"operation"|"source"|synthetic\//);
+  const current = JSON.parse(report.text.match(/^Current: (.+)$/m)[1]);
+  assert.equal(current.pending.note, 1);
+  assert.equal(current.pending.attachment, null);
+  assert.equal(current.noteConflicts, 1);
+  assert.equal(current.connected, false);
+  plugin.websocket.isConnected = () => { throw new Error(PRIVATE_TOKEN); };
+  const unavailable = diagnostics.buildSyncReport(plugin);
+  assert.match(unavailable.text, /"connected":null/);
+  assert.doesNotMatch(unavailable.summary, /diag.offline/);
+  assertNoPrivateValues(unavailable.text, 'inaccessible host state');
+  const clean = createDiagnostics().diagnostics.buildSyncReport({});
+  assert.equal(clean.summary, 'diag.uncertain');
+}
+
+// 13. Feedback uses the safe report only. Clipboard denial keeps the preview and the issue link.
+{
+  let modal, denied = false;
+  const writes = [], opened = [];
+  const { diagnostics } = createDiagnostics();
+  const view = load('src/lib/settings/tab_debug.ts', {
+    'fflate': {}, '../utils/helpers': {}, '../sync/operator': {}, '../../views/debug-log-modal': {},
+    '../../views/confirm-modal': { ConfirmModal: class {
+      constructor(_app, _title, message, confirm) { Object.assign(this, {message, confirm}); }
+      open() { modal = this; }
+    } },
+    '../utils/sync_diagnostics': diagnostics, '../../i18n/lang': { $: key => key },
+    './setting_schema': {}, './setting_modals': {}, './setting_helpers': { buildDebugInfo: () => PRIVATE_TOKEN },
+  }, {
+    navigator: { clipboard: { writeText: async text => {
+      if (denied) throw new Error(PRIVATE_TOKEN);
+      writes.push(text);
+    } } },
+    window: { open: url => opened.push(url) },
+  });
+  const buttons = new Map();
+  const root = {
+    createDiv() { return this; },
+    setText() {},
+    createEl() { return { setText(key) { buttons.set(key, this); }, setAttribute() {} }; },
+  };
+  view.renderDebugTools({ app: {}, plugin: makePlugin() }, root, true);
+  const feedback = buttons.get('setting.support.issue');
+  await feedback.onclick();
+  assert.equal(writes.length, 1);
+  assertNoPrivateValues(writes[0], 'issue clipboard');
+  assert.match(writes[0], /diag.prompt/);
+  assert.match(modal.message, /diag.conflicts[\s\S]*setting.support.issue_notice/);
+  assert.equal(opened.length, 0);
+  modal.confirm();
+  assert.deepEqual(opened, ['https://github.com/haierkeys/obsidian-fast-note-sync/issues']);
+  denied = true;
+  await feedback.onclick();
+  assert.match(modal.message, /diag.conflicts[\s\S]*setting.support.copy_diagnostics_failed/);
+  assert.doesNotMatch(modal.message, /issue_notice/);
+  assertNoPrivateValues(modal.message, 'clipboard denial');
+  assert.equal(opened.length, 1);
 }
 
 console.log('sync-diagnostics tests passed');

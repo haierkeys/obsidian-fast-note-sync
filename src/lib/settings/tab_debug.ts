@@ -5,7 +5,7 @@ import { resetSettingSyncTime, rebuildAllHashes, clearAllHashes } from "../sync/
 import { DebugLogModal } from "../../views/debug-log-modal";
 import { ConfirmModal } from "../../views/confirm-modal";
 import type { AppWithInternal } from "../utils/types";
-import { copySyncDiagnostics } from "../utils/sync_diagnostics";
+import { buildSyncReport, copySyncDiagnostics } from "../utils/sync_diagnostics";
 import { $ } from "../../i18n/lang";
 import { DEFAULT_SETTINGS, type TabId } from "./setting_schema";
 import { InputModal } from "./setting_modals";
@@ -219,19 +219,20 @@ export function renderDebugTools(ctx: SettingTabRenderContext, set: HTMLElement,
     const issueButton = debugDiv.createEl("button");
     issueButton.setText($("setting.support.issue"));
     issueButton.onclick = async () => {
+      let message = $("setting.support.copy_diagnostics_failed");
       try {
-        await navigator.clipboard.writeText(buildDebugInfo(ctx.app, ctx.plugin));
-        showSyncNotice($("setting.support.debug_desc"));
-      } catch (e) {
-        console.error("[fast-note-sync] copy debug info failed:", e);
-        // TODO(i18n): replace with localized key, e.g. $("setting.support.debug_copy_failed")
-        // 待办（i18n）：替换为本地化键值，例如 $("setting.support.debug_copy_failed")
-        showSyncNotice("Failed to copy debug info.");
+        const report = buildSyncReport(ctx.plugin, true);
+        message = report.summary + "\n\n" + message;
+        await navigator.clipboard.writeText(report.text);
+        message = report.summary + "\n\n" + $("setting.support.issue_notice");
+      } catch {
+        // Show the summary if available and keep the issue tracker accessible.
+        // 剪贴板不可用时仍可查看已有摘要并前往反馈页。
       }
       new ConfirmModal(
         ctx.app,
-        $("ui.title.notice"),
-        $("setting.support.issue_notice"),
+        $("setting.support.issue"),
+        message,
         () => {
           window.open("https://github.com/haierkeys/obsidian-fast-note-sync/issues", "_blank");
         },

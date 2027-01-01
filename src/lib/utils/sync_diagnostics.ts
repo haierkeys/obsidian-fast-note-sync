@@ -1,4 +1,5 @@
 import { Platform } from "obsidian";
+import { $ } from "../../i18n/lang";
 
 import type FastSync from "../../main";
 import { dump } from "../helpers_obsidian_bypass";
@@ -82,6 +83,8 @@ export interface StartupSnapshot {
 export interface SyncLogEventDetail {
     category: LogCategoryLabel;
     conflict: boolean;
+    operation?: string;
+    source?: "send" | "receive" | "info" | "error";
 }
 
 export type DiagDetail = StartupSnapshot | RoundSummary | SyncLogEventDetail;
@@ -262,7 +265,7 @@ function append(level: DiagLevel, kind: DiagKind, detail?: DiagDetail): void {
  * mirrorSyncLog({ action: "NoteModify", status: "error" })
  * ```
  */
-export function mirrorSyncLog(log: { action?: unknown; status?: unknown; message?: unknown } | null | undefined): void {
+export function mirrorSyncLog(log: { action?: unknown; status?: unknown; message?: unknown; type?: unknown } | null | undefined): void {
     if (!log) return;
     if (log.action === "SyncSummary") {
         // Preserve error-level SyncSummary entries (e.g. stall watchdog restarts).
@@ -288,6 +291,10 @@ export function mirrorSyncLog(log: { action?: unknown; status?: unknown; message
     const detail: SyncLogEventDetail = {
         category: classifyCategory(action),
         conflict: /Conflict$/.test(action),
+        // Only retain a fixed verb, never the raw action or an arbitrary suffix.
+        // 仅保留固定动词，绝不复制原始动作或任意后缀。
+        operation: /^(?:Note|File|Setting|Config|Folder)(Rename|Delete|Modify|Upload|Download|Sync)(?:Ack|Conflict)?$/.exec(action)?.[1],
+        source: log.type === "send" || log.type === "receive" || log.type === "info" || log.type === "error" ? log.type : undefined,
     };
     append(level, log.status === "error" ? "SyncError" : "SyncCancelled", detail);
 }
@@ -346,6 +353,95 @@ export function recordStartupState(p: FastSync): void {
 }
 
 /**
+ * Read live state only on request. Missing or inaccessible fields are unknown, not zero.
+ * 仅在用户请求时读取当前状态，缺失或不可访问的字段保留为未知。
+ */
+function currentState(p: FastSync) {
+    function flag(get: () => unknown) {
+        try {
+            const value = get();
+            return typeof value === "boolean" ? value : null;
+        } catch { return null; }
+    }
+    function count(get: () => unknown) {
+        try {
+            const value = get();
+            return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+        } catch { return null; }
+    }
+    return {
+        connected: flag(() => p.websocket?.isConnected()),
+        authenticated: flag(() => p.websocket?.isAuth),
+        registered: flag(() => p.websocket?.isRegister),
+        syncing: flag(() => p.syncState?.isSyncing),
+        syncEnabled: flag(() => p.settings?.syncEnabled),
+        manual: flag(() => p.settings?.manualSyncEnabled),
+        readOnly: flag(() => p.settings?.readonlySyncEnabled),
+        configEnabled: flag(() => p.settings?.configSyncEnabled),
+        noteConflicts: count(() => p.syncState?.conflictedPaths?.size),
+        pending: {
+            note: count(() => p.syncState?.pendingNoteModifies?.size),
+            attachment: count(() => p.syncState?.pendingUploadHashes?.size),
+            config: count(() => p.syncState?.pendingConfigModifies?.size),
+            noteRename: count(() => p.syncState?.pendingNoteRenames?.size),
+            fileRename: count(() => p.syncState?.pendingFileRenames?.length),
+            noteDelete: count(() => p.syncState?.pendingNoteDeleteAcks?.size),
+            fileDelete: count(() => p.syncState?.pendingFileDeleteAcks?.size),
+            configDelete: count(() => p.syncState?.pendingConfigDeleteAcks?.size),
+        },
+    };
+}
+
+/**
+ * Build the same allowlisted snapshot for the clipboard and the feedback preview.
+ * 为剪贴板和反馈预览生成同一份白名单快照，区分当前状态和最近完成的轮次。
+ * @param p FastSync plugin instance / 插件实例
+ * @param feedback Include optional prompts for the user / 附加可选的用户反馈模板
+ */
+export function buildSyncReport(p: FastSync, feedback = false) {
+    const current = currentState(p);
+    const latest = roundSummaries[roundSummaries.length - 1];
+    const notes: string[] = [];
+    if (current.connected === false) notes.push($("diag.offline"));
+    else if (current.connected && current.authenticated === false) notes.push($("diag.auth"));
+    if (current.syncEnabled === false) notes.push($("diag.disabled"));
+    if (current.manual) notes.push($("diag.manual"));
+    if (current.readOnly) notes.push($("diag.readonly"));
+    if (current.noteConflicts) notes.push($("diag.conflicts"));
+    if (latest?.stalled) notes.push($("diag.stalled"));
+    else if (latest && (latest.failed || latest.status !== "success")) {
+        const status = { success: "ui.status.completed", cancelled: "ui.status.cancelled", error: "ui.status.failed" } as const;
+        notes.push($("diag.round", { status: $(status[latest.status]), failed: latest.failed }));
+    }
+    if (!notes.length) notes.push($("diag.uncertain"));
+    const prompts = feedback
+        ? [$("diag.prompt"), ...[$("diag.expect"), $("diag.actual"), $("diag.steps")].map(line => "- " + line), ""]
+        : [];
+    const appVersion = toVersion((p.app as unknown as { version?: unknown })?.version);
+    const platform = Platform.isMobile ? (Platform.isIosApp ? "iOS" : "Android") : Platform.isMacOS ? "macOS" : Platform.isWin ? "Windows" : Platform.isLinux ? "Linux" : "desktop";
+    const lines = [
+        ...prompts,
+        ...notes.map(line => feedback ? "- " + line : line),
+        ...(feedback ? ["", "```text"] : []),
+        `Captured: ${new Date().toISOString()}`,
+        `Plugin: ${toVersion(p.manifest?.version)}`,
+        `Obsidian: ${appVersion} (${platform})`,
+        `Current: ${JSON.stringify(current)}`,
+        `Startup: ${startupState ? JSON.stringify(startupState) : "none"}`,
+        `Rounds (last ${roundSummaries.length}):`,
+        ...roundSummaries.map(summary => `- ${JSON.stringify(summary)}`),
+        `Diagnostics (${entries.length}):`,
+        ...entries.map(entry => {
+            const time = new Date(entry.time).toISOString();
+            const detail = entry.detail === undefined ? " n/a" : ` ${JSON.stringify(entry.detail)}`;
+            return `${time} ${entry.level} ${entry.kind}${detail}`;
+        }),
+        ...(feedback ? ["```"] : []),
+    ];
+    return { text: lines.join("\n"), summary: notes.join("\n") };
+}
+
+/**
  * Builds plain-text diagnostics containing versions, platform, startup snapshot, last 5 rounds,
  * and diagnostic entries. Every field comes from whitelisted numbers, flags, or fixed enums —
  * no paths, free text, URL parameters, or raw exception text.
@@ -360,22 +456,7 @@ export function recordStartupState(p: FastSync): void {
  * ```
  */
 export function buildSyncDiagnosticsText(p: FastSync): string {
-    const appVersion = toVersion((p.app as unknown as { version?: unknown })?.version);
-    const platform = Platform.isMobile ? (Platform.isIosApp ? "iOS" : "Android") : Platform.isMacOS ? "macOS" : Platform.isWin ? "Windows" : Platform.isLinux ? "Linux" : "desktop";
-    const lines = [
-        `Plugin: ${toVersion(p.manifest?.version)}`,
-        `Obsidian: ${appVersion} (${platform})`,
-        `Startup: ${startupState ? JSON.stringify(startupState) : "none"}`,
-        `Rounds (last ${roundSummaries.length}):`,
-        ...roundSummaries.map(summary => `- ${JSON.stringify(summary)}`),
-        `Diagnostics (${entries.length}):`,
-        ...entries.map(entry => {
-            const time = new Date(entry.time).toISOString();
-            const detail = entry.detail === undefined ? " n/a" : ` ${JSON.stringify(entry.detail)}`;
-            return `${time} ${entry.level} ${entry.kind}${detail}`;
-        }),
-    ];
-    return lines.join("\n");
+    return buildSyncReport(p).text;
 }
 
 /**
