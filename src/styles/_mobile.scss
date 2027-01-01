@@ -116,6 +116,18 @@
   max-width: 100%;
 }
 
+/* Keep the icon centered on the first line, including wrapped messages. */
+.fns-mobile-toast .fns-notice-icon {
+  margin-top: 0;
+  block-size: 1.45em;
+  block-size: 1lh;
+}
+
+.fns-mobile-toast .fns-notice-icon svg {
+  display: block;
+  margin: 0;
+}
+
 .fns-mobile-toast .fns-notice-text {
   text-align: left;
 }
